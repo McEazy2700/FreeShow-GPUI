@@ -500,3 +500,93 @@ mod tests {
         assert!(b.selected.is_empty());
     }
 }
+
+#[cfg(test)]
+impl Desk {
+    pub(super) fn scripture_ready(&self) -> bool {
+        assert!(!self.status.contains("skipped"), "{}", self.status);
+        !self.scripture.loading && self.scripture.browser.catalog.active.is_some()
+    }
+
+    pub(super) fn exercise_scripture(
+        &mut self,
+        step: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use self::Action::{Add, Book, Chapter, Find, Toggle};
+        let command = |a| Cmd::Scripture(a);
+        match step {
+            0 => {
+                assert_eq!(crate::operator::DATA.get(), Some(&home()));
+                let fixture = home().join("Operator edition.xml");
+                save(&fixture,br#"<bible><b n="Field"><c n="2"><v n="1">Intro.</v><v n="2">First reading.</v><v n="3">Second reading.</v></c></b></bible>"#).unwrap();
+                if self.drawer != "Scripture" {
+                    self.handle(Drawer("Scripture"), w, cx);
+                }
+                self.import(vec![fixture], "Scripture", w, cx);
+            }
+            1 => {
+                assert_eq!(self.drawer, "Scripture");
+                assert_eq!(self.scripture.browser.rows().len(), 3);
+                self.handle(command(Book(0)), w, cx);
+                self.handle(command(Chapter(0)), w, cx);
+                self.handle(command(Toggle(0)), w, cx);
+                assert_eq!(self.scripture.browser.selected.len(), 1);
+                self.scripture
+                    .query
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |f, cx| f.set_value("Field 2:2-3", w, cx));
+            }
+            2 => {
+                self.handle(command(Find), w, cx);
+                assert_eq!(self.scripture.browser.selected, BTreeSet::from([1, 2]));
+                let previous = self.screen.position.clone();
+                let count = self.project().shows.len();
+                self.handle(command(Add { present: false }), w, cx);
+                assert_eq!(self.project().shows.len(), count + 1, "{}", self.status);
+                assert_eq!(self.show().name(), "Field 2:2–3");
+                assert_eq!(self.show().cues.len(), 2);
+                assert_eq!(self.screen.position, previous);
+                if !self.locked {
+                    self.handle(Lock, w, cx);
+                }
+                self.handle(command(Add { present: true }), w, cx);
+                assert!(self.status.contains("Unlock"), "{}", self.status);
+                assert_eq!(self.project().shows.len(), count + 1);
+                assert_eq!(self.screen.position, previous);
+                self.handle(Lock, w, cx);
+            }
+            3 => {
+                self.handle(command(Add { present: true }), w, cx);
+                assert_eq!(
+                    self.screen.current.as_ref().unwrap().text,
+                    "First reading.\nField 2:2",
+                    "{}",
+                    self.status
+                );
+                self.handle(Move(1), w, cx);
+                assert_eq!(
+                    self.screen.current.as_ref().unwrap().text,
+                    "Second reading.\nField 2:3"
+                );
+                std::fs::remove_file(home().join("Operator edition.xml")).unwrap();
+                self.scripture = Default::default();
+                self.open_scripture(w, cx);
+                cx.notify();
+            }
+            4 => {
+                let edition = self.scripture.browser.catalog.active.as_ref().unwrap();
+                assert_eq!(edition.name, "Operator edition");
+                assert_eq!(edition.verses.len(), 3);
+                assert_eq!(
+                    self.screen.current.as_ref().unwrap().text,
+                    "Second reading.\nField 2:3"
+                );
+                self.handle(Drawer("Scripture"), w, cx);
+            }
+            _ => unreachable!(),
+        }
+    }
+}
