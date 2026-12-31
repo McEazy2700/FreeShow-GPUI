@@ -1,0 +1,502 @@
+//! The scripture drawer never takes a verse live implicitly. Selecting,
+//! searching and changing editions are separate from Add and Add & present.
+use super::*;
+use anyhow::Context as _;
+use edition::{Catalog, LIMIT};
+use gpui_component::input::InputEvent;
+use std::{collections::BTreeSet, path::Path};
+mod edition;
+mod tray;
+
+const PAGE: usize = 50;
+#[derive(Clone, Debug)]
+pub(super) enum Action {
+    Version(usize),
+    Book(usize),
+    Chapter(usize),
+    Toggle(usize),
+    All,
+    Clear,
+    Page(i32),
+    Find,
+    Add { present: bool },
+}
+
+#[derive(Default)]
+struct Browser {
+    catalog: Catalog,
+    book: usize,
+    chapter: usize,
+    hits: Option<Vec<usize>>,
+    pending_query: bool,
+    selected: BTreeSet<usize>,
+    page: usize,
+    revision: usize,
+}
+
+impl Browser {
+    fn open(&mut self, book: usize, chapter: usize) -> Result<()> {
+        ensure!(
+            self.catalog
+                .active
+                .as_ref()
+                .and_then(|e| e.books.get(book))
+                .and_then(|b| b.chapters.get(chapter))
+                .is_some(),
+            "Unknown chapter"
+        );
+        self.book = book;
+        self.chapter = chapter;
+        self.hits = None;
+        self.pending_query = false;
+        self.selected.clear();
+        self.page = 0;
+        self.revision += 1;
+        Ok(())
+    }
+    // A changed query must invalidate the old selection immediately,
+    // before the operator can press Add & present.
+    fn changed_query(&mut self, raw: &str) {
+        self.pending_query = !raw.trim().is_empty();
+        self.hits = self.pending_query.then(Vec::new);
+        self.selected.clear();
+        self.page = 0;
+        self.revision += 1;
+    }
+    fn search(&mut self, raw: &str) -> Result<()> {
+        self.changed_query(raw);
+        self.pending_query = false;
+        if raw.trim().is_empty() {
+            self.hits = None;
+            return Ok(());
+        }
+        let edition = self
+            .catalog
+            .active
+            .as_ref()
+            .context("Import a Bible first")?;
+        let (hits, exact) = edition.find(raw)?;
+        if let Some(&first) = hits.first() {
+            if let Some((book, chapter)) = edition.books.iter().enumerate().find_map(|(b, book)| {
+                book.chapters
+                    .iter()
+                    .position(|ch| ch.verses.contains(&first))
+                    .map(|c| (b, c))
+            }) {
+                self.book = book;
+                self.chapter = chapter;
+            }
+            if exact && hits.len() <= LIMIT {
+                self.selected.extend(hits.iter().copied());
+            }
+        }
+        self.hits = Some(hits);
+        Ok(())
+    }
+    fn rows(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        let range = self.catalog.active.as_ref().map_or(0..0, |e| {
+            e.books[self.book].chapters[self.chapter].verses.clone()
+        });
+        (0..self.hits.as_ref().map_or(range.len(), Vec::len))
+            .map(move |i| self.hits.as_ref().map_or(range.start + i, |hits| hits[i]))
+    }
+    fn turn(&mut self, delta: i32) {
+        let last = self.rows().len().saturating_sub(1) / PAGE;
+        self.page = self.page.saturating_add_signed(delta as isize).min(last);
+        self.revision += 1;
+    }
+    fn select_all(&mut self) -> Result<()> {
+        ensure!(
+            self.rows().len() <= LIMIT,
+            "Select at most {LIMIT} verses. Use a narrower reference."
+        );
+        self.selected = self.rows().collect();
+        Ok(())
+    }
+    fn toggle(&mut self, i: usize) -> Result<()> {
+        ensure!(
+            self.rows()
+                .skip(self.page * PAGE)
+                .take(PAGE)
+                .any(|j| j == i),
+            "Verse is no longer visible"
+        );
+        if !self.selected.remove(&i) {
+            ensure!(self.selected.len() < LIMIT, "Select at most {LIMIT} verses");
+            self.selected.insert(i);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Library {
+    browser: Browser,
+    loading: bool,
+    generation: u64,
+    query: Option<Field>,
+    input: Option<Subscription>,
+}
+pub(crate) struct Imported(Catalog);
+pub(crate) fn import(path: &Path, verses: edition::Verses) -> Result<Imported> {
+    Ok(Imported(Catalog::import(
+        &home().join("scripture"),
+        path,
+        verses,
+    )?))
+}
+
+impl Desk {
+    fn reset_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let query = field("", "John 3:16-18 or words", 1, w, cx);
+        self.scripture.input = Some(cx.subscribe(&query, |desk, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                desk.scripture.browser.changed_query(&value(&field, cx));
+                cx.notify();
+            } else if let InputEvent::PressEnter { .. } = event {
+                desk.status = desk
+                    .scripture
+                    .browser
+                    .search(&value(&field, cx))
+                    .err()
+                    .map_or_else(String::new, |e| e.to_string());
+                cx.notify();
+            }
+        }));
+        self.scripture.query = Some(query);
+    }
+    pub(super) fn open_scripture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.scripture.query.is_none() {
+            self.reset_reference(w, cx);
+        }
+        if self.scripture.browser.catalog.active.is_none() && !self.scripture.loading {
+            self.load_scripture(None, w, cx);
+        }
+    }
+    fn load_scripture(&mut self, path: Option<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+        self.scripture.loading = true;
+        self.scripture.generation += 1;
+        let request = self.scripture.generation;
+        let task = cx
+            .background_executor()
+            .spawn(async move { Catalog::open(&home().join("scripture"), path.as_deref()) });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |desk, w, cx| {
+                if desk.scripture.generation != request {
+                    return;
+                }
+                desk.scripture.loading = false;
+                match result {
+                    Ok(catalog) => desk.install_scripture(Imported(catalog), w, cx),
+                    Err(e) => desk.status = format!("Scripture • {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(crate) fn install_scripture(
+        &mut self,
+        imported: Imported,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scripture.loading = false;
+        self.scripture.generation += 1;
+        self.scripture.browser = Browser {
+            catalog: imported.0,
+            ..Default::default()
+        };
+        self.reset_reference(w, cx);
+        if let Some(book) = &self.scripture.browser.catalog.active {
+            self.status = format!("{} • {} verses", book.name, book.verses.len());
+        }
+    }
+    pub(super) fn scripture_command(
+        &mut self,
+        action: Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(!self.scripture.loading, "Loading scripture");
+        let browser = &mut self.scripture.browser;
+        match action {
+            Action::Version(i) => {
+                let path = browser
+                    .catalog
+                    .paths
+                    .get(i)
+                    .context("Unknown edition")?
+                    .clone();
+                self.load_scripture(Some(path), w, cx);
+            }
+            Action::Book(i) => {
+                browser.open(i, 0)?;
+                self.reset_reference(w, cx);
+            }
+            Action::Chapter(i) => {
+                browser.open(browser.book, i)?;
+                self.reset_reference(w, cx);
+            }
+            Action::Find => browser.search(&value(
+                self.scripture.query.as_ref().context("Enter a reference")?,
+                cx,
+            ))?,
+            Action::Toggle(i) => browser.toggle(i)?,
+            Action::All => browser.select_all()?,
+            Action::Clear => browser.selected.clear(),
+            Action::Page(delta) => browser.turn(delta),
+            Action::Add { present } => {
+                ensure!(!present || !self.locked, "Unlock output first");
+                let edition = browser
+                    .catalog
+                    .active
+                    .as_ref()
+                    .context("Import a Bible first")?;
+                let show = edition.passage(&browser.selected)?;
+                if self.page == "Edit" && self.editor.changed(self.show(), cx) {
+                    self.execute(Apply, w, cx)?;
+                }
+                self.checkpoint();
+                self.selection.show = self.selection.project.shows.len();
+                self.selection.cue = 0;
+                self.status = format!("Added {}", show.name());
+                self.selection.project.shows.push(Arc::new(show));
+                self.page = "Show";
+                self.changed(w, cx);
+                if present {
+                    self.take(0, cx);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Browser, Catalog, Path, Show, edition};
+    fn fixture() -> edition::Verses {
+        [
+            ("Genesis 1:1", "Opening words."),
+            ("John 3:1", "ONE phrase here."),
+            ("John 3:2", "Two."),
+            ("John 3:10", "Ten."),
+            ("John 4:1", "Another phrase here."),
+            ("1 John 1:1", "現代語訳。"),
+        ]
+        .into_iter()
+        .map(|(r, t)| (r.into(), t.into()))
+        .collect()
+    }
+    fn browser() -> Browser {
+        let dir = tempfile::tempdir().unwrap();
+        Browser {
+            catalog: Catalog::import(dir.path(), Path::new("Study.xml"), fixture()).unwrap(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn precise_references_ranges_and_unicode_search() {
+        let mut b = browser();
+        for (q, expected) in [
+            ("John 3:1", vec![1]),
+            ("Joh. 3:1", vec![1]),
+            ("1 Joh. 1:1", vec![5]),
+            ("John 3:10", vec![3]),
+            ("john3:1–2,10", vec![1, 2, 3]),
+            ("John 3:2-4:1", vec![2, 3, 4]),
+            ("John 3:1,2;4:1", vec![1, 2, 4]),
+            ("John 3", vec![1, 2, 3]),
+            ("1 John 1:1", vec![5]),
+        ] {
+            b.search(q).unwrap();
+            assert_eq!(b.rows().collect::<Vec<_>>(), expected, "{q}");
+            assert_eq!(
+                b.selected.iter().copied().collect::<Vec<_>>(),
+                expected,
+                "{q}"
+            );
+        }
+        b.search("PHRASE here").unwrap();
+        assert_eq!(b.rows().collect::<Vec<_>>(), vec![1, 4]);
+        assert!(b.selected.is_empty());
+        b.search("語訳").unwrap();
+        assert_eq!(b.rows().collect::<Vec<_>>(), vec![5]);
+        b.search("John").unwrap();
+        assert_eq!(b.rows().collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+        assert!(b.selected.is_empty());
+    }
+    #[test]
+    fn failed_search_never_leaves_an_old_passage_selected() {
+        let mut b = browser();
+        for q in [
+            "John 3:12",
+            "John 3:10-2",
+            "John 4:1-3:1",
+            "John 9",
+            "John 3:1,404",
+        ] {
+            b.search("John 3:1").unwrap();
+            assert_eq!(b.selected.len(), 1);
+            assert!(b.search(q).is_err(), "{q}");
+            assert!(b.selected.is_empty());
+            assert_eq!(b.rows().len(), 0);
+            assert!(
+                b.catalog
+                    .active
+                    .as_ref()
+                    .unwrap()
+                    .passage(&b.selected)
+                    .is_err()
+            );
+        }
+        b.search("John 3:1").unwrap();
+        b.changed_query("John 4");
+        assert!(b.selected.is_empty());
+        assert!(b.pending_query);
+        assert_eq!(b.rows().len(), 0);
+        b.search("missing words").unwrap();
+        assert_eq!(b.rows().len(), 0);
+        b.open(1, 1).unwrap();
+        assert_eq!(b.rows().collect::<Vec<_>>(), vec![4]);
+        assert!(b.toggle(0).is_err());
+        b.toggle(4).unwrap();
+        assert_eq!(b.selected.len(), 1);
+        b.open(1, 0).unwrap();
+        assert!(b.selected.is_empty());
+    }
+    #[test]
+    fn unlimited_search_results_are_paged_and_multi_selection_is_bounded() {
+        let rows: Vec<_> = (1..=325)
+            .map(|i| (format!("Test 1:{i}"), format!("Line number {i}")))
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser {
+            catalog: Catalog::import(dir.path(), Path::new("Test.xml"), rows).unwrap(),
+            ..Default::default()
+        };
+        b.search("Line number").unwrap();
+        assert_eq!(b.rows().len(), 325);
+        assert!(b.select_all().is_err());
+        b.turn(500);
+        assert_eq!(b.page, 6);
+        b.toggle(324).unwrap();
+        b.turn(-20);
+        assert_eq!(b.page, 0);
+        b.toggle(2).unwrap();
+        let s = b
+            .catalog
+            .active
+            .as_ref()
+            .unwrap()
+            .passage(&b.selected)
+            .unwrap();
+        assert_eq!(s.cues[0].text, "Line number 3\nTest 1:3");
+        assert_eq!(s.cues[1].text, "Line number 325\nTest 1:325");
+        assert_eq!(s.data["meta"]["version"], "Test");
+    }
+    #[test]
+    fn persist_switch_reload_and_keep_prior_editions() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("scripture");
+        assert!(Catalog::open(&base, None).unwrap().active.is_none());
+        let path = Path::new("../../Study.xml");
+        let first = Catalog::import(&base, path, fixture()).unwrap();
+        assert!(first.paths[0].parent() == Some(base.as_path()));
+        assert_eq!(first.active.as_ref().unwrap().name, "Study");
+        assert_eq!(
+            Catalog::import(&base, path, fixture()).unwrap().paths.len(),
+            1
+        );
+        let mut changed = fixture();
+        changed[0].1 = "Another reading".into();
+        let second = Catalog::import(&base, path, changed.clone()).unwrap();
+        assert_eq!(second.paths.len(), 2);
+        assert_eq!(
+            Catalog::open(&base, None).unwrap().active.unwrap().verses,
+            changed
+        );
+        Catalog::open(&base, Some(&first.paths[0])).unwrap();
+        assert_eq!(
+            Catalog::open(&base, None).unwrap().active.unwrap().verses,
+            fixture()
+        );
+        assert!(Catalog::open(&base, Some(Path::new("../bogus.json"))).is_err());
+        std::fs::write(&first.paths[0], b"invalid").unwrap();
+        assert_eq!(
+            Catalog::open(&base, None).unwrap().active.unwrap().verses,
+            changed
+        );
+        assert!(Catalog::import(&base, path, vec![]).is_err());
+        assert_eq!(Catalog::open(&base, None).unwrap().paths.len(), 2);
+    }
+    #[test]
+    fn passage_splits_long_unicode_text_without_losing_characters() {
+        let long = "🌲漢字".repeat(128);
+        let dir = tempfile::tempdir().unwrap();
+        let rows = vec![
+            ("Book 7:1".to_owned(), long.clone()),
+            ("Book 7:2".to_owned(), "A short phrase".into()),
+        ];
+        let mut b = Browser {
+            catalog: Catalog::import(dir.path(), Path::new("Edition.xml"), rows).unwrap(),
+            ..Default::default()
+        };
+        b.select_all().unwrap();
+        let s = b
+            .catalog
+            .active
+            .as_ref()
+            .unwrap()
+            .passage(&b.selected)
+            .unwrap();
+        assert_eq!(s.name(), "Book 7:1–2");
+        assert_eq!(s.cues.len(), 4);
+        let restored = s.cues[..3]
+            .iter()
+            .map(|c| c.text.strip_suffix("\nBook 7:1").unwrap())
+            .collect::<String>();
+        assert_eq!(restored, long);
+        assert_eq!(s.cues[3].text, "A short phrase\nBook 7:2");
+        assert_eq!(
+            Show::parse(std::str::from_utf8(&s.export().unwrap()).unwrap())
+                .unwrap()
+                .data,
+            s.data
+        );
+    }
+
+    #[test]
+    fn large_edition_reopens_and_searches_beyond_first_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = vec![];
+        for book in 1..=66 {
+            for chapter in 1..=20 {
+                for verse in 1..=24 {
+                    rows.push((
+                        format!("Volume {book} {chapter}:{verse}"),
+                        format!("Record from {book}, page {chapter}, row {verse}."),
+                    ));
+                }
+            }
+        }
+        let count = rows.len();
+        Catalog::import(dir.path(), Path::new("Large.xml"), rows).unwrap();
+        let mut b = Browser {
+            catalog: Catalog::open(dir.path(), None).unwrap(),
+            ..Default::default()
+        };
+        b.search("Volume 66 20:24").unwrap();
+        assert_eq!(b.rows().collect::<Vec<_>>(), vec![count - 1]);
+        b.search("page 20, row 24.").unwrap();
+        assert_eq!(b.rows().len(), 66);
+        b.turn(1);
+        b.toggle(count - 1).unwrap();
+        assert_eq!(b.selected.len(), 1);
+        assert!(b.search("Vol 2:1").is_err());
+        assert!(b.selected.is_empty());
+    }
+}
