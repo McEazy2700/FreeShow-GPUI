@@ -609,7 +609,7 @@ impl Desk {
                         self.cue()
                             .layers
                             .iter()
-                            .filter(|l| l.widget.is_some() && !table::is_layer(l))
+                            .filter(|l| l.widget.is_some() && !table::is_layer(l) && !matches!(l.widget.as_deref(),Some(widget::Widget::Chart(_))))
                             .map(|l| {
                                 let label = if matches!(
                                     l.widget.as_deref(),
@@ -622,6 +622,7 @@ impl Desk {
                                 button(cx, "delete", label, RemoveWidget(l.item))
                             }),
                     )
+                    .child(self.chart_tools(cx))
                     .child(title("Text box delay (seconds)"))
                     .child(
                         row()
@@ -940,6 +941,65 @@ impl Desk {
             "Help" => self.help_panel(main, cx),
             _ => self.grid(width, cx),
         }
+    }
+    fn chart_tools(&self, cx: &Context<Self>) -> Div {
+        let buttons = |index| {
+            row().children([("Bar", "bar"), ("Line", "line"), ("Pie", "pie")].map(
+                |(label, kind)| {
+                    button(cx, "", label, Cmd::Chart(index, kind))
+                        .flex_1()
+                        .px_1()
+                        .bg(theme::chrome(LIGHT))
+                },
+            ))
+        };
+        col()
+            .gap_1()
+            .child(title("Charts"))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .child("Enter Label: 30 or paste columns for label, value and optional color."),
+            )
+            .child(input(&self.chart_grid))
+            .child(
+                row()
+                    .gap_1()
+                    .child("Hole %")
+                    .child(div().min_w_0().flex_1().child(input(&self.chart_hole))),
+            )
+            .child("Add chart")
+            .child(buttons(None))
+            .children(
+                self.cue()
+                    .layers
+                    .iter()
+                    .filter(|l| matches!(l.widget.as_deref(), Some(widget::Widget::Chart(_))))
+                    .enumerate()
+                    .map(|(n, l)| {
+                        let i = l.item;
+                        let raw = &self.show().data["slides"][&self.cue().id]["items"][i];
+                        col()
+                            .gap_1()
+                            .child(
+                                row()
+                                    .child(button(
+                                        cx,
+                                        "",
+                                        format!(
+                                            "Load #{} ({})",
+                                            n + 1,
+                                            string(&raw["chart"]["type"])
+                                        ),
+                                        Cmd::LoadChart(i),
+                                    ))
+                                    .child(spacer())
+                                    .child(button(cx, "delete", "", Cmd::RemoveWidget(i))),
+                            )
+                            .child(format!("Update chart #{}", n + 1))
+                            .child(buttons(Some(i)))
+                    }),
+            )
     }
     fn edit_panel(&self, main: Div, width: f32, cx: &Context<Self>) -> Div {
         let e = &self.editor;

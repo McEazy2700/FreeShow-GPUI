@@ -7,6 +7,7 @@ fn id(key: &str) -> &str {
 }
 
 fn find<'a>(source: &'a Source, name: &str) -> Option<&'a V> {
+    let name = normalized(name);
     let v = &source.variable_data.as_ref()?["manifest"]["variables"];
     v.as_object()?
         .values()

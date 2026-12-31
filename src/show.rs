@@ -121,7 +121,10 @@ impl Layer {
             chords: crate::chords::Sheet::read(source),
             widget: crate::widget::Widget::read(source),
             editable: source["lines"].is_array()
-                && !matches!(string(&source["type"]), "clock" | "qr_code" | "table"),
+                && !matches!(
+                    string(&source["type"]),
+                    "clock" | "qr_code" | "table" | "chart"
+                ),
             panel: crate::decoration::Panel::read(box_style, bounds),
             fit: crate::decoration::Fit::read(source),
             click_reveal: source["clickReveal"] == true,
@@ -353,7 +356,7 @@ impl Show {
                                 || it["style"].is_string()
                                 || matches!(
                                     string(&it["type"]),
-                                    "clock" | "qr_code" | "table" | "variable"
+                                    "clock" | "qr_code" | "table" | "chart" | "variable"
                                 )
                         })
                         .filter_map(|(j, it)| {

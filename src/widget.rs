@@ -12,6 +12,7 @@ use std::{f32::consts::TAU, sync::Arc};
 
 #[derive(Debug)]
 pub enum Widget {
+    Chart(crate::chart::Chart),
     Table(crate::table::Table),
     Code {
         size: u16,
@@ -25,6 +26,7 @@ pub enum Widget {
 impl Widget {
     pub fn read(v: &Value) -> Option<Arc<Self>> {
         match string(&v["type"]) {
+            "chart" => crate::chart::Chart::read(v).map(Self::Chart).map(Arc::new),
             "table" => crate::table::Table::read(v)
                 .ok()
                 .map(Self::Table)
@@ -93,9 +95,12 @@ impl Widget {
         }
     }
     pub fn ticking(&self) -> bool {
-        !matches!(self, Self::Code { .. } | Self::Table(_))
+        !matches!(self, Self::Code { .. } | Self::Table(_) | Self::Chart(_))
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
+        if let Self::Chart(chart) = self.as_ref() {
+            return chart.render(layer, box_view, width);
+        }
         if let Self::Table(table) = self.as_ref() {
             return table.render(layer, box_view, width);
         }

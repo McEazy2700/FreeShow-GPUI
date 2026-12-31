@@ -6,6 +6,7 @@ mod audio;
 mod bindings;
 mod broadcast;
 mod catalog;
+mod chart;
 mod chords;
 mod clip;
 mod controller;
@@ -294,6 +295,8 @@ enum Cmd {
     BoxAt(usize),
     AddBox,
     Table(table::Action),
+    LoadChart(usize),
+    Chart(Option<usize>, &'static str),
     Widget(&'static str),
     RemoveWidget(usize),
     RemoveBox,
@@ -619,6 +622,8 @@ struct Desk {
     overlay: Field,
     overlay_editor: Option<overlays::Editor>,
     overlay_page: usize,
+    chart_grid: Field,
+    chart_hole: Field,
     code: Field,
     minutes: Field,
     project_title: Field,
@@ -692,6 +697,8 @@ impl Desk {
             menu: "",
             grid: UniformListScrollHandle::new(),
             finder: search::Finder::new(w, cx),
+            chart_grid: field("East: 50\nWest: 30\nNorth: 20", "Label: 30", 4, w, cx),
+            chart_hole: field("0", "Ring hole %", 1, w, cx),
             code: field("", "QR text or link", 1, w, cx),
             scenes: None,
             quick: None,
@@ -1123,6 +1130,7 @@ impl Desk {
                     | Table(
                         table::Action::Select(_) | table::Action::Add | table::Action::Remove(_)
                     )
+                    | Chart(_, _)
                     | Widget(_)
                     | RemoveWidget(_)
                     | AddBox
@@ -1474,6 +1482,15 @@ impl Desk {
             Scripture(action) => self.scripture_command(action, w, cx)?,
             StyleTemplate(action) => self.template_action(action, w, cx)?,
             Chords(a) => self.chord_action(a, w, cx)?,
+            LoadChart(i) => {
+                let data = &self.show().data["slides"][&self.cue().id]["items"][i]["chart"];
+                let grid = chart::edit_text(string(&data["data"]))?;
+                let hole = data["holeSize"].as_f64().unwrap_or(0.).to_string();
+                self.chart_grid.update(cx, |f, cx| f.set_value(grid, w, cx));
+                self.chart_hole.update(cx, |f, cx| f.set_value(hole, w, cx));
+                self.status =
+                    "Loaded chart data. Choose a type below the chart number to update it.".into();
+            }
             Table(action) => self.table_command(action, w, cx)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
             Animate(action) => self
@@ -1619,6 +1636,18 @@ impl Desk {
                     );
                 }
                 match cmd {
+                    Chart(i, kind) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        chart::write(
+                            items,
+                            i,
+                            kind,
+                            &value(&self.chart_grid, cx),
+                            &value(&self.chart_hole, cx),
+                        )?;
+                    }
                     Widget(kind) => {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()
@@ -1649,10 +1678,11 @@ impl Desk {
                             .as_array_mut()
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
                         ensure!(
-                            items
-                                .get(k)
-                                .is_some_and(|v| matches!(string(&v["type"]), "clock" | "qr_code")),
-                            "Select a QR code or clock"
+                            items.get(k).is_some_and(|v| matches!(
+                                string(&v["type"]),
+                                "clock" | "qr_code" | "chart"
+                            ) && v["locked"] != true),
+                            "Select an unlocked QR code, clock or chart"
                         );
                         items.remove(k);
                     }

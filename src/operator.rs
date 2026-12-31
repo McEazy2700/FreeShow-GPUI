@@ -396,7 +396,30 @@ fn operator_windows() {
                                         );
                                     }
                                     176..=180 => d.exercise_songbooks(step - 176, w, cx),
-                                181 => {
+                                    181 => {
+                                        d.handle(Page("Edit"),w,cx);
+                                        d.chart_grid.update(cx,|f,cx|f.set_value("North: 60\nSouth: 40",w,cx));
+                                        d.handle(Chart(None, "bar"),w,cx);
+                                    }
+                                    182 => {
+                                        let i=d.cue().layers.last().unwrap().item;
+                                        assert_eq!(d.show().data["slides"][&d.cue().id]["items"][i]["chart"]["type"],"bar","{}",d.status);
+                                        d.handle(LoadChart(i),w,cx);
+                                        d.chart_hole.update(cx,|f,cx|f.set_value("45",w,cx));
+                                        d.handle(Chart(Some(i),"pie"),w,cx);
+                                    }
+                                    183 => {
+                                        let i=d.cue().layers.last().unwrap().item;
+                                        let chart=&d.show().data["slides"][&d.cue().id]["items"][i]["chart"];
+                                        assert_eq!(chart["type"],"pie","{}",d.status);
+                                        assert_eq!(chart["holeSize"].as_f64(),Some(45.));
+                                        assert!(chart["data"].as_str().unwrap().contains("North"));
+                                        d.handle(RemoveWidget(i),w,cx);
+                                        assert!(d.cue().layers.iter().all(|l|l.item!=i));
+                                        d.handle(Undo(false),w,cx);
+                                        assert_eq!(d.cue().layers.last().unwrap().item,i);
+                                    }
+                                    184 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -406,7 +429,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 181 {
+                if step == 184 {
                     break;
                 }
                 if advance {

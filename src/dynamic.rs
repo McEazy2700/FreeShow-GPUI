@@ -93,6 +93,12 @@ fn ticking(text: &str) -> bool {
     .iter()
     .any(|k| text.contains(k))
 }
+fn chart_tokens(cue: &Cue) -> impl Iterator<Item = &str> {
+    cue.layers.iter().filter_map(|l| match l.widget.as_deref() {
+        Some(crate::widget::Widget::Chart(chart)) => chart.tokens.as_deref(),
+        _ => None,
+    })
+}
 impl Source {
     pub(crate) fn live_show(&self) -> &Show {
         &self.show
@@ -109,11 +115,14 @@ impl Source {
             cue.text.as_str(),
             next.map_or("", |k| show.cues[k].text.as_str()),
         ];
-        let current_dynamic = texts[0].contains('{');
+        let more =
+            || chart_tokens(cue).chain(next.into_iter().flat_map(|k| chart_tokens(&show.cues[k])));
+        let current_dynamic = texts[0].contains('{') || chart_tokens(cue).next().is_some();
         if !with_next && !current_dynamic {
             return None;
         }
-        let next_dynamic = texts[1].contains('{');
+        let next_dynamic = texts[1].contains('{')
+            || next.is_some_and(|k| chart_tokens(&show.cues[k]).next().is_some());
         Some(Self {
             show: show.clone(),
             index: n,
@@ -121,12 +130,13 @@ impl Source {
             project_index: i,
             project_name: p.name.clone(),
             context: texts
-                .iter()
-                .any(|s| needs_context(s))
+                .into_iter()
+                .chain(more())
+                .any(needs_context)
                 .then(|| Arc::new(fields::ProjectInfo::new(p, i))),
             metadata: p.interchange_data.clone(),
             variable_data: p.interchange_data.clone(),
-            ticking: texts.iter().any(|s| ticking(s)),
+            ticking: texts.into_iter().chain(more()).any(ticking),
             current_dynamic,
             next_dynamic,
         })
@@ -152,7 +162,7 @@ impl Source {
     }
     pub fn resolve(&self, index: usize, now: DateTime<Local>, desk: Option<&Desk>) -> Arc<Cue> {
         let original = &self.show.cues[index];
-        if !original.text.contains('{') {
+        if !original.text.contains('{') && chart_tokens(original).next().is_none() {
             return original.clone();
         }
         self.resolver(index, now, desk).cue(original)
@@ -271,6 +281,11 @@ impl Resolver<'_> {
     fn cue(&mut self, original: &Arc<Cue>) -> Arc<Cue> {
         let mut result = original.clone();
         for (i, l) in original.layers.iter().enumerate() {
+            if let Some(crate::widget::Widget::Chart(chart)) = l.widget.as_deref()
+                && let Some(widget) = chart.resolve(|s| self.text(s))
+            {
+                Arc::make_mut(&mut Arc::make_mut(&mut result).layers)[i].widget = Some(widget);
+            }
             if !l.text.contains('{') {
                 continue;
             }
