@@ -2,8 +2,10 @@
 mod actions;
 mod controller;
 mod controls;
+mod dynamic;
 mod formatting;
 mod library;
+mod live;
 #[cfg(test)]
 mod operator;
 mod planning;
@@ -391,6 +393,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    live: live::Live,
     timeline: timeline::Sequencer,
     designer: stage::Designer,
     planner: planning::Planner,
@@ -457,6 +460,7 @@ impl Desk {
         let prefs = views::Preferences::read();
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let mut d = Self {
+            live: live::Live::default(),
             timeline: timeline::Sequencer::new(w, cx),
             designer: stage::Designer::new(),
             planner: planning::Planner::new(w, cx),
@@ -503,6 +507,7 @@ impl Desk {
             advance_on_end: false,
             remote: None,
         };
+        d.refresh_values(true);
         d.display = cx
             .displays()
             .iter()
@@ -519,8 +524,12 @@ impl Desk {
                 if this
                     .update(cx, |d, cx| {
                         let mut repaint = false;
-                        let mut frame_ready = false;
-                        interval = if d.decoder.is_some() { 20 } else { 120 };
+                        let mut frame_ready = d.poll_live(cx);
+                        interval = if d.decoder.is_some() || d.live.running() {
+                            20
+                        } else {
+                            120
+                        };
                         if let Some(decoder) = &d.decoder {
                             match decoder.poll() {
                                 Ok(Some(frame)) => {
@@ -579,6 +588,7 @@ impl Desk {
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             repaint |= d.tick_plan(cx);
+                            repaint |= d.refresh_values(false);
                             if let Some(err) = d.writer.error()
                                 && d.status != err
                             {
@@ -689,6 +699,7 @@ impl Desk {
             .scroll_to_item(self.rows.locate(s.cue).0, ScrollStrategy::Center);
     }
     fn stop_motion(&mut self, _cx: &mut Context<Self>) {
+        self.live.stop();
         self.decoder = None;
         self.linked_motion = None;
         self.screen.motion = None;
@@ -783,6 +794,7 @@ impl Desk {
                 n,
                 &mut self.screen,
             );
+            self.refresh_values(true);
             self.emit_controls(n);
             self.timeline_capture(n, cx);
             self.reveal();
@@ -1069,6 +1081,7 @@ impl Desk {
             }
             Clear(layer) => match layer {
                 "Text" => self.screen.hide_text = !self.screen.hide_text,
+                "Media" if self.live.on_air() => self.stop_motion(cx),
                 "Media" => self.screen.hide_bg = !self.screen.hide_bg,
                 "Overlays" => self.screen.overlay.clear(),
                 "Timer" => {

@@ -7,6 +7,7 @@ use std::time::Instant;
 type Stroke = (u32, Arc<Vec<(f32, f32)>>);
 #[derive(Clone, Default)]
 pub struct Screen {
+    pub dynamic: Option<Arc<crate::dynamic::Source>>,
     stage_labels: Arc<std::sync::OnceLock<[Layer; 3]>>,
     previous: Option<Arc<Cue>>,
     change: Option<Change>,
@@ -27,6 +28,7 @@ pub struct Screen {
 impl Screen {
     pub fn take(&mut self, s: &Show, index: usize) {
         self.stage_labels = Default::default();
+        self.dynamic = None;
         let next = &s.cues[index];
         let same = self
             .position
@@ -57,6 +59,18 @@ impl Screen {
             0 => None,
             v => Instant::now().checked_add(Duration::from_secs(v)),
         };
+    }
+    pub fn resolve(&mut self, current: Arc<Cue>, next: Option<Arc<Cue>>) {
+        let old = self.reveal.as_ref().map(|r| r.progress().0).unwrap_or(0);
+        self.reveal = crate::reveal::Reveal::start(&current);
+        self.current = Some(if let Some(r) = self.reveal.as_mut() {
+            r.move_by(old as i32);
+            r.visible()
+        } else {
+            current
+        });
+        self.next = next;
+        self.stage_labels = Default::default();
     }
     pub fn step_reveal(&mut self, direction: i32) -> bool {
         let Some(reveal) = self.reveal.as_mut() else {

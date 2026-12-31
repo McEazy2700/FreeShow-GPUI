@@ -65,6 +65,64 @@ fn run(l: &Layer, style: &str, len: usize) -> TextRun {
     }
 }
 impl Rich {
+    // Substitutions inherit the style of the opening brace, even when a
+    // placeholder crosses a run boundary. Walk the run lengths only once.
+    pub fn substitute(
+        &self,
+        source: &str,
+        edits: &[(std::ops::Range<usize>, String)],
+    ) -> (String, Self) {
+        let mut output = String::new();
+        let mut runs = vec![];
+        let mut styles = self.runs.iter();
+        let mut style = styles.next();
+        let mut end = style.map_or(0, |s| s.len);
+        let mut pos = 0;
+        for (range, value) in edits
+            .iter()
+            .map(|(r, v)| (r.clone(), v.as_str()))
+            .chain(std::iter::once((source.len()..source.len(), "")))
+        {
+            while pos < range.start {
+                while pos >= end && style.is_some() {
+                    style = styles.next();
+                    end += style.map_or(0, |s| s.len);
+                }
+                let Some(s) = style else {
+                    break;
+                };
+                let stop = range.start.min(end);
+                output.push_str(&source[pos..stop]);
+                runs.push(TextRun {
+                    len: stop - pos,
+                    ..s.clone()
+                });
+                pos = stop;
+            }
+            while pos >= end && style.is_some() {
+                style = styles.next();
+                end += style.map_or(0, |s| s.len);
+            }
+            if let Some(s) = style
+                && !value.is_empty()
+            {
+                output.push_str(value);
+                runs.push(TextRun {
+                    len: value.len(),
+                    ..s.clone()
+                });
+            }
+            pos = range.end;
+        }
+        (
+            output,
+            Self {
+                runs: Arc::new(runs),
+                size: Default::default(),
+            },
+        )
+    }
+
     pub fn prefix(&self, mut len: usize) -> Self {
         let mut runs = vec![];
         for run in self.runs.iter() {

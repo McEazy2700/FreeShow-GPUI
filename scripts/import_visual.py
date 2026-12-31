@@ -10,6 +10,7 @@ import os
 import zipfile
 
 def examples():
+    yield "Conference.pptx", (Path(__file__).resolve().parents[1]/"tests/fixtures/Conference.pptx").read_bytes(), ["PLENARY","BREAKOUT"]
     yield "Agenda.txt", "[Intro]\nREGISTRATION\n\n[Verse]\nThe doors open".encode("utf-16"), ["REGISTRATION"]
     yield "Order.opensong", b"""<song><title>Order</title><presentation>C V1 C</presentation>
     <lyrics>[V1]

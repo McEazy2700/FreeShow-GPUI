@@ -344,7 +344,10 @@ impl Desk {
                         };
                         let mut line = row().pl(px(4.)).h(px(height));
                         for &n in d.rows.row(r) {
-                            let cue = &d.show().cues[n];
+                            let resolved =
+                                dynamic::Source::new(d.project(), d.selection.show, n, false)
+                                    .map(|s| s.resolve(n, chrono::Local::now(), Some(d)));
+                            let cue = resolved.as_ref().unwrap_or(&d.show().cues[n]);
                             let active = d.screen.position.as_ref().is_some_and(|(k, i)| {
                                 k == &d.show().key
                                     && (*i == n
@@ -769,6 +772,7 @@ impl Desk {
             "Stage" => self.stage_panel(main, width, height, cx),
             "Draw" => self.draw_panel(main, width, height, cx),
             "Controls" => self.controls_panel(main, cx),
+            "Camera" => self.camera_panel(main, width, height, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Settings" => self.settings_panel(main, cx),
             "Help" => self.help_panel(main, cx),
@@ -1129,6 +1133,7 @@ impl Desk {
             }
             "Functions" => {
                 controls = controls
+                    .child(button(cx, "display", "Camera", Page("Camera")))
                     .child(button(cx, "timer", "Timeline", Page("Timeline")))
                     .child(icon("timer", 20., PINK))
                     .child("Countdown")
@@ -1180,6 +1185,7 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.presented.update(&self.screen.motion, w);
+        self.live.retire(w);
         self.screen.animate(w);
         let view = w.viewport_size();
         let width = f32::from(view.width);
@@ -1197,6 +1203,7 @@ impl Render for Desk {
                     .when(self.menu == t, |b| b.bg(rgb(LIGHT))),
             );
         }
+        head = self.camera_alert(head, cx);
         if !self.status.is_empty() {
             head = head.child(
                 button(cx, "", self.status.clone(), Dismiss)

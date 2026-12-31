@@ -8,7 +8,7 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 | --- | --- | --- |
 | Operator and keyboard | The separate `operator_windows` process opens a temporary service, drives GPUI, checks linked edits, undo, redo, locking, disabled slides, views, autosave and F1. | Keyboard layouts, high DPI and screen reader behavior |
 | Audience and stage | `scripts/visual.py` saves screenshots of both windows, checks text with OCR, examines colors and frame changes, and verifies stage notes stay off the projector. | Physical projectors, different scaling across displays, reconnecting monitors, frame timing under sustained load |
-| File import | `scripts/import_visual.py` opens five documents with the application executable. It reads audience text after each take, including repeated chorus order, multiple pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
+| File import | `scripts/import_visual.py` opens six documents with the application executable. It reads audience text after each take, including repeated chorus order, multiple pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
 | Document safety | Unit tests for unknown properties, project item order, media packing, failed imports, undo snapshots and atomic writes | Interrupted upgrades, storage exhaustion, long Windows paths, permissions and simultaneous editing |
 | Graphics and media | Synthetic silent H.264 fixture, one-shot auto-advance, independent text and media transitions, long and multilingual text, hidden layers, and images | Hardware codecs, multiple audio interfaces, hours-long playback, typography with missing fonts and complex scripts |
 | Controls | Loopback UDP, command learning, persistence, output lock and prevention of echo. MIDI messages are tested in memory. | Physical MIDI ports, reconnects and controller interoperability |
@@ -27,6 +27,8 @@ xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash sc
 ```
 
 The workflow uploads the captured images and the application logs in the visual-results artifact. Files open under a temporary data directory to avoid modifying an operator's saved session. Screenshots from the initial Linux run are shown below.
+
+![Show, stage, calendar and timeline windows](operator-checks.jpg)
 
 ![Audience samples](audience-checks.jpg)
 

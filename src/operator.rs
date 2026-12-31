@@ -86,6 +86,7 @@ fn operator_windows() {
                                     assert_eq!(d.show().cues.len(), 5);
                                     d.controls_check(w, cx);
                                     d.timeline_check(w, cx);
+                                    d.camera_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {

@@ -83,6 +83,9 @@ def fixture():
         "blank":[],
         "art":[dict(src=str(ROOT/"assets/night.jpg"),type="media",style="left:70px;top:95px;width:790px;height:880px;"),
                item("PANEL TWO",box=(900,80,955,930))],
+        "dynamic":[item("{show_name}\nPAGE {slide_number} OF {layout_slides}\n{meta_speaker?PENDING}",size=104)],
+        "reveal":[item("OUTLINE",box=(30,100,1860,220)),
+                  dict(item("MORNING\nEVENING",box=(30,350,1860,620)),lineReveal=True)],
         "lines":[item("FIRST\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nLAST",size=154)],
     }
 
@@ -160,6 +163,13 @@ def run(binary,private):
                 check(white>70,name+" has no readable text")
             if name in ("art","image"):
                 check(len(set(pixels))>1200,name+" missing media")
+            if name=="reveal":
+                for key,step in [("Right","first"),("Right","both"),("Left","back"),("Right","again")]:
+                    send(key)
+                    time.sleep(.35)
+                    prev=after_change(audience,"reveal-"+step,previous)
+                    previous=prev
+                check(grab(audience,"reveal-final").tobytes()==previous.tobytes(),"Unstable line reveal")
             if name=="reading":
                 rows=sum(any(min(img.getpixel((u,v)))>155 for u in range(0,img.width,2)) for v in range(img.height))
                 check(rows>55,"Reading shrank to an illegible single line")
@@ -175,11 +185,21 @@ def run(binary,private):
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=8)
-    for name,expected in {"intro":["CONFERENCE","WELCOME"],"reading":["FINISH"],"lines":["FIRST","LAST"],"lower":["JORDAN","SPEAKER"],"mixed":["ALPHA","BETA"]}.items():
+    expected_pages={
+        "dynamic":["VISUAL","CHECKS","PAGE","PENDING"],
+        "reveal":["OUTLINE"],"reveal-first":["OUTLINE","MORNING"],
+        "reveal-both":["MORNING","EVENING"],"reveal-back":["MORNING"],
+        "reveal-again":["MORNING","EVENING"],
+        "intro":["CONFERENCE","WELCOME"],"reading":["FINISH"],"lines":["FIRST","LAST"],"lower":["JORDAN","SPEAKER"],"mixed":["ALPHA","BETA"]}
+    for name,expected in expected_pages.items():
         result=subprocess.run(["tesseract",str(OUT/(name+".png")),"stdout","--psm","6"],capture_output=True,text=True,check=True)
         text=result.stdout.upper()
         check(all(v in text for v in expected),name+" missing OCR content: "+repr(text))
         check("PRIVATE" not in text,"Notes on audience screen")
+        if name=="dynamic":
+            check(str(list(tests).index(name)+1) in text and str(len(tests)) in text, "Wrong page values: "+text)
+        if name in ("reveal","reveal-first","reveal-back"):
+            check("EVENING" not in text and (name!="reveal" or "MORNING" not in text), "Unexpected revealed line: "+text)
     for name in ("intro","reading","lines","lower"):
         result=subprocess.run(["tesseract",str(OUT/("stage-"+name+".png")),"stdout","--psm","6"],capture_output=True,text=True,check=True)
         text=result.stdout.upper()
