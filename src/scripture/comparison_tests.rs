@@ -87,6 +87,10 @@ fn native_dual_text_roundtrip_preserves_numbered_dynamic_fields() {
     assert_eq!(show.name(), "Field 2:2–3");
     assert_eq!(show.cues.len(), 2);
     assert_eq!(show.data["reference"]["data"]["translations"], 2);
+    assert_eq!(
+        show.data["reference"]["data"]["verses"],
+        crate::json!([[2, 3]])
+    );
     let mut s = Show::parse(std::str::from_utf8(&show.export().unwrap()).unwrap()).unwrap();
     assert_eq!(show.data, s.data);
     let layers = &s.cues[0].layers;
@@ -201,4 +205,79 @@ fn recent_history_keeps_latest_distinct_entries_and_failed_save_is_atomic() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("readings.json"), br#"{"history":[{}]}"#).unwrap();
     assert!(Shelf::load(dir.path()).is_err());
+}
+
+#[test]
+fn explicit_offset_is_scoped_to_pair_book_and_chapter_and_resets_when_relinked() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = paired(dir.path());
+    let secondary = b.secondary.as_ref().unwrap();
+    let mut shelf = linked();
+    assert!(shelf.secondary("English", secondary, "Field 2:1").is_none());
+    shelf
+        .edit(dir.path(), |s| {
+            assert_eq!(s.shift("English", "Français", "Field", "2", 1)?, 1);
+            Ok(())
+        })
+        .unwrap();
+    let mut shelf = Shelf::load(dir.path()).unwrap();
+    assert_eq!(
+        shelf
+            .secondary("English", secondary, "Field 2:1")
+            .unwrap()
+            .0,
+        "Champ 2:2"
+    );
+    assert_eq!(shelf.offset("English", "Français", "Field", "3"), 0);
+    assert_eq!(shelf.offset("Other", "Français", "Field", "2"), 0);
+    assert!(shelf.secondary("English", secondary, "Field 2:3").is_none());
+    assert!(
+        shelf
+            .secondary("English", secondary, "Field 2:1a")
+            .is_none()
+    );
+    assert!(
+        shelf
+            .shift("English", "Français", "Field", "2", 250)
+            .is_err()
+    );
+    assert_eq!(
+        shelf.shift("English", "Français", "Field", "2", 0).unwrap(),
+        0
+    );
+    assert_eq!(
+        shelf
+            .shift("English", "Français", "Field", "2", -1)
+            .unwrap(),
+        -1
+    );
+    assert!(shelf.secondary("English", secondary, "Field 2:1").is_none());
+    shelf.link("English", "Français", "Field", None).unwrap();
+    assert_eq!(shelf.offset("English", "Français", "Field", "2"), 0);
+}
+
+#[test]
+fn reference_metadata_uses_chapter_lists_and_preserves_non_numeric_verse_labels() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = Browser {
+        catalog: Catalog::import(
+            dir.path(),
+            Path::new("Test.xml"),
+            vec![
+                ("Field 2:1".into(), "One.".into()),
+                ("Field 2:2a".into(), "Two A.".into()),
+                ("Field 3:1".into(), "One again.".into()),
+            ],
+        )
+        .unwrap(),
+        ..Default::default()
+    };
+    b.selected = BTreeSet::from([0, 1, 2]);
+    let show = b
+        .show(&Shelf::default().reading(&b, &b.selected).unwrap())
+        .unwrap();
+    let data = &show.data["reference"]["data"];
+    assert_eq!(data["chapter"], 2);
+    assert_eq!(data["verses"], crate::json!([[1, "2a"], [1]]));
+    assert_eq!(data["translations"], 1);
 }

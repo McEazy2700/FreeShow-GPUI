@@ -70,6 +70,38 @@ fn metadata(
     data[format!("scripture{num}_book_abbr")] = json!(book.chars().take(3).collect::<String>());
 }
 
+fn label(value: &str) -> V {
+    if let Ok(n) = value.parse::<u32>()
+        && value == n.to_string()
+    {
+        json!(n)
+    } else {
+        json!(value)
+    }
+}
+
+/// FreeShow's activeVerses is a list per chapter. Retain the unabridged
+/// references separately so readings spanning books can also round trip.
+fn reference(reading: &Reading, versions: &str) -> V {
+    let (chapter_label, _) = reading.references[0].rsplit_once(':').unwrap();
+    let (book, chapter) = chapter_label.rsplit_once(' ').unwrap();
+    let mut verses: Vec<Vec<V>> = Vec::new();
+    let mut previous = None;
+    for reference in &reading.references {
+        let (chapter, number) = reference.rsplit_once(':').unwrap();
+        if previous != Some(chapter) {
+            previous = Some(chapter);
+            verses.push(Vec::new());
+        }
+        verses.last_mut().unwrap().push(label(number));
+    }
+    json!({"type":"scripture","data":{
+        "collection":versions,"translations":if reading.other.is_some(){2}else{1},"version":versions,"api":false,
+        "book":book,"chapter":label(chapter),"verses":verses,"references":reading.references,
+        "parallelReferences":reading.parallel
+    }})
+}
+
 impl Browser {
     pub(super) fn show(&self, reading: &Reading) -> Result<Show> {
         let a = self
@@ -78,7 +110,9 @@ impl Browser {
             .as_ref()
             .context("Import a Bible first")?;
         let Some(b) = &self.secondary else {
-            return a.passage(&self.selected);
+            let mut show = a.passage(&self.selected)?;
+            show.data["reference"] = reference(reading, &a.name);
+            return Ok(show);
         };
         let title1 = title(&reading.references);
         let title2 = title(&reading.parallel);
@@ -112,18 +146,7 @@ impl Browser {
         let mut show = Show::new(&title1, &groups);
         show.data["origin"] = json!("scripture");
         show.data["meta"] = json!({"title":title1,"version":versions});
-        let (chapter_label, _) = reading.references[0].rsplit_once(':').unwrap();
-        let (book, chapter) = chapter_label.rsplit_once(' ').unwrap();
-        let verses = reading
-            .references
-            .iter()
-            .filter_map(|r| r.rsplit_once(':').map(|(_, v)| v))
-            .collect::<Vec<_>>();
-        show.data["reference"] = json!({"type":"scripture","data":{
-            "collection":versions,"translations":2,"version":versions,"api":false,
-            "book":book,"chapter":chapter,"verses":verses,"references":reading.references,
-            "parallelReferences":reading.parallel
-        }});
+        show.data["reference"] = reference(reading, &versions);
         for (i, (r1, part1, r2, part2)) in rows.into_iter().enumerate() {
             let slide = &mut show.data["slides"][&show.cues[i].id];
             slide["items"] = json!([column(0, r1, &a.name, part1), column(1, r2, &b.name, part2)]);

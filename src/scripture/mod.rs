@@ -29,6 +29,7 @@ pub(super) enum Action {
     Compare(usize),
     Tab(Tab),
     Link(Option<usize>),
+    Offset(i32),
     Favorite,
     Recall(usize),
     Remove(usize),
@@ -213,6 +214,24 @@ impl Desk {
         match action {
             Action::Compare(i) => self.compare(i, w, cx)?,
             Action::Tab(tab) => self.scripture.tab = tab,
+            Action::Offset(delta) => {
+                let primary = browser.catalog.active.as_ref().context("Select a Bible")?;
+                let secondary = browser
+                    .secondary
+                    .as_ref()
+                    .context("Choose another edition")?;
+                let book = &primary.books[browser.book];
+                let chapter = &book.chapters[browser.chapter].label;
+                shelf.edit(&folder, |s| {
+                    let shift =
+                        s.shift(&primary.name, &secondary.name, &book.name, chapter, delta)?;
+                    self.status = format!(
+                        "{} {chapter} • {} verse offset {shift:+}",
+                        book.name, secondary.name
+                    );
+                    Ok(())
+                })?;
+            }
             Action::Link(index) => {
                 let primary = browser.catalog.active.as_ref().context("Select a Bible")?;
                 let secondary = browser

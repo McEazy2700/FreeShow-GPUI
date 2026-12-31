@@ -111,7 +111,13 @@ impl Desk {
             {
                 let primary = &edition.books[browser.book].name;
                 let link = shelf.mapping(&edition.name, &b.name, primary);
+                let chapter = &edition.books[browser.book].chapters[browser.chapter].label;
+                let shift = shelf.offset(&edition.name, &b.name, primary, chapter);
                 head = head
+                    .child(format!("{primary} {chapter} • Verse offset {shift:+}"))
+                    .child(command("", "−1", Action::Offset(-1)))
+                    .child(command("", "+1", Action::Offset(1)))
+                    .child(command("", "Reset", Action::Offset(0)))
                     .child(command("clear", "Match by name", Action::Link(None)))
                     .child(format!(
                         "{} • {} → Choose the corresponding book in {}",
@@ -272,6 +278,15 @@ impl Desk {
                         let other = shelf.secondary(&edition.name, b, reference);
                         let label = other
                             .map_or_else(|| b.name.clone(), |(r, _)| format!("{} • {r}", b.name));
+                        let mut label = label;
+                        if let Some((left, _)) = reference.rsplit_once(':')
+                            && let Some((book, ch)) = left.rsplit_once(' ')
+                        {
+                            let shift = shelf.offset(&edition.name, &b.name, book, ch);
+                            if shift != 0 {
+                                label.push_str(&format!(" ({shift:+})"));
+                            }
+                        }
                         d.child(
                             col()
                                 .flex_1()

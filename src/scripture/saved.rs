@@ -73,6 +73,15 @@ struct Link {
     translated: String,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct Shift {
+    from: String,
+    to: String,
+    book: String,
+    chapter: String,
+    offset: i32,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Shelf {
@@ -80,6 +89,7 @@ pub(super) struct Shelf {
     pub history: Vec<Reading>,
     pub comparison: Option<(String, String)>,
     links: Vec<Link>,
+    offsets: Vec<Shift>,
     #[serde(skip)]
     pub unavailable: bool,
 }
@@ -105,7 +115,12 @@ impl Shelf {
         ensure!(
             shelf.favorites.len() <= FAVORITES
                 && shelf.history.len() <= RECENT
-                && shelf.links.len() <= 1000,
+                && shelf.links.len() <= 1000
+                && shelf.offsets.len() <= 2000
+                && shelf
+                    .offsets
+                    .iter()
+                    .all(|o| (-250..=250).contains(&o.offset)),
             "Oversized scripture history"
         );
         for entry in shelf.favorites.iter().chain(&shelf.history) {
@@ -188,6 +203,10 @@ impl Shelf {
         book: &str,
         translated: Option<&str>,
     ) -> Result<()> {
+        if self.mapping(from, to, book) != translated {
+            self.offsets
+                .retain(|o| !(o.from == from && o.to == to && o.book == book));
+        }
         self.links
             .retain(|l| !(l.from == from && l.to == to && l.book == book));
         if let Some(translated) = translated {
@@ -202,14 +221,68 @@ impl Shelf {
         Ok(())
     }
 
+    pub fn offset(&self, from: &str, to: &str, book: &str, chapter: &str) -> i32 {
+        self.offsets
+            .iter()
+            .find(|o| o.from == from && o.to == to && o.book == book && o.chapter == chapter)
+            .map_or(0, |o| o.offset)
+    }
+    pub fn shift(
+        &mut self,
+        from: &str,
+        to: &str,
+        book: &str,
+        chapter: &str,
+        delta: i32,
+    ) -> Result<i32> {
+        let offset = if delta == 0 {
+            0
+        } else {
+            self.offset(from, to, book, chapter).saturating_add(delta)
+        };
+        ensure!(
+            (-250..=250).contains(&offset),
+            "Verse offset must be within 250"
+        );
+        self.offsets
+            .retain(|o| !(o.from == from && o.to == to && o.book == book && o.chapter == chapter));
+        if offset != 0 {
+            ensure!(self.offsets.len() < 2000, "Too many chapter offsets");
+            self.offsets.push(Shift {
+                from: from.into(),
+                to: to.into(),
+                book: book.into(),
+                chapter: chapter.into(),
+                offset,
+            });
+        }
+        Ok(offset)
+    }
     pub fn secondary<'a>(
         &self,
         primary: &str,
         secondary: &'a edition::Edition,
         reference: &str,
     ) -> Option<&'a (String, String)> {
-        let (book, _) = reference.rsplit_once(' ')?;
-        let position = secondary.locate(reference, self.mapping(primary, &secondary.name, book))?;
+        let (left, verse) = reference.rsplit_once(':')?;
+        let (book, chapter) = left.rsplit_once(' ')?;
+        let mapping = self.mapping(primary, &secondary.name, book);
+        let offset = self.offset(primary, &secondary.name, book, chapter);
+        let position = if offset == 0 {
+            secondary.locate(reference, mapping)?
+        } else {
+            let number = verse.parse::<u32>().ok()?;
+            // A shift only applies to plain positive numbers. Never carry a
+            // missing or split verse into an adjacent chapter.
+            if number == 0 || number.to_string() != verse {
+                return None;
+            }
+            let shifted = number.checked_add_signed(offset)?;
+            if shifted == 0 {
+                return None;
+            }
+            secondary.locate(&format!("{left}:{shifted}"), mapping)?
+        };
         secondary.verses.get(position)
     }
     /// The tray repaints during playback. Avoid cloning the selected verses
