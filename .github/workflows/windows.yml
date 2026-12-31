@@ -74,7 +74,11 @@ jobs:
         run: |
           cargo test --locked --workspace --release operator_windows -- --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath operator.log
           if ($LASTEXITCODE) {
-            Get-Content operator.log | Select-String -Pattern 'Operator step|panicked|error:|assertion|failed|left:|right:' | Select-Object -Last 14 | ForEach-Object { Write-Host "::error::$_" }
+            Get-Content operator.log | Select-String -Pattern 'panicked at|Preview lost|Window test stalled|assertion|failed|left:|right:' -Context 0,2 | Select-Object -First 3 | ForEach-Object {
+              Write-Host "::error::$($_.Line)"
+              foreach ($line in $_.Context.PostContext) { Write-Host "::error::$line" }
+            }
+            Get-Content operator.log | Select-String -Pattern 'Operator step' | Select-Object -Last 1 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
       - name: Check Windows GUI startup and shutdown

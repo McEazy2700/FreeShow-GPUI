@@ -75,6 +75,7 @@ impl Probe {
     }
     fn pause(&mut self) -> Result<()> {
         self.backend.control(Control::Pause(true))?;
+        self.status.paused = true;
         self.until("native pause", |s| s.state == State::Paused)?;
         thread::sleep(Duration::from_millis(100));
         let paused = self.sample()?;
@@ -92,7 +93,7 @@ impl Probe {
         }
         Ok(())
     }
-    fn seek(&mut self, target: u64) -> Result<()> {
+    fn seek(&mut self, target: u64, phase: Phase) -> Result<()> {
         ensure!(
             self.sample()?.ms.abs_diff(target) >= 250,
             "Expected a nontrivial seek"
@@ -107,9 +108,23 @@ impl Probe {
             Ok(())
         }))?;
         self.backend.control(Control::Seek(target))?;
-        let sample = self.until("WinRT SeekCompleted and target timestamp", |s| {
-            done.load(Ordering::Acquire) && s.state == State::Paused && target.abs_diff(s.ms) <= 100
-        })?;
+        let mut observed = None;
+        let sample = self
+            .until(
+                "paused seek pixels, WinRT SeekCompleted and target timestamp",
+                |s| {
+                    if let Some(pixels) = s.pixels {
+                        observed = Some(pixels);
+                    }
+                    observed == Some(phase)
+                        && done.load(Ordering::Acquire)
+                        && s.state == State::Paused
+                        && target.abs_diff(s.ms) <= 100
+                },
+            )
+            .with_context(|| {
+                format!("Paused seek to {target} ms expected {phase:?}, got {observed:?}")
+            })?;
         self.backend.session.RemoveSeekCompleted(token)?;
         println!(
             "WinRT paused seek requested {target} ms, observed {} ms",
@@ -158,14 +173,22 @@ fn winrt_motion() -> Result<()> {
         (probe.backend.player.Volume()? - 0.37).abs() < 0.01 && probe.backend.player.IsMuted()?,
         "WinRT volume or mute state is incorrect"
     );
-    probe.seek(167)?;
+    probe.seek(167, Phase::Early)?;
+    // Reproduce the operator's private cue workflow. Require the actual
+    // image to change in both directions, with no Play call in between.
+    for _ in 0..3 {
+        probe.seek(1000, Phase::Late)?;
+        probe.seek(167, Phase::Early)?;
+    }
     probe.backend.control(Control::Pause(false))?;
+    probe.status.paused = false;
     probe.until("early pixels after backward seek", |s| {
         s.state == State::Playing && s.ms < 450 && s.pixels == Some(Phase::Early)
     })?;
     probe.pause()?;
-    probe.seek(1000)?;
+    probe.seek(1000, Phase::Late)?;
     probe.backend.control(Control::Pause(false))?;
+    probe.status.paused = false;
     let tail = probe.until("late pixels after forward seek", |s| {
         s.state == State::Playing && s.ms >= 1000 && s.pixels == Some(Phase::Late)
     })?;

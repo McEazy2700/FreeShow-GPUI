@@ -6,6 +6,10 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 use windows::{
     Devices::Enumeration::{
         DeviceClass, DeviceInformation, DeviceInformationUpdate, DeviceWatcher,
@@ -121,6 +125,7 @@ impl Drop for Watch {
 #[derive(Default)]
 struct Events {
     frame: AtomicBool,
+    seek_complete: AtomicBool,
     failed: AtomicBool,
     ended: AtomicBool,
 }
@@ -128,6 +133,8 @@ pub(super) struct Backend {
     player: MediaPlayer,
     session: MediaPlaybackSession,
     events: Arc<Events>,
+    awaiting: Cell<Option<(u64, Instant)>>,
+    video: bool,
     surface: Option<Surface>,
     watch: Option<Watch>,
     _apartment: Apartment,
@@ -170,6 +177,13 @@ impl Backend {
         if video {
             player.SetIsVideoFrameServerEnabled(true)?;
             let flag = events.clone();
+            session.SeekCompleted(
+                &TypedEventHandler::<MediaPlaybackSession, IInspectable>::new(move |_, _| {
+                    flag.seek_complete.store(true, Ordering::Release);
+                    Ok(())
+                }),
+            )?;
+            let flag = events.clone();
             player.VideoFrameAvailable(&TypedEventHandler::<MediaPlayer, IInspectable>::new(
                 move |_, _| {
                     flag.frame.store(true, Ordering::Release);
@@ -202,6 +216,8 @@ impl Backend {
             player,
             session,
             events,
+            video,
+            awaiting: Cell::new(None),
             surface: None,
             watch,
             _apartment: apartment,
@@ -210,13 +226,20 @@ impl Backend {
     pub fn control(&self, command: Control) -> Result<()> {
         match command {
             Control::Pause(true) => self.player.Pause()?,
-            Control::Pause(false) => self.player.Play()?,
+            Control::Pause(false) => {
+                self.awaiting.set(None);
+                self.player.Play()?;
+            }
             Control::Volume(v) => self.player.SetVolume(v as f64 / 100.)?,
             Control::Mute(m) => self.player.SetIsMuted(m)?,
             Control::Repeat(r) => self.player.SetIsLoopingEnabled(r)?,
             Control::Seek(ms) => {
                 self.events.ended.store(false, Ordering::Release);
                 self.events.frame.store(false, Ordering::Release);
+                self.events.seek_complete.store(false, Ordering::Release);
+                if self.video {
+                    self.awaiting.set(Some((ms, Instant::now())));
+                }
                 self.session.SetPosition(TimeSpan {
                     Duration: ms.saturating_mul(10000).min(i64::MAX as u64) as i64,
                 })?;
@@ -243,7 +266,30 @@ impl Backend {
         if self.events.ended.swap(false, Ordering::AcqRel) && !state.repeat {
             state.ended = true;
         }
-        if !self.events.frame.swap(false, Ordering::AcqRel) {
+        let ready = if let Some((target, started)) = self.awaiting.get()
+            && state.paused
+        {
+            // While paused WinRT may raise SeekCompleted without a separate
+            // VideoFrameAvailable. Keep a signalled frame until the seek is
+            // complete. Never expose the previous frame while seeking.
+            let elapsed = started.elapsed();
+            let completed = self.events.seek_complete.load(Ordering::Acquire);
+            if !completed && elapsed < Duration::from_millis(750) {
+                return Ok(None);
+            }
+            let position = self.session.Position()?.Duration.max(0) as u64 / 10000;
+            if position.abs_diff(target) > 100 {
+                return Ok(None);
+            }
+            let available = self.events.frame.swap(false, Ordering::AcqRel);
+            // A no-op seek can omit both events. Give arriving samples one
+            // worker interval before explicitly requesting the held surface.
+            available || elapsed >= Duration::from_millis(100)
+        } else {
+            self.awaiting.set(None);
+            self.events.frame.swap(false, Ordering::AcqRel)
+        };
+        if !ready {
             return Ok(None);
         }
         let w = self.session.NaturalVideoWidth()?;
@@ -259,7 +305,17 @@ impl Backend {
         if self.surface.as_ref().is_none_or(|s| s.size != size) {
             self.surface = Some(Surface::new(size).context("Create video texture")?);
         }
-        Ok(Some(self.surface.as_ref().unwrap().frame(&self.player)?))
+        let copy = self.surface.as_ref().unwrap().frame(&self.player);
+        if copy.is_err()
+            && self
+                .awaiting
+                .get()
+                .is_some_and(|(_, t)| t.elapsed() < Duration::from_secs(2))
+        {
+            return Ok(None);
+        }
+        self.awaiting.set(None);
+        Ok(Some(copy?))
     }
 }
 impl Drop for Backend {
