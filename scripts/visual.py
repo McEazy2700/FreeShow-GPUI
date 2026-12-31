@@ -194,6 +194,16 @@ def run(binary,private):
             if name=="wide":
                 bright=[i%img.width for i,p in enumerate(pixels) if min(p)>180]
                 check(bool(bright) and min(bright)>28 and max(bright)<img.width-28, "Wide glyphs hit the text-box edge")
+        send("Control_L+f")
+        for key in "checks":
+            send(key)
+        time.sleep(.55)
+        grab(desk,"search")
+        send("Return")
+        time.sleep(.55)
+        check(grab(audience,"search-held").tobytes()==previous.tobytes(),"Searching took the selection live")
+        send("Return")
+        wait_for(lambda:grab(audience,"search-taken").tobytes()==intro.tobytes())
         send("F1")
         time.sleep(.5)
         check(max(b for a,b in grab(audience,"clear").getextrema())==0,"F1 did not clear audience")

@@ -26,6 +26,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 | Home, End | First or last slide |
 | L, B | Lock output, hide or restore slide text |
 | F1 | Clear all |
+| Ctrl+F | Search titles, authors, slides and notes. Enter selects the first match. Enter again sends it live. |
 | Ctrl+N, Ctrl+I | Create or import shows |
 | Ctrl+Z, Ctrl+Y | Undo or redo applied project changes |
 | Ctrl+O, F11 | Toggle audience output or full screen |

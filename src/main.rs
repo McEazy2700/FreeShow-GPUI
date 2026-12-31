@@ -19,6 +19,7 @@ mod reveal;
 mod rich;
 mod screen;
 mod scripture;
+mod search;
 mod sections;
 mod session;
 mod show;
@@ -245,6 +246,8 @@ enum Cmd {
     OpenController,
     Planning,
     Search,
+    ResetSearch,
+    Locate(usize, usize),
     Scripture(scripture::Action),
     StyleTemplate(templates::Action),
     Pen(u32),
@@ -426,7 +429,7 @@ struct Desk {
     cycle: bool,
     pen: u32,
     editor: Editor,
-    query: Field,
+    finder: search::Finder,
     overlay: Field,
     code: Field,
     minutes: Field,
@@ -435,7 +438,6 @@ struct Desk {
     agenda: Field,
     scripture: scripture::Library,
     templates: templates::Library,
-    filter: String,
     player: Player,
     writer: session::Writer,
     presented: video::Presented,
@@ -494,7 +496,7 @@ impl Desk {
             tool: "Groups",
             menu: "",
             grid: UniformListScrollHandle::new(),
-            query: field("", "Search…", 1, w, cx),
+            finder: search::Finder::new(w, cx),
             code: field("", "QR text or link", 1, w, cx),
             overlay: field("", "Message", 1, w, cx),
             minutes: field("5", "Minutes", 1, w, cx),
@@ -509,7 +511,6 @@ impl Desk {
             },
             scripture: Default::default(),
             templates: Default::default(),
-            filter: String::new(),
             player: Player::default(),
             writer: session::Writer::new(path),
             presented: Default::default(),
@@ -672,6 +673,9 @@ impl Desk {
         }
         self.reset_editor(w, cx);
         self.order.refresh(&self.selection.project);
+        if self.finder.active {
+            self.find(w, cx);
+        }
         self.order.name = field(
             self.project().section(self.selection.show).unwrap_or(""),
             "Section title",
@@ -920,8 +924,7 @@ impl Desk {
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
             Drawer(t) => {
                 self.drawer = if self.drawer == t { "" } else { t };
-                self.filter.clear();
-                self.query = field("", "Search…", 1, w, cx);
+
                 if self.drawer == "Scripture" {
                     self.open_scripture(w, cx);
                 } else if self.drawer == "Templates" {
@@ -1099,8 +1102,21 @@ impl Desk {
                 self.screen.named_timer = None;
                 self.screen.timer = Some(Instant::now() + Duration::from_secs(min * 60));
             }
+            ResetSearch => {
+                self.finder.query.update(cx, |f, cx| f.set_value("", w, cx));
+                self.find(w, cx);
+            }
             Search => {
-                self.filter = value(&self.query, cx).to_lowercase();
+                self.drawer = "Shows";
+                self.finder.query.update(cx, |f, cx| f.focus(w, cx));
+            }
+            Locate(i, n) => {
+                self.execute(Select(i), w, cx)?;
+                ensure!(n < self.show().cues.len(), "Slide no longer available");
+                self.selection.cue = n;
+                self.drawer = "";
+                self.reset_editor(w, cx);
+                self.reveal();
             }
             Scripture(action) => self.scripture_command(action, w, cx)?,
             StyleTemplate(action) => self.template_action(action, w, cx)?,

@@ -89,6 +89,7 @@ impl Desk {
         let k = e.keystroke.key.as_str();
         let cmd = if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
             match k {
+                "f" => Search,
                 "n" => New,
                 "o" => ToggleOutput(e.keystroke.modifiers.shift),
                 "i" => Open("Shows"),
@@ -1009,11 +1010,11 @@ impl Desk {
         for (i, t) in [
             ("shows", "Shows"),
             ("media", "Media"),
-            ("audio", "Audio"),
             ("overlays", "Overlays"),
-            ("templates", "Templates"),
+            ("audio", "Audio"),
             ("scripture", "Scripture"),
             ("timer", "Timers"),
+            ("templates", "Templates"),
             ("functions", "Functions"),
         ] {
             bar = bar.child(
@@ -1024,6 +1025,17 @@ impl Desk {
             );
         }
         bar = bar.child(spacer());
+        if width >= 1080. {
+            bar = bar.child(
+                div()
+                    .flex_none()
+                    .w(px((width * 0.193).clamp(162., 310.)
+                        - if self.drawer.is_empty() { 0. } else { 36. }))
+                    .child(input(&self.finder.query)),
+            );
+        } else if self.drawer != "Shows" {
+            bar = bar.child(button(cx, "search", "", Search));
+        }
         if !self.drawer.is_empty() {
             bar = bar.child(button(cx, "close", "", Drawer(self.drawer)));
         }
@@ -1042,20 +1054,77 @@ impl Desk {
             "Shows" => {
                 controls = controls
                     .child(button(cx, "import", "Import shows", Open(self.drawer)))
-                    .child(div().w(px(245.)).child(input(&self.query)))
-                    .child(button(cx, "search", "Search", Search));
-                controls = controls.child(button(cx, "add", "New show", New));
-                body = body.child(
-                    row().flex_wrap().gap_2().children(
-                        p.shows
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, s)| s.name().to_lowercase().contains(&self.filter))
-                            .map(|(i, s)| {
-                                button(cx, "show", s.name().to_owned(), Select(i)).bg(rgb(DARK))
-                            }),
-                    ),
-                );
+                    .child(button(cx, "add", "New show", New))
+                    .when(width < 1080., |b| {
+                        b.child(div().w(px(175.)).child(input(&self.finder.query)))
+                    });
+                let total = if self.finder.active {
+                    self.finder.results.len()
+                } else {
+                    p.shows.len()
+                };
+                controls = controls.child(if self.finder.pending {
+                    "Searching…".into()
+                } else if total == 0 {
+                    "No matching shows".into()
+                } else {
+                    format!("{} results", total)
+                });
+                if self.finder.active {
+                    controls = controls.child(button(cx, "close", "Clear search", ResetSearch));
+                }
+                let hits = uniform_list(
+                    "show-results",
+                    total,
+                    cx.processor(|d, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .filter_map(|r| {
+                                let (i, n) = if d.finder.active {
+                                    *d.finder.results.get(r)?
+                                } else {
+                                    (r, 0)
+                                };
+                                let s = d.project().shows.get(i)?;
+                                let c = s.cues.get(n)?;
+                                Some(
+                                    button(cx, "show", s.name().to_owned(), Locate(i, n))
+                                        .bg(rgb(DARK))
+                                        .justify_start()
+                                        .w_full()
+                                        .child(div().text_color(rgb(c.accent)).child(format!(
+                                            "{}   {}",
+                                            n + 1,
+                                            c.group
+                                        )))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(rgb(MUTED))
+                                                .child(
+                                                    c.text
+                                                        .lines()
+                                                        .next()
+                                                        .unwrap_or("")
+                                                        .chars()
+                                                        .take(160)
+                                                        .collect::<String>(),
+                                                ),
+                                        ),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1();
+                return col()
+                    .flex_none()
+                    .h(px(212.))
+                    .bg(rgb(PANEL))
+                    .child(bar)
+                    .child(controls)
+                    .child(hits);
             }
             "Media" => {
                 controls = controls
