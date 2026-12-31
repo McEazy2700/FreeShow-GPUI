@@ -13,7 +13,7 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
-            Dwm::DwmFlush,
+            Dwm::{DWMWA_CLOAKED, DwmFlush, DwmGetWindowAttribute},
             Gdi::{
                 BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HDC,
                 InvalidateRect, PAINTSTRUCT, UpdateWindow,
@@ -21,10 +21,11 @@ use windows::{
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_HWNDPREV,
-            GetWindow, GetWindowRect, IsIconic, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW,
-            RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, WM_ERASEBKGND, WM_PAINT,
-            WNDCLASSW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOTOWNER,
+            GWL_EXSTYLE, GetAncestor, GetWindowLongW, GetWindowRect, HWND_TOPMOST, IsIconic,
+            IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SWP_NOACTIVATE,
+            SWP_SHOWWINDOW, SetWindowPos, WM_ERASEBKGND, WM_PAINT, WNDCLASSW, WS_EX_APPWINDOW,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
     core::{HSTRING, w},
@@ -153,10 +154,29 @@ fn overlap(source: HWND, cover: HWND) -> Result<()> {
                 && b.bottom >= a.top + (a.bottom - a.top) / 2,
             "Synthetic cover did not span the source's top half"
         );
-        ensure!(
-            GetWindow(source, GW_HWNDPREV)? == cover,
-            "Synthetic cover is not above the source"
-        );
+        // Topmost windows are above every ordinary top-level window. Verify
+        // separate z-order bands, not adjacency: WGC's own border and other
+        // compositor windows can legally sit between the two popups.
+        for (hwnd, expected) in [
+            (source, WS_EX_APPWINDOW),
+            (cover, WS_EX_TOOLWINDOW | WS_EX_TOPMOST),
+        ] {
+            let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let mask = WS_EX_APPWINDOW | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            ensure!(
+                GetAncestor(hwnd, GA_ROOTOWNER) == hwnd && style & mask.0 == expected.0,
+                "Unexpected synthetic popup stacking band: style {style:#x}, expected {:#x}",
+                expected.0
+            );
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            )?;
+            ensure!(cloaked == 0, "Synthetic popup is cloaked");
+        }
     }
     Ok(())
 }
@@ -193,7 +213,7 @@ pub(super) fn run() -> Result<()> {
         )?;
         SOURCE.store(source.0 as usize, Relaxed);
         let cover = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             class,
             w!("FreeShow WGC occluder"),
             WS_POPUP,
@@ -239,8 +259,17 @@ pub(super) fn run() -> Result<()> {
             Ok(text) => match text.as_str() {
                 "COVER" if !covered => {
                     unsafe {
-                        SetWindowPos(cover, None, 40, 40, WIDTH, HEIGHT / 2 + 10, show)?;
-                        SetWindowPos(source, Some(cover), 40, 40, WIDTH, HEIGHT, show)?;
+                        // Leave the source in the ordinary band. Positioning it
+                        // relative to a topmost HWND can promote it to that band.
+                        SetWindowPos(
+                            cover,
+                            Some(HWND_TOPMOST),
+                            40,
+                            40,
+                            WIDTH,
+                            HEIGHT / 2 + 10,
+                            show,
+                        )?;
                     }
                     repaint(cover)?;
                     unsafe {
@@ -253,6 +282,7 @@ pub(super) fn run() -> Result<()> {
                     unsafe {
                         DwmFlush()?;
                     }
+                    overlap(source, cover)?;
                     announce("COVERED")?;
                 }
                 "CLOSE" if covered && !closed => {
@@ -279,6 +309,9 @@ pub(super) fn run() -> Result<()> {
             Err(mpsc::TryRecvError::Empty) => {}
         }
         if !closed {
+            if covered {
+                overlap(source, cover)?;
+            }
             repaint(source)?;
         }
         std::thread::sleep(Duration::from_millis(20));
