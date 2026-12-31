@@ -43,10 +43,92 @@ pub const GROUPS: [(&str, u32); 8] = [
 pub fn group_color(group: &str) -> u32 {
     GROUPS
         .iter()
-        .find(|(g, _)| group.to_lowercase().starts_with(&g.to_lowercase()))
+        .find(|(g, _)| {
+            group
+                .get(..g.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(g))
+        })
         .map_or(0xf0008c, |g| g.1)
 }
-
+#[derive(Clone, Debug)]
+pub struct Layer {
+    pub item: usize,
+    pub text: String,
+    pub fg: u32,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub align: String,
+    pub vertical: String,
+    pub bounds: [f32; 4],
+    pub family: Option<String>,
+    pub image: Option<PathBuf>,
+}
+// Ignore network shares embedded in imported documents. Reading those paths
+// can initiate Windows network authentication while drawing a thumbnail.
+pub fn local_file(path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    !path.starts_with(['\\', '/']) || !path[1..].starts_with(['\\', '/'])
+}
+impl Layer {
+    fn read(item: usize, source: &V) -> Self {
+        let box_style = string(&source["style"]);
+        let first = &source["lines"][0];
+        let style = string(&first["text"][0]["style"]);
+        let align = string(&source["align"]);
+        let attr = |key: &str| css(style, key).or_else(|| css(box_style, key));
+        let num = |s: &str| {
+            s.trim_end_matches("px")
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())
+        };
+        let bound = |key: &str, default: f32, axis: f32| {
+            css(box_style, key)
+                .and_then(|v| {
+                    if let Some(p) = v.strip_suffix('%') {
+                        num(p).map(|x| x * axis / 100.)
+                    } else {
+                        num(v)
+                    }
+                })
+                .unwrap_or(default)
+                .clamp(-axis, 2. * axis)
+        };
+        let bounds = [
+            bound("left", 50., 1920.),
+            bound("top", 88., 1080.),
+            bound("width", 1820., 1920.).max(1.),
+            bound("height", 904., 1080.).max(1.),
+        ];
+        Self {
+            item,
+            text: text_of(source),
+            fg: color(attr("color").unwrap_or(""), 0xffffff),
+            size: attr("font-size")
+                .and_then(num)
+                .unwrap_or(92.)
+                .clamp(12., 400.),
+            bold: matches!(attr("font-weight"), Some("bold" | "700" | "800" | "900")),
+            italic: attr("font-style") == Some("italic"),
+            align: css(string(&first["align"]), "text-align")
+                .or_else(|| css(align, "text-align"))
+                .unwrap_or("center")
+                .into(),
+            vertical: css(align, "align-items").unwrap_or("center").into(),
+            bounds,
+            family: attr("font-family")
+                .and_then(|v| v.split(',').next())
+                .map(|f| f.trim_matches([' ', '\'', '"']).to_owned()),
+            image: source["src"].as_str().map(PathBuf::from).filter(|p| {
+                local_file(p) && matches!(ext(p).as_str(), "png" | "jpeg" | "jpg" | "gif" | "webp")
+            }),
+        }
+    }
+    pub fn blank(item: usize) -> Self {
+        Self::read(item, &make_item(""))
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Cue {
     pub id: String,
@@ -57,11 +139,7 @@ pub struct Cue {
     pub notes: String,
     pub text: String,
     pub bg: String,
-    pub fg: u32,
-    pub size: f32,
-    pub bold: bool,
-    pub italic: bool,
-    pub align: String,
+    pub layers: Arc<Vec<Layer>>,
     pub image: Option<PathBuf>,
     pub disabled: bool,
     pub delay: u64,
@@ -72,6 +150,8 @@ pub struct Show {
     pub data: V,
     #[serde(skip)]
     pub cues: Vec<Arc<Cue>>,
+    #[serde(skip)]
+    pub groups: Vec<usize>,
 }
 fn text_of(item: &V) -> String {
     array(&item["lines"])
@@ -114,6 +194,7 @@ impl Show {
             key: id(),
             data: json!({"name":name,"category":null,"settings":{"activeLayout":layout,"template":null},"timestamps":{"created":chrono::Utc::now().timestamp_millis(),"modified":null,"used":null},"meta":{},"slides":{},"layouts":{(layout):{"name":"Default","notes":"","slides":[]}},"media":{}}),
             cues: vec![],
+            groups: vec![],
         };
         for &(g, text) in slides {
             s.append(g, text);
@@ -141,7 +222,15 @@ impl Show {
             .get(self.layout())
             .and_then(|l| l["slides"].as_array())
             .context("Missing active layout")?;
-        let mut cues = vec![];
+        let mut cues: Vec<Arc<Cue>> = Vec::with_capacity(order.len());
+        let mut seen = std::collections::HashMap::<&str, usize>::new();
+        let mut groups = vec![];
+        for field in ["media", "meta", "timestamps"] {
+            ensure!(
+                data[field].is_null() || data[field].is_object(),
+                "Invalid {field}"
+            );
+        }
         let mut image = None;
         for (index, entry) in order.iter().enumerate() {
             let key = entry["id"].as_str().context("Invalid slide reference")?;
@@ -161,25 +250,46 @@ impl Show {
                 let slide = &data["slides"][k];
                 ensure!(slide.is_object(), "Broken slide reference {k}");
                 let opts = if i == 0 { entry } else { &entry["children"][k] };
-                let items = array(&slide["items"]);
-                let text = items
-                    .iter()
-                    .filter(|it| it["lines"].is_array())
-                    .map(text_of)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let first = items
-                    .iter()
-                    .find(|it| it["lines"].is_array())
-                    .unwrap_or(&V::Null);
-                let style = string(&first["lines"][0]["text"][0]["style"]);
-                let size = css(style, "font-size")
-                    .and_then(|s| s.trim_end_matches("px").parse::<f32>().ok())
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(92.)
-                    .clamp(16., 270.);
+                ensure!(opts.is_null() || opts.is_object(), "Invalid slide options");
+                ensure!(
+                    slide["settings"].is_null() || slide["settings"].is_object(),
+                    "Invalid slide settings"
+                );
+                ensure!(
+                    entry["children"].is_null() || entry["children"].is_object(),
+                    "Invalid child options"
+                );
+                // One set of text, position and font attributes per source slide.
+                // Background, timer and disabled flags belong to each occurrence.
+                let (layers, text) = if let Some(&pos) = seen.get(k) {
+                    (cues[pos].layers.clone(), cues[pos].text.clone())
+                } else {
+                    seen.insert(k, cues.len());
+                    if i == 0 {
+                        groups.push(cues.len());
+                    }
+                    let layers: Vec<_> = array(&slide["items"])
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, it)| it["lines"].is_array() || it["src"].is_string())
+                        .filter_map(|(j, it)| {
+                            let l = Layer::read(j, it);
+                            (l.image.is_some() || it["lines"].is_array()).then_some(l)
+                        })
+                        .collect();
+                    let text = layers
+                        .iter()
+                        .filter(|l| l.image.is_none())
+                        .map(|l| l.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (Arc::new(layers), text)
+                };
                 if let Some(bg) = opts["background"].as_str() {
-                    image = data["media"][bg]["path"].as_str().map(PathBuf::from);
+                    image = data["media"][bg]["path"]
+                        .as_str()
+                        .map(PathBuf::from)
+                        .filter(|p| local_file(p));
                 }
                 let bg = opts["color"]
                     .as_str()
@@ -197,16 +307,7 @@ impl Show {
                     notes: string(&slide["notes"]).into(),
                     text,
                     bg: bg.into(),
-                    fg: color(css(style, "color").unwrap_or(""), 0xffffff),
-                    size,
-                    bold: matches!(
-                        css(style, "font-weight"),
-                        Some("bold" | "700" | "800" | "900")
-                    ),
-                    italic: css(style, "font-style") == Some("italic"),
-                    align: css(string(&first["align"]), "text-align")
-                        .unwrap_or("center")
-                        .into(),
+                    layers,
                     image: image.clone(),
                     disabled,
                     delay: opts["nextTimer"].as_u64().unwrap_or(0),
@@ -215,6 +316,7 @@ impl Show {
         }
         ensure!(!cues.is_empty(), "Empty layout");
         self.cues = cues;
+        self.groups = groups;
         Ok(())
     }
     pub fn set_image(&mut self, c: &Cue, path: Option<&Path>) {
@@ -230,22 +332,15 @@ impl Show {
         };
         opt["background"] = json!(if path.is_some() { key } else { "".into() });
     }
-    pub fn editable_text(&self, c: &Cue) -> String {
-        array(&self.data["slides"][&c.id]["items"])
-            .iter()
-            .find(|it| it["lines"].is_array())
-            .map(text_of)
-            .unwrap_or_default()
-    }
     pub fn edit(
         &mut self,
         c: &Cue,
-        text: &str,
+        layer: &Layer,
         group: &str,
         notes: &str,
-        style: Option<&str>,
-        align: Option<&str>,
+        styled: bool,
     ) -> Result<()> {
+        let text = &layer.text;
         let parent = string(&self.order()[c.index]["id"]).to_owned();
         let g = &mut self.data["slides"][&parent];
         ensure!(g["locked"] != true, "This group is locked");
@@ -256,18 +351,52 @@ impl Show {
         let slide = &mut self.data["slides"][&c.id];
         slide["notes"] = json!(notes);
         let items = slide["items"].as_array_mut().context("Invalid items")?;
-        if let Some(item) = items.iter_mut().find(|it| it["lines"].is_array()) {
-            if text_of(item) != text || style.is_some() {
-                let old = string(&item["lines"][0]["text"][0]["style"]);
-                item["lines"] = lines(text, style.unwrap_or(old));
-            }
-            if let Some(align) = align {
+        if layer.item == items.len() {
+            items.push(make_item(text));
+        }
+        let item = items.get_mut(layer.item).context("Missing text box")?;
+        ensure!(item["lines"].is_array(), "Select a text box");
+        if text_of(item) != *text || styled {
+            let mut style = string(&item["lines"][0]["text"][0]["style"]).to_string();
+            if styled {
+                let keep = style
+                    .split(';')
+                    .filter(|f| {
+                        !matches!(
+                            f.split(':').next().unwrap_or("").trim(),
+                            "color" | "font-size" | "font-weight" | "font-style"
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(";");
+                style = format!(
+                    "font-size:{}px;color:#{:06x};font-weight:{};font-style:{};{}",
+                    layer.size,
+                    layer.fg,
+                    if layer.bold { "bold" } else { "normal" },
+                    if layer.italic { "italic" } else { "normal" },
+                    keep
+                );
                 item["align"] = json!(format!(
-                    "align-items:center;justify-content:center;text-align:{align};"
+                    "align-items:{};justify-content:center;text-align:{};",
+                    layer.vertical, layer.align
+                ));
+                let [x, y, w, h] = layer.bounds;
+                let old = string(&item["style"])
+                    .split(';')
+                    .filter(|f| {
+                        !matches!(
+                            f.split(':').next().unwrap_or("").trim(),
+                            "left" | "top" | "width" | "height"
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(";");
+                item["style"] = json!(format!(
+                    "left:{x}px;top:{y}px;width:{w}px;height:{h}px;{old}"
                 ));
             }
-        } else if !text.is_empty() {
-            items.push(make_item(text));
+            item["lines"] = lines(text, &style);
         }
         Ok(())
     }
@@ -277,6 +406,7 @@ impl Show {
             key,
             data,
             cues: vec![],
+            groups: vec![],
         };
         s.compile()?;
         Ok(s)
@@ -288,16 +418,8 @@ impl Show {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         match ext(path).as_str() {
             "show" => Self::parse(&std::fs::read_to_string(path)?),
-            "txt" => {
-                let content = std::fs::read_to_string(path)?.replace("\r\n", "\n");
-                let slides = content
-                    .split("\n\n")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| ("Verse", s))
-                    .collect::<Vec<_>>();
-                Ok(Self::new(&name, &slides))
-            }
+            "txt" => crate::text::text_show(&name, &std::fs::read_to_string(path)?, false),
+            "xml" | "opensong" => crate::text::xml_show(&name, &std::fs::read_to_string(path)?),
             "png" | "jpg" | "jpeg" | "webp" | "gif" => {
                 let mut s = Self::new(&name, &[("Image", "")]);
                 let c = s.cues[0].clone();
@@ -328,6 +450,18 @@ pub struct Project {
     pub cols: usize,
 }
 impl Project {
+    pub fn empty() -> Self {
+        Self {
+            name: "Untitled project".into(),
+            date: chrono::Local::now().format("%Y-%m-%d").to_string(),
+            agenda: String::new(),
+            shows: vec![Arc::new(Show::new("New show", &[]))],
+            cols: 4,
+            media: vec![],
+            audio: vec![],
+            overlays: vec![],
+        }
+    }
     pub fn example() -> Self {
         let mut main = Show::new(
             "A place to belong",
@@ -408,6 +542,8 @@ impl Project {
         let mut p: Self =
             serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?;
         ensure!(!p.shows.is_empty(), "Empty project");
+        p.media.retain(|p| local_file(p));
+        p.audio.retain(|p| local_file(p));
         p.cols = p.cols.clamp(1, 8);
         for s in &mut p.shows {
             Arc::make_mut(s).compile()?;
@@ -456,11 +592,21 @@ mod tests {
             .unwrap()
             .push(other.clone());
         s.order().push(json!({"id":c.id}));
-        s.edit(&c, "Updated", "Intro", "Note", None, None).unwrap();
+        let mut layer = c.layers[0].clone();
+        layer.text = "Updated".into();
+        s.edit(&c, &layer, "Intro", "Note", false).unwrap();
         s.compile().unwrap();
         assert_eq!(s.cues[1].text, "Updated");
         assert_eq!(c.text, "Original");
         assert_eq!(s.data["slides"][&c.id]["items"][1], other);
+    }
+    #[test]
+    fn restricts_automatic_media_loads() {
+        assert!(local_file(Path::new(r"C:\media\name.jpg")));
+        assert!(local_file(Path::new("/music/file.mp3")));
+        assert!(!local_file(Path::new(r"\\server\share\image.png")));
+        assert!(!local_file(Path::new("//server/share/image.png")));
+        assert!(!local_file(Path::new(r"\/server/share/image.png")));
     }
     #[test]
     fn rejects_dangling_refs() {
@@ -490,4 +636,36 @@ mod tests {
         assert_eq!(s.cues.len(), 2);
         assert_eq!(s.cues[0].text, "one\ntwo");
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "timing probe, run with --release --ignored --nocapture"]
+fn layout_benchmark() {
+    use std::time::Instant;
+    let mut s = Show::new(
+        "Service",
+        &[
+            ("Verse", "The doors are open\nCome in from the cold"),
+            (
+                "Chorus",
+                "There’s room at the table\nThere’s a place for you",
+            ),
+            ("Bridge", "All of our stories\nAre woven together"),
+        ],
+    );
+    let refs = s.order().clone();
+    *s.order() = refs.into_iter().cycle().take(5000).collect();
+    let mut samples = [0u128; 21];
+    for elapsed in &mut samples {
+        let now = Instant::now();
+        s.compile().unwrap();
+        *elapsed = now.elapsed().as_micros();
+        assert_eq!(s.cues.len(), 5000);
+    }
+    samples.sort();
+    println!(
+        "5,000 layout references, median over 21 compiles: {} µs",
+        samples[10]
+    );
 }

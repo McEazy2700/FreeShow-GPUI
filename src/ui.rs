@@ -59,6 +59,31 @@ fn input(f: &Field) -> Input {
     Input::new(f)
 }
 
+#[derive(Clone)]
+struct DragShow(usize, String);
+#[derive(Clone)]
+struct DragSlide(usize, String);
+fn ghost(name: &str) -> Div {
+    row()
+        .px_3()
+        .h(px(34.))
+        .bg(rgb(DARK))
+        .border_1()
+        .border_color(rgb(PINK))
+        .text_color(rgb(TEXT))
+        .child(name.to_owned())
+}
+impl Render for DragShow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        ghost(&self.1)
+    }
+}
+impl Render for DragSlide {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        ghost(&self.1)
+    }
+}
+
 impl Desk {
     fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = e.keystroke.key.as_str();
@@ -172,15 +197,23 @@ impl Desk {
             .flex_none();
         let mut list = col().id("order").flex_1().overflow_y_scroll();
         if self.page == "Edit" {
-            for (i, c) in self.show().cues.iter().enumerate() {
-                list = list.child(
-                    button(cx, "", format!("{}   {}", i + 1, c.group), Take(i))
-                        .w_full()
-                        .justify_start()
-                        .text_color(rgb(c.accent))
-                        .when(i == self.selection.cue, |v| v.bg(rgb(DARK))),
-                );
-            }
+            let list = uniform_list(
+                "editing-list",
+                self.show().cues.len(),
+                cx.processor(|d, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|i| {
+                            let c = &d.show().cues[i];
+                            button(cx, "", format!("{}   {}", i + 1, c.group), Take(i))
+                                .w_full()
+                                .justify_start()
+                                .text_color(rgb(c.accent))
+                                .when(i == d.selection.cue, |v| v.bg(rgb(DARK)))
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .flex_1();
             return pane
                 .child(
                     bar()
@@ -207,6 +240,13 @@ impl Desk {
                 )
                 .w_full()
                 .h(px(36.))
+                .on_drag(DragShow(i, s.name().to_owned()), |info, _, _, cx| {
+                    cx.new(|_| info.clone())
+                })
+                .drag_over::<DragShow>(|s, _, _, _| s.bg(rgb(DARK)).border_color(rgb(PINK)))
+                .on_drop(cx.listener(move |d, row: &DragShow, w, cx| {
+                    d.handle(ReorderShow(row.0, i), w, cx)
+                }))
                 .gap_3()
                 .justify_start()
                 .border_1()
@@ -290,17 +330,21 @@ impl Desk {
                                     .when(cue.disabled, |v| v.opacity(0.4))
                                     .child(slide(Some(cue), tw, false, false))
                                     .child(caption)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |d, e: &MouseDownEvent, w, cx| {
-                                            if e.click_count == 2 || e.modifiers.shift {
-                                                d.selection.cue = n;
-                                                d.handle(Page("Edit"), w, cx)
-                                            } else {
-                                                d.handle(Take(n), w, cx)
-                                            }
-                                        }),
-                                    ),
+                                    .on_drag(DragSlide(n, cue.group.clone()), |info, _, _, cx| {
+                                        cx.new(|_| info.clone())
+                                    })
+                                    .drag_over::<DragSlide>(|s, _, _, _| s.border_color(rgb(TEXT)))
+                                    .on_drop(cx.listener(move |d, slide: &DragSlide, w, cx| {
+                                        d.handle(Reorder(slide.0, n), w, cx)
+                                    }))
+                                    .on_click(cx.listener(move |d, e: &ClickEvent, w, cx| {
+                                        if e.click_count() == 2 || e.modifiers().shift {
+                                            d.selection.cue = n;
+                                            d.handle(Page("Edit"), w, cx)
+                                        } else {
+                                            d.handle(Take(n), w, cx)
+                                        }
+                                    })),
                             );
                         }
                         line
@@ -430,6 +474,10 @@ impl Desk {
                     .child(row().gap_1().children(
                         PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.))),
                     ))
+                    .child(title("Position"))
+                    .child(row().children(
+                        ["Top", "Center", "Bottom"].map(|p| button(cx, "", p, Position(p)).px_1()),
+                    ))
                     .child(title("Auto-advance (seconds)"))
                     .child(input(&e.seconds))
                     .child(title("Author"))
@@ -458,21 +506,36 @@ impl Desk {
         let mut content = col().id("tools").overflow_y_scroll().flex_1().p_2();
         match self.tool {
             "Groups" => {
-                let mut current = col().flex_1().gap_1().text_center().child(title("Current"));
                 let mut global = col().flex_1().gap_1().text_center().child(title("Global"));
-                let mut seen = std::collections::HashSet::new();
-                for (n, c) in s.cues.iter().enumerate() {
-                    if !c.child && seen.insert(&c.id) {
-                        current = current.child(
-                            button(cx, "", c.group.clone(), Take(n))
-                                .bg(rgb(DARK))
-                                .h(px(25.))
-                                .text_color(rgb(c.accent))
-                                .border_b_1()
-                                .border_color(rgb(c.accent)),
-                        );
-                    }
-                }
+                let current = col()
+                    .flex_1()
+                    .h_full()
+                    .text_center()
+                    .child(title("Current"))
+                    .child(
+                        uniform_list(
+                            "group-list",
+                            s.groups.len(),
+                            cx.processor(|d, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|i| {
+                                        let n = d.show().groups[i];
+                                        let c = &d.show().cues[n];
+                                        col().w_full().h(px(29.)).child(
+                                            button(cx, "", c.group.clone(), Take(n))
+                                                .w_full()
+                                                .bg(rgb(DARK))
+                                                .h(px(25.))
+                                                .text_color(rgb(c.accent))
+                                                .border_b_1()
+                                                .border_color(rgb(c.accent)),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .flex_1(),
+                    );
                 for (g, c) in GROUPS {
                     global = global.child(
                         button(cx, "", g, Group(g.into()))
@@ -483,8 +546,12 @@ impl Desk {
                             .border_color(rgb(c)),
                     );
                 }
-                content = content.child(
+                return right.child(
                     row()
+                        .min_h_0()
+                        .flex_1()
+                        .p_2()
+                        .overflow_hidden()
                         .items_start()
                         .gap_3()
                         .text_size(px(12.))
@@ -519,7 +586,8 @@ impl Desk {
                         .child(button(cx, "down", "", Shift(1)))
                         .child(button(cx, "delete", "", Delete)),
                 );
-                for c in s.cues.iter().filter(|c| !c.child) {
+                for n in &s.groups {
+                    let c = &s.cues[*n];
                     content = content
                         .child(button(cx, "add", c.group.clone(), Repeat(c.index)).justify_start());
                 }
@@ -529,34 +597,145 @@ impl Desk {
     }
     fn center(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let main = col().size_full().bg(rgb(DARK));
-        match self.page{
-            "Edit"=>{
-                let e=&self.editor;
-                let mut preview=e.style.clone();preview.text=value(&e.body,cx);
-                main.child(col().id("editor").size_full().overflow_y_scroll().p_4().gap_2()
-                    .child(row().gap_2().child(div().flex_1().child(input(&e.title))).child(div().w(relative(0.32)).child(input(&e.group))))
-                    .child(row().justify_center().child(slide(Some(&preview),(width-38.).min(480.),false,false)))
-                    .child(title("Slide text")).child(input(&e.body).h(px(114.))).child(title("Speaker notes")).child(input(&e.notes).h(px(67.))))
-                    .child(bar().bg(rgb(PANEL)).p_1().child(button(cx,"undo","Undo",Undo(false))).child(button(cx,"duplicate","Duplicate",Duplicate))
-                    .child(spacer()).child(button(cx,"save","Apply changes",Apply).bg(rgb(LIGHT))))
-            }
-            "Stage"=>main.items_center().justify_center().gap_3().child(self.screen.stage(width.min((height-86.)*16./9.))).child(button(cx,"stage",if self.outputs[1].is_some(){"Close stage window"}else{"Open stage window"},ToggleOutput(true)).bg(rgb(LIGHT))),
-            "Draw"=>{
-                let cw=width.min((height-60.).max(80.)*16./9.);
-                let bounds=std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
-                let start=bounds.clone();let mov=bounds.clone();
-                let area=self.screen.frame(cw).id("draw").cursor_crosshair()
-                    .child(canvas(move|b,_,_|bounds.set(b),|_,_,_,_|{}).absolute().size_full())
-                    .on_mouse_down(MouseButton::Left,cx.listener(move|d,ev:&MouseDownEvent,_,cx|d.stroke(ev.position,start.get(),true,cx)))
-                    .on_mouse_move(cx.listener(move|d,ev:&MouseMoveEvent,_,cx|if ev.pressed_button==Some(MouseButton::Left){d.stroke(ev.position,mov.get(),false,cx)}));
-                main.items_center().justify_center().gap_2().child(area).child(row().gap_2().children(PALETTE.map(|c|button(cx,"","",Pen(c)).size(px(24.)).bg(rgb(c)).when(c==self.pen,|b|b.border_2().border_color(rgb(PINK))))).child(button(cx,"delete","Clear drawing",Erase)))
-            }
-            "Settings"=>main.p_6().gap_2().child(title("Output display")).children(cx.displays().into_iter().enumerate().map(|(i,d)|{
-                let b=d.bounds();button(cx,"display",format!("Display {}    {} × {}",i+1,f32::from(b.size.width),f32::from(b.size.height)),Display(i)).justify_start().when(i==self.display,|v|v.bg(rgb(LIGHT)))
-            })).child("Reopen the output to use a different display. Double-click the output or press F11 to toggle full screen.").child(title("Project")).child(button(cx,"folder","Open project",Open("Project"))).child(button(cx,"save","Save project as…",Save(true))).child(button(cx,"back","Return to show",Page("Show"))),
-            "Help"=>main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Left / Right    Previous / next slide     •     Space    Advance").child("Home / End    First / last slide     •     B    Toggle text").child("Ctrl+O    Output window     •     L    Lock     •     F1    Clear all").child("Ctrl+I    Import     •     Ctrl+N    New show     •     Ctrl+S    Save").child("Ctrl+Z / Ctrl+Y    Undo / redo     •     F11    Full screen").child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show"))),
-            _=>self.grid(width,cx),
+        match self.page {
+            "Edit" => self.edit_panel(main, width, cx),
+            "Stage" => self.stage_panel(main, width, height, cx),
+            "Draw" => self.draw_panel(main, width, height, cx),
+            "Settings" => self.settings_panel(main, cx),
+            "Help" => self.help_panel(main, cx),
+            _ => self.grid(width, cx),
         }
+    }
+    fn edit_panel(&self, main: Div, width: f32, cx: &Context<Self>) -> Div {
+        let e = &self.editor;
+        let mut preview = e.cue.clone();
+        let mut layer = e.style.clone();
+        layer.text = value(&e.body, cx);
+        let layers = Arc::make_mut(&mut preview.layers);
+        if let Some(old) = layers.iter_mut().find(|l| l.item == layer.item) {
+            *old = layer;
+        } else {
+            layers.push(layer);
+        }
+        let box_buttons = row()
+            .id("text-boxes")
+            .overflow_x_scroll()
+            .flex_none()
+            .children(
+                e.cue
+                    .layers
+                    .iter()
+                    .filter(|l| l.image.is_none())
+                    .enumerate()
+                    .map(|(n, l)| {
+                        button(cx, "", format!("Text {}", n + 1), BoxAt(n))
+                            .when(l.item == e.style.item, |v| v.bg(rgb(LIGHT)))
+                    }),
+            )
+            .child(button(cx, "add", "Text", AddBox))
+            .child(button(cx, "delete", "", RemoveBox));
+        main.child(
+            col()
+                .id("editor")
+                .size_full()
+                .overflow_y_scroll()
+                .p_4()
+                .gap_2()
+                .child(
+                    row()
+                        .gap_2()
+                        .child(div().flex_1().child(input(&e.title)))
+                        .child(div().w(relative(0.32)).child(input(&e.group))),
+                )
+                .child(row().justify_center().child(slide(
+                    Some(&preview),
+                    (width - 38.).min(480.),
+                    false,
+                    false,
+                )))
+                .child(box_buttons)
+                .child(input(&e.body).h(px(114.)))
+                .child(title("Speaker notes"))
+                .child(input(&e.notes).h(px(67.))),
+        )
+        .child(
+            bar()
+                .bg(rgb(PANEL))
+                .p_1()
+                .child(button(cx, "undo", "Undo", Undo(false)))
+                .child(button(cx, "duplicate", "Duplicate", Duplicate))
+                .child(spacer())
+                .child(button(cx, "save", "Apply changes", Apply).bg(rgb(LIGHT))),
+        )
+    }
+    fn stage_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        main.items_center()
+            .justify_center()
+            .gap_3()
+            .child(self.screen.stage(width.min((height - 86.) * 16. / 9.)))
+            .child(
+                button(
+                    cx,
+                    "stage",
+                    if self.outputs[1].is_some() {
+                        "Close stage window"
+                    } else {
+                        "Open stage window"
+                    },
+                    ToggleOutput(true),
+                )
+                .bg(rgb(LIGHT)),
+            )
+    }
+    fn draw_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        let cw = width.min((height - 60.).max(80.) * 16. / 9.);
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let start = bounds.clone();
+        let mov = bounds.clone();
+        let area = self
+            .screen
+            .frame(cw)
+            .id("draw")
+            .cursor_crosshair()
+            .child(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |d, ev: &MouseDownEvent, _, cx| {
+                    d.stroke(ev.position, start.get(), true, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(move |d, ev: &MouseMoveEvent, _, cx| {
+                if ev.pressed_button == Some(MouseButton::Left) {
+                    d.stroke(ev.position, mov.get(), false, cx)
+                }
+            }));
+        main.items_center()
+            .justify_center()
+            .gap_2()
+            .child(area)
+            .child(
+                row()
+                    .gap_2()
+                    .children(PALETTE.map(|c| {
+                        button(cx, "", "", Pen(c))
+                            .size(px(24.))
+                            .bg(rgb(c))
+                            .when(c == self.pen, |b| b.border_2().border_color(rgb(PINK)))
+                    }))
+                    .child(button(cx, "delete", "Clear drawing", Erase)),
+            )
+    }
+    fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
+        main.p_6().gap_2().child(title("Output display")).children(cx.displays().into_iter().enumerate().map(|(i,d)|{
+                let b=d.bounds();button(cx,"display",format!("Display {}    {} × {}",i+1,f32::from(b.size.width),f32::from(b.size.height)),Display(i)).justify_start().when(i==self.display,|v|v.bg(rgb(LIGHT)))
+            })).child("Reopen the output to use a different display. Double-click the output or press F11 to toggle full screen.").child(title("Project")).child(button(cx,"folder","Open project",Open("Project"))).child(button(cx,"save","Save project as…",Save(true))).child(button(cx,"back","Return to show",Page("Show")))
+    }
+    fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
+        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Left / Right    Previous / next slide     •     Space    Advance").child("Home / End    First / last slide     •     B    Toggle text").child("Ctrl+O    Output window     •     L    Lock     •     F1    Clear all").child("Ctrl+I    Import     •     Ctrl+N    New show     •     Ctrl+S    Save").child("Ctrl+Z / Ctrl+Y    Undo / redo     •     F11    Full screen").child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show")))
     }
     fn stroke(
         &mut self,
@@ -568,12 +747,13 @@ impl Desk {
         if self.locked || !b.contains(&pos) {
             return;
         }
+        let strokes = Arc::make_mut(&mut self.screen.strokes);
         if start {
-            self.screen.strokes.push((self.pen, vec![]));
+            strokes.push((self.pen, Arc::new(vec![])));
         }
-        if let Some((_, points)) = self.screen.strokes.last_mut() {
+        if let Some((_, points)) = strokes.last_mut() {
             let p = pos - b.origin;
-            points.push((p.x / b.size.width, p.y / b.size.height));
+            Arc::make_mut(points).push((p.x / b.size.width, p.y / b.size.height));
             self.sync(cx);
         }
     }
@@ -651,11 +831,26 @@ impl Desk {
             }
             "Media" => {
                 controls = controls
-                    .child(button(cx, "import", "Add images", Open("Media")))
+                    .child(button(cx, "import", "Add media", Open("Media")))
                     .child(button(cx, "close", "Remove background", Image(None)))
-                    .child("Click an image to set the slide background.");
+                    .child(button(cx, "stop", "Stop video", Motion(None)))
+                    .child("Images attach to slides. Video loops live without sound.");
                 body = body.child(row().gap_2().flex_wrap().children(
                     p.media.iter().enumerate().map(|(i, path)| {
+                        if video::video(path) {
+                            return button(
+                                cx,
+                                "play",
+                                path.file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string(),
+                                Motion(Some(i)),
+                            )
+                            .bg(rgb(DARK))
+                            .w(px(152.))
+                            .h(px(88.));
+                        }
                         button(cx, "", "", Image(Some(i))).h(px(88.)).child(
                             img(path.clone())
                                 .w(px(150.))
@@ -736,11 +931,30 @@ impl Desk {
                     .child(button(cx, "stop", "Stop", Clear("Timer")));
                 body = body.child(
                     row()
+                        .child(button(
+                            cx,
+                            "display",
+                            if self.remote.is_some() {
+                                "Stop LAN remote"
+                            } else {
+                                "Start LAN remote"
+                            },
+                            ToggleRemote,
+                        ))
                         .child(button(cx, "stage", "Stage window", ToggleOutput(true)))
                         .child(button(cx, "draw", "Draw", Page("Draw")))
                         .child(button(cx, "refresh", "Loop slides", Loop))
                         .child(button(cx, "settings", "Settings", Page("Settings"))),
                 );
+                body = if let Some(r) = &self.remote {
+                    body.child(
+                        row()
+                            .child(button(cx, "", "Copy private link", CopyRemote).bg(rgb(LIGHT)))
+                            .child(r.url.clone()),
+                    )
+                } else {
+                    body.child("Use the remote only on a trusted private network. Anyone with its link can view and control slides over HTTP.")
+                };
             }
             _ => {}
         }
@@ -818,11 +1032,15 @@ impl Render for Desk {
                 "File" => (
                     0.,
                     vec![
+                        ("New project", NewProject),
                         ("New show", New),
                         ("Import shows…", Open("Shows")),
+                        ("Import shows folder…", Open("Folder")),
                         ("Export show…", Save(false)),
                         ("Open project…", Open("Project")),
+                        ("Previous projects", Archive),
                         ("Save project as…", Save(true)),
+                        ("Export FreeShow project…", ExportProject),
                         ("Quit", Quit),
                     ],
                 ),
@@ -857,7 +1075,7 @@ impl Render for Desk {
                         .absolute()
                         .top(px(26.))
                         .left(px(x))
-                        .w(px(185.))
+                        .w(px(230.))
                         .bg(rgb(LIGHT))
                         .shadow_lg()
                         .occlude()

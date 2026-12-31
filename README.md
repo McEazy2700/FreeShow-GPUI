@@ -10,11 +10,13 @@ A native Rust / GPUI port of [ChurchApps FreeShow](https://github.com/ChurchApps
 
 Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x64 with a Direct3D-capable graphics driver. Check the adjacent SHA-256 file with `Get-FileHash .\FreeShow-GPUI.exe`. The application needs no Electron installation.
 
-1. Start with the example service or use **File → Import shows**. Choose FreeShow `.show` files, images, or a UTF-8 text file with blank lines between slides. Dragging files onto the main window also imports them.
-2. Select a show on the left. Click a slide to send it to the preview. **Ctrl+O** opens the audience window. Settings lets you choose a monitor. Double-click the output or press F11 there for full screen. Stage opens a separate speaker view with notes, current and next slides and a clock.
-3. Shift-click a slide to edit. Click **Apply changes** or press Ctrl+S in Edit before leaving. The output holds its current frame until you send the slide again. Edits to repeated slides affect all linked instances. Global group buttons add slides. Layout lets you repeat, move or remove groups.
-4. Use **File → Export show** to save a separate `.show` copy. Save the whole service as a native `.fsproject` document with Ctrl+S in Show mode. Applied changes autosave locally under `%LOCALAPPDATA%\FreeShow-GPUI\session.json` on Windows. Project files reference local media by path.
-5. The drawer includes image backgrounds, local audio, message overlays, background presets, OpenSong/Zefania XML scripture import, an event date and notes, and countdown timers. Use only media and texts you have permission to present.
+1. Start with the example service or use **File → Import shows**. Choose FreeShow `.show` files, images, OpenLyrics or OpenSong XML songs, or UTF-8 text with blank lines between slides and optional group headings like `[V1]`. You can also import a folder of shows or drop files onto the operator window.
+2. Select a show on the left. Click a slide to send it live. **Ctrl+O** opens the audience window. Choose the monitor in Settings before opening the output. Double-click the output or press F11 there for full screen. Stage opens a separate speaker view with notes, current and next slides and a clock.
+3. Shift-click a slide to edit without taking it live. Choose a text box, change its content or style, and use **Apply changes** or Ctrl+S. The output holds its current frame until you send the slide again. Edits to repeated slides affect all linked instances. Drag shows or slide groups to reorder them. Use Layout to repeat groups.
+4. Export a separate `.show` copy with **File → Export show**. In Show mode Ctrl+S saves the service as a native `.fsproject` document. The app autosaves applied changes under `%LOCALAPPDATA%\FreeShow-GPUI\session.json`. Opening another project or creating a new one archives the saved session under **File → Previous projects**. Keep separate backups, including your media.
+5. Explore the drawer for backgrounds, audio, message overlays, presets, OpenSong/Zefania XML scripture, an event date and notes, and countdown timers. Only use media and texts you have permission to present.
+
+![Editing a slide while the output holds its original content](docs/edit.png)
 
 | Shortcut | Action |
 | --- | --- |
@@ -28,7 +30,17 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 ## Compatibility
 
-The reader uses the FreeShow `[id, show]` format, active layouts, repeat references, child slides, disabled states, speaker notes, simple inline text attributes and local image backgrounds. The source JSON is retained for export. Editing a text box replaces its runs with a single style. The editor edits the first text item. The renderer combines text items into a fitted 16:9 frame. Original CSS positioning, advanced templates, dynamic objects, transitions, video, camera sources, timeline automation, MIDI, NDI, remote/network services, cloud sync, external providers and complete project/library migration are outside this preview. Stage, drawing, scheduling, scripture, media and group tools provide a subset of FreeShow's controls. The built-in night preset belongs to this port.
+- **Shows** use the original `[id, show]` JSON convention. The reader handles active layouts, linked groups, child slides, disabled states, timers, speaker notes, basic styles, positioned boxes and local images. The source JSON is retained for export. Editing a box can flatten rich text runs into one style. The preview renders at 16:9 and approximates CSS and font metrics.
+- **Projects** can be opened from FreeShow `.project` JSON or an archive with `data.json`. Supported packed media are extracted to the local imports directory. Limits are 64 MiB of project JSON, 128 MiB per packed asset and 1 GiB of extracted media per project. Unsupported project entries can be skipped. Export FreeShow project writes a JSON copy with shows and their media references. Both export formats use file paths, so copy media separately. The built-in night background is specific to this port.
+- **Motion backgrounds** need a local FFmpeg executable on PATH. Select a video in Media to loop it silently at 720p and 24 fps. Standalone audio uses WinMM on Windows with installed codecs and ffplay on Linux.
+- **LAN remote** is off by default. Start it from Functions and open the private link on a phone to see slide text and navigate or clear the presentation. Anyone with the link can use it over unencrypted HTTP. Use a trusted private network and stop it after use. This controller has its own protocol.
+- **Remaining differences** include advanced rich text and dynamic content, transitions and timelines, live cameras, video sound, NDI, MIDI/OSC, original remote clients, cloud sync, external providers, localization and full library migration. Stage layouts, drawing, scheduling, templates, scripture and automation have limited controls. Check imported shows manually before use.
+
+## Performance
+
+The slide grid renders visible rows. Repeated references share parsed text layers. The operator, audience and stage share immutable slide snapshots. A background writer coalesces pending autosaves and replaces the session atomically. The video decoder has a single pending frame slot.
+
+A Linux release-mode timing probe compiled a layout with 5,000 references to three source slides 21 times. The median was 10.65 ms in the initial Rust implementation (ef88386) and 4.52 ms with shared layers, a 58% reduction. This is a synthetic layout benchmark. It does not measure end-to-end speed or compare against the Electron app. To measure the current code on your machine, run `cargo test --release --locked layout_benchmark -- --ignored --nocapture`.
 
 ## Build
 
@@ -40,7 +52,7 @@ cargo build --locked --release
 cargo run --locked --release
 ```
 
-GitHub Actions runs a Windows build, tests and executable smoke check. Passing builds produce an artifact. A version tag starting with v publishes a preview release with the standalone executable and checksum.
+GitHub Actions requires a Windows build, unit tests and executable self-test. A separate diagnostic checks whether the GPUI window opens, responds and closes on the hosted runner. It is optional because desktop and graphics support vary on virtual machines. Passing builds produce an artifact. A version tag starting with v publishes a preview release with the standalone executable and checksum.
 
 ## Credits and license
 

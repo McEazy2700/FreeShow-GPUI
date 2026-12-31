@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FreeShow remote</title>
+<style>
+body{font:18px system-ui;background:#191923;color:#f0f0ff;margin:auto;padding:1em;max-width:50em}header{font-weight:bold;color:#ff4eb4;display:flex;justify-content:space-between}article{padding:1em;text-align:center;background:#242832;margin:1em 0;white-space:pre-line}#current{font-size:clamp(20px,5vw,56px)}#next{color:#ccc}nav{display:flex;gap:.5em;position:sticky;bottom:1em}button{flex:1;min-height:4em;font:inherit;background:#2f3542;color:white;border:0;border-radius:4px}button:last-child{background:#b80069}button:disabled{opacity:.5}
+</style>
+<header>FreeShow<span id="status">Connecting…</span></header>
+<article id="current"></article>Up next<article id="next"></article>
+<nav><button disabled data-action="previous">Previous</button><button disabled data-action="clear">Clear all</button><button disabled data-action="next">Next</button></nav>
+<script>
+const buttons=document.querySelectorAll('button')
+async function refresh(){
+  let state
+  try{state=await (await fetch(location.pathname+'/state')).json()}catch{}
+  document.getElementById('current').textContent=state?.current||'—'
+  document.getElementById('next').textContent=state?.next||'—'
+  document.getElementById('status').textContent=!state?'Disconnected':state.locked?'Locked':state.timer||'Connected'
+  buttons.forEach(b=>b.disabled=!state||state.locked)
+  setTimeout(refresh,700)
+}
+buttons.forEach(b=>b.onclick=()=>fetch(location.pathname+'/'+b.dataset.action,{method:'POST'}))
+refresh()
+</script></html>

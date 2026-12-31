@@ -43,6 +43,31 @@ jobs:
           if ($test.ExitCode) { throw "Smoke test failed" }
           $hash = (Get-FileHash FreeShow-GPUI.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  FreeShow-GPUI.exe" | Set-Content FreeShow-GPUI.exe.sha256 -Encoding ascii
+      # Some hosted VMs have no interactive desktop or usable Direct3D adapter.
+      # Report that separately from failures in the mandatory binary self-test.
+      - name: Check Windows GUI startup and shutdown
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          $app = Start-Process .\FreeShow-GPUI.exe -PassThru
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "Application exited during startup ($($app.ExitCode))" }
+              if ($app.MainWindowTitle -eq 'FreeShow GPUI') { break }
+            }
+            if ($app.MainWindowTitle -ne 'FreeShow GPUI') { throw "Operator window unavailable" }
+            Start-Sleep -Seconds 3
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding) { throw "Operator window stopped responding" }
+            Write-Host "Responsive operator window: $($app.MainWindowTitle)"
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw "Close failed" }
+            if ($app.ExitCode -ne 0) { throw "Exit code $($app.ExitCode)" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: FreeShow-GPUI-windows-x64

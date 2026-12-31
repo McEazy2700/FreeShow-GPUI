@@ -1,8 +1,13 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod library;
+mod project;
+mod remote;
 mod screen;
+mod session;
 mod show;
+mod text;
 mod ui;
+mod video;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -85,9 +90,38 @@ fn main() {
                 if !args.is_empty() {
                     view.update(cx, |d, cx| d.import(args, "Shows", w, cx));
                 }
-                w.on_window_should_close(cx, |_, cx| {
-                    cx.quit();
-                    true
+                let desk = view.downgrade();
+                let main_id = w.window_handle().window_id();
+                cx.on_window_closed(move |cx| {
+                    if !cx.windows().iter().any(|win| win.window_id() == main_id) {
+                        // A platform close callback may still hold the X11 client borrow.
+                        // Quit on the next event-loop turn, after it is released.
+                        cx.spawn(async |cx| {
+                            let _ = cx.update(|cx| cx.quit());
+                        })
+                        .detach();
+                    }
+                })
+                .detach();
+                w.on_window_should_close(cx, move |window, cx| {
+                    let saved = desk
+                        .update(cx, |d, cx| {
+                            if d.page == "Edit" && d.editor.changed(d.show(), cx) {
+                                if let Err(e) = d.execute(Apply, window, cx) {
+                                    d.status = e.to_string();
+                                    cx.notify();
+                                    return false;
+                                }
+                            }
+                            if let Err(e) = d.writer.flush() {
+                                d.status = format!("{e} • Export a project copy before exiting.");
+                                cx.notify();
+                                return false;
+                            }
+                            true
+                        })
+                        .unwrap_or(true);
+                    saved
                 });
                 cx.new(|cx| Root::new(view, w, cx))
             },
@@ -119,21 +153,33 @@ enum Cmd {
     Duplicate,
     Delete,
     Shift(i32),
+    Reorder(usize, usize),
+    ReorderShow(usize, usize),
     New,
+    NewProject,
+    Archive,
     Remove,
     Sort(i32),
     Undo(bool),
     Open(&'static str),
     Save(bool),
+    ExportProject,
     Apply,
+    BoxAt(usize),
+    AddBox,
+    RemoveBox,
+    Position(&'static str),
     Color(u32),
     Format(&'static str),
     Template(&'static str),
     Image(Option<usize>),
     Audio(usize),
+    Motion(Option<usize>),
     Overlay(usize),
     AddOverlay,
     StartTimer,
+    ToggleRemote,
+    CopyRemote,
     Planning,
     Search,
     Verse(usize),
@@ -164,44 +210,71 @@ struct Editor {
     notes: Field,
     author: Field,
     seconds: Field,
-    style: Cue,
+    cue: Cue,
+    style: Layer,
+    _listener: Subscription,
     styled: bool,
 }
 impl Editor {
     fn new(s: &Show, c: &Cue, w: &mut Window, cx: &mut Context<Desk>) -> Self {
+        Self::at(s, c, 0, w, cx)
+    }
+    fn at(s: &Show, c: &Cue, which: usize, w: &mut Window, cx: &mut Context<Desk>) -> Self {
+        let style = c
+            .layers
+            .iter()
+            .filter(|l| l.image.is_none())
+            .nth(which)
+            .cloned()
+            .unwrap_or_else(|| {
+                Layer::blank(
+                    s.data["slides"][&c.id]["items"]
+                        .as_array()
+                        .map_or(0, Vec::len),
+                )
+            });
+        let body = field(&style.text, "Slide text", 5, w, cx);
+        let listener = cx.subscribe(&body, |_, _, _: &gpui_component::input::InputEvent, cx| {
+            cx.notify()
+        });
         Self {
             title: field(s.name(), "Show title", 1, w, cx),
             group: field(&c.group, "Group", 1, w, cx),
-            body: field(&s.editable_text(c), "Slide text", 5, w, cx),
+            body,
+            _listener: listener,
             notes: field(&c.notes, "Speaker notes", 2, w, cx),
             author: field(string(&s.data["meta"]["author"]), "Author", 1, w, cx),
             seconds: field(&c.delay.to_string(), "Seconds", 1, w, cx),
-            style: c.clone(),
+            cue: c.clone(),
+            style,
             styled: false,
         }
     }
+    fn changed(&self, show: &Show, cx: &App) -> bool {
+        self.styled
+            || value(&self.body, cx) != self.style.text
+            || value(&self.title, cx) != show.name()
+            || value(&self.notes, cx) != self.cue.notes
+            || value(&self.group, cx) != self.cue.group
+            || value(&self.seconds, cx) != self.cue.delay.to_string()
+            || value(&self.author, cx) != string(&show.data["meta"]["author"])
+    }
     fn commit(&self, s: &mut Show, cx: &App) -> Result<()> {
-        let c = &self.style;
+        let c = &self.cue;
+        let mut layer = self.style.clone();
+        layer.text = value(&self.body, cx);
         let title = value(&self.title, cx);
         ensure!(!title.trim().is_empty(), "Enter a title");
         let seconds = value(&self.seconds, cx)
             .parse::<u64>()
             .map_err(|_| anyhow::anyhow!("Use whole seconds"))?;
         ensure!(seconds <= 86400, "Maximum 86400 seconds");
-        let style = format!(
-            "font-size:{}px;color:#{:06x};font-weight:{};font-style:{};",
-            c.size,
-            c.fg,
-            if c.bold { "bold" } else { "normal" },
-            if c.italic { "italic" } else { "normal" }
-        );
         s.edit(
             c,
-            &value(&self.body, cx),
+            &layer,
             &value(&self.group, cx),
             &value(&self.notes, cx),
-            self.styled.then_some(&style),
-            self.styled.then_some(&c.align),
+            self.styled,
         )?;
         s.data["name"] = json!(title);
         s.data["meta"]["author"] = json!(value(&self.author, cx));
@@ -251,6 +324,9 @@ struct Desk {
     results: Vec<usize>,
     filter: String,
     player: Player,
+    writer: session::Writer,
+    decoder: Option<video::Decoder>,
+    remote: Option<remote::Remote>,
 }
 impl Desk {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -305,6 +381,9 @@ impl Desk {
             results: vec![],
             filter: String::new(),
             player: Player::default(),
+            writer: session::Writer::new(path),
+            decoder: None,
+            remote: None,
         };
         d.display = cx
             .displays()
@@ -312,17 +391,65 @@ impl Desk {
             .position(|disp| Some(disp.id()) != w.display(cx).map(|x| x.id()))
             .unwrap_or(0);
         cx.spawn(async move |this, cx| {
+            let mut last_tick = Instant::now();
+            let mut interval = 120;
             loop {
-                Timer::after(Duration::from_millis(250)).await;
+                Timer::after(Duration::from_millis(interval)).await;
                 if this
                     .update(cx, |d, cx| {
-                        let ticking =
-                            d.screen.timer.is_some() || d.page == "Stage" || d.outputs[1].is_some();
+                        let mut repaint = false;
+                        interval = if d.decoder.is_some() { 20 } else { 120 };
+                        if let Some(decoder) = &d.decoder {
+                            match decoder.poll() {
+                                Ok(Some(frame)) => {
+                                    if let Some(old) = d.screen.motion.replace(frame) {
+                                        cx.drop_image(old, None);
+                                    }
+                                    repaint = true;
+                                }
+                                Ok(None) => {}
+                                Err(e) => {
+                                    d.stop_motion(cx);
+                                    d.status = e.to_string();
+                                    repaint = true;
+                                }
+                            }
+                        }
+                        while let Some(action) =
+                            d.remote.as_ref().and_then(|r| r.rx.try_recv().ok())
+                        {
+                            if d.locked || d.page == "Edit" {
+                                continue;
+                            }
+                            match action {
+                                remote::Action::Previous => d.step(-1),
+                                remote::Action::Next => d.step(1),
+                                remote::Action::Clear => {
+                                    d.stop_motion(cx);
+                                    d.screen = Screen::default();
+                                    d.player.stop();
+                                }
+                            }
+                            repaint = true;
+                        }
                         if !d.locked && d.screen.advance.is_some_and(|at| Instant::now() >= at) {
                             d.screen.advance = None;
                             d.step(1);
-                            d.sync(cx);
-                        } else if ticking {
+                            repaint = true;
+                        }
+                        if last_tick.elapsed() >= Duration::from_millis(960) {
+                            last_tick = Instant::now();
+                            if let Some(err) = d.writer.error()
+                                && d.status != err
+                            {
+                                d.status = err;
+                                repaint = true;
+                            }
+                            repaint |= d.screen.timer.is_some()
+                                || d.page == "Stage"
+                                || d.outputs[1].is_some();
+                        }
+                        if repaint {
                             d.sync(cx);
                         }
                     })
@@ -357,16 +484,29 @@ impl Desk {
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.selection.show = self.selection.show.min(self.project().shows.len() - 1);
         self.selection.cue = self.selection.cue.min(self.show().cues.len() - 1);
+        self.screen.advance = None;
+        if let Some((key, n)) = &mut self.screen.position
+            && let Some(current) = &self.screen.current
+        {
+            if let Some(show) = self.selection.project.shows.iter().find(|s| s.key == *key)
+                && let Some(pos) = show
+                    .cues
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.id == current.id)
+                    .min_by_key(|(i, _)| i.abs_diff(*n))
+                    .map(|(i, _)| i)
+            {
+                *n = pos;
+            } else {
+                self.screen.position = None;
+            }
+        }
         self.reset_editor(w, cx);
         self.project_title = field(&self.project().name, "Project", 1, w, cx);
         self.date = field(&self.project().date, "YYYY-MM-DD", 1, w, cx);
         self.agenda = field(&self.project().agenda, "Event notes", 2, w, cx);
-        if let Err(e) = serde_json::to_vec(self.project())
-            .map_err(anyhow::Error::from)
-            .and_then(|buf| save(&home().join("session.json"), &buf))
-        {
-            self.status = format!("Autosave failed: {e}");
-        }
+        self.writer.enqueue(self.project());
         self.reveal();
     }
     fn reveal(&self) {
@@ -375,7 +515,16 @@ impl Desk {
             ScrollStrategy::Center,
         );
     }
+    fn stop_motion(&mut self, cx: &mut Context<Self>) {
+        self.decoder = None;
+        if let Some(old) = self.screen.motion.take() {
+            cx.defer(move |cx| cx.drop_image(old, None));
+        }
+    }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if let Some(remote) = &self.remote {
+            remote.publish(&self.screen, self.locked || self.page == "Edit");
+        }
         for out in &mut self.outputs {
             if let Some(handle) = out
                 && handle
@@ -495,12 +644,53 @@ impl Desk {
         self.sync(cx);
     }
     fn execute(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if self.page == "Edit"
+            && matches!(
+                cmd,
+                BoxAt(_)
+                    | AddBox
+                    | Page(_)
+                    | Move(_)
+                    | Take(_)
+                    | Select(_)
+                    | Shift(_)
+                    | Reorder(_, _)
+                    | ReorderShow(_, _)
+                    | Group(_)
+                    | Layout(_)
+                    | AddLayout
+                    | Repeat(_)
+                    | New
+                    | NewProject
+                    | Open(_)
+                    | Save(_)
+                    | ExportProject
+                    | Quit
+                    | Image(_)
+                    | Add
+                    | Duplicate
+                    | Template(_)
+                    | Planning
+                    | AddOverlay
+                    | Verse(_)
+            )
+            && self.editor.changed(self.show(), cx)
+        {
+            self.execute(Apply, w, cx)?;
+        }
         let oldmenu = self.menu;
         self.menu = "";
         if self.locked
             && matches!(
                 cmd,
-                Clear(_) | Move(_) | Take(_) | Overlay(_) | StartTimer | Erase
+                Motion(_)
+                    | Audio(_)
+                    | Clear(_)
+                    | Move(_)
+                    | Take(_)
+                    | Overlay(_)
+                    | StartTimer
+                    | Erase
             )
         {
             anyhow::bail!("Unlock output first")
@@ -508,6 +698,7 @@ impl Desk {
         match cmd {
             Page(p) => {
                 if p == "Edit" {
+                    self.screen.advance = None;
                     self.reset_editor(w, cx);
                 }
                 self.page = p;
@@ -521,7 +712,36 @@ impl Desk {
                 self.filter.clear();
                 self.query = field("", "Search…", 1, w, cx);
             }
+            Archive => {
+                let dir = home().join("projects");
+                std::fs::create_dir_all(&dir)?;
+                cx.open_with_system(&dir);
+            }
+            NewProject => {
+                self.archive_session()?;
+                self.checkpoint();
+                self.selection = Selection {
+                    project: Project::empty(),
+                    show: 0,
+                    cue: 0,
+                };
+                self.page = "Edit";
+                self.drawer = "";
+                self.changed(w, cx);
+            }
+            ReorderShow(from, to) => {
+                let n = self.project().shows.len();
+                ensure!(from < n && to < n, "Show no longer exists");
+                self.checkpoint();
+                let shows = &mut self.selection.project.shows;
+                let old = shows.remove(from);
+                shows.insert(to, old);
+                self.selection.show = to;
+                self.selection.cue = 0;
+                self.changed(w, cx);
+            }
             Select(i) => {
+                self.screen.advance = None;
                 self.selection.show = i;
                 self.selection.cue = 0;
                 self.page = "Show";
@@ -536,7 +756,25 @@ impl Desk {
                     self.take(n)
                 }
             }
-            Move(delta) => self.step(delta),
+            Move(delta) => {
+                if self.page == "Edit" {
+                    let last = self.show().cues.len() - 1;
+                    self.selection.cue = match delta {
+                        -99 => 0,
+                        99 => last,
+                        _ => self
+                            .selection
+                            .cue
+                            .saturating_add_signed(delta as isize)
+                            .min(last),
+                    };
+                } else {
+                    self.step(delta);
+                }
+                if self.page == "Edit" {
+                    self.reset_editor(w, cx);
+                }
+            }
             Clear(layer) => match layer {
                 "Text" => self.screen.hide_text = !self.screen.hide_text,
                 "Media" => self.screen.hide_bg = !self.screen.hide_bg,
@@ -547,6 +785,7 @@ impl Desk {
                 }
                 "Audio" => self.player.stop(),
                 _ => {
+                    self.stop_motion(cx);
                     self.screen = Screen::default();
                     self.player.stop();
                 }
@@ -557,8 +796,11 @@ impl Desk {
             Fullscreen => w.toggle_fullscreen(),
             Display(i) => self.display = i,
             Pen(c) => self.pen = c,
-            Erase => self.screen.strokes.clear(),
-            Quit => cx.quit(),
+            Erase => self.screen.strokes = Default::default(),
+            Quit => {
+                self.writer.flush()?;
+                w.remove_window();
+            }
             Dismiss => {}
             Undo(redo) => {
                 let Some(next) = (if redo { &mut self.redo } else { &mut self.undo }).pop() else {
@@ -569,9 +811,28 @@ impl Desk {
                 self.changed(w, cx);
             }
             Open(kind) => self.open(kind, w, cx),
-            Save(project) => self.export(project, cx)?,
+            Save(project) => self.export(project, false, cx)?,
+            ExportProject => self.export(true, true, cx)?,
             Overlay(i) => self.screen.overlay = self.project().overlays[i].clone(),
+            Motion(i) => {
+                self.stop_motion(cx);
+                if let Some(i) = i {
+                    self.decoder = Some(video::Decoder::start(&self.project().media[i])?);
+                    self.screen.hide_bg = false;
+                }
+            }
             Audio(i) => self.player.play(&self.selection.project.audio[i])?,
+            ToggleRemote => {
+                if self.remote.take().is_none() {
+                    self.remote = Some(remote::Remote::start()?);
+                }
+            }
+            CopyRemote => {
+                if let Some(r) = &self.remote {
+                    cx.write_to_clipboard(ClipboardItem::new_string(r.url.clone()));
+                    self.status = "Remote URL copied".into();
+                }
+            }
             StartTimer => {
                 let min = value(&self.minutes, cx).parse::<u64>()?;
                 ensure!((1..=1440).contains(&min), "Enter 1 to 1440 minutes");
@@ -590,6 +851,15 @@ impl Desk {
                     .map(|(i, _)| i)
                     .take(200)
                     .collect();
+            }
+            BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
+            Position(region) => {
+                self.editor.styled = true;
+                self.editor.style.bounds = match region {
+                    "Top" => [50., 50., 1820., 270.],
+                    "Bottom" => [50., 760., 1820., 270.],
+                    _ => [50., 88., 1820., 904.],
+                };
             }
             Color(c) => {
                 self.editor.style.fg = c;
@@ -674,10 +944,43 @@ impl Desk {
                 let c = &s.cues[self.selection.cue].clone();
                 ensure!(s.data["locked"] != true, "This show is locked");
                 let mut selected = self.selection.cue;
+                let mut selected_box = 0;
+                let parent = string(&s.order()[c.index]["id"]).to_owned();
+                if !matches!(cmd, Layout(_) | AddLayout | Add | Group(_)) {
+                    ensure!(
+                        s.data["slides"][parent]["locked"] != true,
+                        "This group is locked"
+                    );
+                }
                 match cmd {
+                    AddBox => {
+                        selected_box = c.layers.iter().filter(|l| l.image.is_none()).count();
+                        let mut layer = Layer::blank(
+                            s.data["slides"][&c.id]["items"]
+                                .as_array()
+                                .map_or(0, Vec::len),
+                        );
+                        layer.text = "New text".to_owned();
+                        layer.bounds = [50., 760., 1820., 270.];
+                        s.edit(c, &layer, &c.group, &c.notes, true)?;
+                    }
+                    RemoveBox => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        let item = self.editor.style.item;
+                        ensure!(item < items.len(), "No text box selected");
+                        items.remove(item);
+                    }
                     Apply => {
+                        selected_box = c
+                            .layers
+                            .iter()
+                            .filter(|l| l.image.is_none())
+                            .position(|l| l.item == self.editor.style.item)
+                            .unwrap_or(0);
                         self.editor.commit(&mut s, cx)?;
-                        self.status = "Changes saved".into();
+                        self.status = "Changes applied".into();
                     }
                     Add => {
                         selected = s.cues.len();
@@ -718,6 +1021,32 @@ impl Desk {
                             s.order().remove(c.index);
                         }
                     }
+                    Reorder(from, to) => {
+                        ensure!(
+                            from < s.cues.len() && to < s.cues.len(),
+                            "Slide no longer exists"
+                        );
+                        let a = s.cues[from].index;
+                        let b = s.cues[to].index;
+                        let key = string(&s.order()[a]["id"]).to_owned();
+                        ensure!(
+                            s.data["slides"][key]["locked"] != true,
+                            "This group is locked"
+                        );
+                        let item = s.order().remove(a);
+                        s.order().insert(b, item);
+                        selected = s
+                            .cues
+                            .iter()
+                            .filter(|x| {
+                                if a < b {
+                                    x.index <= b && x.index != a
+                                } else {
+                                    x.index < b
+                                }
+                            })
+                            .count();
+                    }
                     Shift(delta) => {
                         let order = s.order();
                         let j = c
@@ -736,6 +1065,11 @@ impl Desk {
                     Template(bg) => {
                         s.data["gpuiBackground"] = json!(bg);
                         for (_, sl) in s.data["slides"].as_object_mut().unwrap() {
+                            ensure!(
+                                sl.is_object()
+                                    && (sl["settings"].is_object() || sl["settings"].is_null()),
+                                "Invalid slide"
+                            );
                             sl["settings"]["color"] =
                                 if bg == "night" { V::Null } else { json!(bg) };
                         }
@@ -762,6 +1096,9 @@ impl Desk {
                 self.selection.project.shows[self.selection.show] = Arc::new(s);
                 self.selection.cue = selected;
                 self.changed(w, cx);
+                if selected_box > 0 {
+                    self.editor = Editor::at(self.show(), self.cue(), selected_box, w, cx);
+                }
             }
         }
         Ok(())

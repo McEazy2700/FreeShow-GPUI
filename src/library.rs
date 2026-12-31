@@ -105,8 +105,8 @@ fn bible(path: &Path) -> Result<Vec<(String, String)>> {
 impl Desk {
     pub fn open(&mut self, kind: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+            files: kind != "Folder",
+            directories: kind == "Folder",
             multiple: !matches!(kind, "Project" | "Scripture"),
             prompt: Some(format!("Import {kind}").into()),
         });
@@ -126,57 +126,74 @@ impl Desk {
     pub fn import(
         &mut self,
         paths: Vec<PathBuf>,
-        kind: &str,
+        kind: &'static str,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.status = "Importing…".into();
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { load_files(paths, kind) });
+        cx.spawn_in(w, async move |this, cx| {
+            let files = task.await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                if let Err(e) = this.accept(files, w, cx) {
+                    this.status = e.to_string();
+                }
+                this.sync(cx);
+            });
+        })
+        .detach();
+    }
+    fn accept(
+        &mut self,
+        files: Vec<Result<Loaded>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.status.clear();
+        if self.page == "Edit" && self.editor.changed(self.show(), cx) {
+            self.execute(Apply, w, cx)?;
+        }
         let mut p = self.project().clone();
+        let mut keys = p
+            .shows
+            .iter()
+            .map(|s| s.key.clone())
+            .collect::<std::collections::HashSet<_>>();
         let mut changed = false;
         let mut select = self.selection.show;
         let mut errors = vec![];
-        for path in paths {
-            let result = (|| -> Result<()> {
-                match kind {
-                    "Media" => {
-                        ensure!(
-                            matches!(ext(&path).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif"),
-                            "Choose an image"
-                        );
-                        p.media.push(path);
-                    }
-                    "Audio" => {
-                        ensure!(
-                            matches!(ext(&path).as_str(), "mp3" | "wav" | "wma" | "m4a"),
-                            "Choose an audio file"
-                        );
-                        p.audio.push(path);
-                    }
-                    "Scripture" => {
-                        self.bible = bible(&path)?;
-                        self.results = (0..self.bible.len().min(200)).collect();
-                        return Ok(());
-                    }
-                    "Project" => {
-                        p = Project::read(&path)?;
-                        select = 0;
-                        self.page = "Show";
-                    }
-                    _ => {
-                        let mut s = Show::load(&path)?;
-                        if p.shows.iter().any(|old| old.key == s.key) {
-                            s.key = id();
-                        }
-                        select = p.shows.len();
-                        p.shows.push(Arc::new(s));
-                        self.page = "Show";
-                    }
+        for item in files {
+            match item {
+                Ok(Loaded::Image(path)) => p.media.push(path),
+                Ok(Loaded::Audio(path)) => p.audio.push(path),
+                Ok(Loaded::Bible(verses)) => {
+                    self.bible = verses;
+                    self.results = (0..self.bible.len().min(200)).collect();
+                    continue;
                 }
-                changed = true;
-                Ok(())
-            })();
-            if let Err(e) = result {
-                errors.push(e.to_string());
+                Ok(Loaded::Project(project)) => {
+                    self.archive_session()?;
+                    p = project;
+                    select = 0;
+                    self.page = "Show";
+                }
+                Ok(Loaded::Show(mut s)) => {
+                    if !keys.insert(s.key.clone()) {
+                        s.key = id();
+                    }
+                    select = p.shows.len();
+                    p.shows.push(Arc::new(s));
+                    self.page = "Show";
+                }
+                Err(e) => {
+                    errors.push(e.to_string());
+                    continue;
+                }
             }
+            changed = true;
         }
         if changed {
             self.checkpoint();
@@ -188,12 +205,36 @@ impl Desk {
             self.changed(w, cx);
         }
         if !errors.is_empty() {
-            self.status = errors.join(" • ");
+            self.status = format!("{} skipped • {}", errors.len(), errors[0]);
         }
-        cx.notify();
+        Ok(())
     }
-    pub fn export(&self, project: bool, cx: &mut Context<Self>) -> Result<()> {
-        let (name, bytes, ext) = if project {
+    pub fn archive_session(&self) -> Result<()> {
+        self.writer.flush()?;
+        let current = home().join("session.json");
+        if current.is_file() {
+            let folder = home().join("projects");
+            std::fs::create_dir_all(&folder)?;
+            let dest = folder.join(format!(
+                "{}-{}.fsproject",
+                chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"),
+                &id()[..6]
+            ));
+            // The writer replaces its file atomically, so an existing snapshot is immutable.
+            if std::fs::hard_link(&current, &dest).is_err() {
+                std::fs::copy(current, dest)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn export(&self, project: bool, upstream: bool, cx: &mut Context<Self>) -> Result<()> {
+        let (name, bytes, ext) = if upstream {
+            (
+                &*self.project().name,
+                self.project().interchange()?,
+                "project",
+            )
+        } else if project {
             (
                 &*self.project().name,
                 serde_json::to_vec(self.project())?,
@@ -227,4 +268,77 @@ impl Desk {
         .detach();
         Ok(())
     }
+}
+
+enum Loaded {
+    Show(Show),
+    Project(Project),
+    Image(PathBuf),
+    Audio(PathBuf),
+    Bible(Vec<(String, String)>),
+}
+fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
+    let mut files = vec![];
+    let mut results = vec![];
+    for path in paths {
+        if path.is_dir() {
+            match std::fs::read_dir(&path) {
+                Ok(dir) => {
+                    let mut shows = dir
+                        .flatten()
+                        .map(|entry| entry.path())
+                        .filter(|p| ext(p) == "show")
+                        .collect::<Vec<_>>();
+                    shows.sort();
+                    if shows.is_empty() {
+                        results.push(Err(anyhow::anyhow!("No .show files in this folder")));
+                    }
+                    files.extend(shows);
+                }
+                Err(e) => results.push(Err(e.into())),
+            }
+        } else {
+            files.push(path);
+        }
+    }
+    let only = files.len() == 1;
+    for path in files {
+        let result = (|| -> Result<Loaded> {
+            let suffix = ext(&path);
+            if kind == "Project" || (only && matches!(suffix.as_str(), "project" | "fsproject")) {
+                return Ok(Loaded::Project(if suffix == "project" {
+                    Project::from_export(&path)?
+                } else {
+                    Project::read(&path)?
+                }));
+            }
+            Ok(match kind {
+                "Media" => {
+                    ensure!(
+                        video::video(&path)
+                            || matches!(suffix.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif"),
+                        "Choose a local image or video"
+                    );
+                    Loaded::Image(path.clone())
+                }
+                "Audio" => {
+                    ensure!(
+                        matches!(suffix.as_str(), "mp3" | "wav" | "wma" | "m4a"),
+                        "Choose an audio file"
+                    );
+                    Loaded::Audio(path.clone())
+                }
+                "Scripture" => Loaded::Bible(bible(&path)?),
+                _ => Loaded::Show(Show::load(&path)?),
+            })
+        })();
+        results.push(result.map_err(|e| {
+            anyhow::anyhow!(
+                "{} • {}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                e
+            )
+        }));
+    }
+    results
 }
