@@ -1,0 +1,284 @@
+//! The operator's physical keyboard goes through the same command dispatcher
+//! as the toolbar, including output locks and edit-before-navigation checks.
+use super::*;
+use model::{Action as A, Chord, Map, Preset};
+mod model;
+mod panel;
+mod slides;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    Listen(A, Option<usize>),
+    Remove(A, usize),
+    Revert(A),
+    Reset(Preset),
+    Cancel,
+    Confirm,
+}
+enum Pending {
+    Slide(usize, std::sync::Weak<Show>),
+    Listening(A, Option<usize>),
+    Confirm(String, Map),
+}
+pub(super) struct Preferences {
+    map: Map,
+    slides: slides::Index,
+    pending: Option<Pending>,
+    notice: String,
+    path: PathBuf,
+    query: Field,
+    _listener: Subscription,
+}
+impl Preferences {
+    pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
+        let path = home().join("shortcuts.json");
+        let existing = home().join("session.json").exists();
+        let (map, notice) = match Map::load(&path, existing) {
+            Ok(map) => (map, String::new()),
+            Err(e) => (
+                Map::defaults(if existing {
+                    Preset::Legacy
+                } else {
+                    Preset::FreeShow
+                }),
+                format!("Using defaults. Could not load shortcuts — {e}"),
+            ),
+        };
+        let query = field("", "Find a command or key", 1, w, cx);
+        let listener = cx.subscribe(&query, |_, _, _: &gpui_component::input::InputEvent, cx| {
+            cx.notify()
+        });
+        Self {
+            map,
+            slides: slides::Index::default(),
+            pending: None,
+            notice,
+            path,
+            query,
+            _listener: listener,
+        }
+    }
+    pub(super) fn cancel(&mut self) {
+        self.pending = None;
+    }
+    fn install(&mut self, map: Map) -> Result<()> {
+        // On disk errors leave the operator's active bindings unchanged.
+        map.write(&self.path)?;
+        self.map = map;
+        self.pending = None;
+        self.notice = "Keyboard shortcuts saved".into();
+        Ok(())
+    }
+    fn edit(&mut self, a: A, slot: Option<usize>, key: Option<Chord>) -> Result<()> {
+        let (map, conflicts) = self.map.edit(a, slot, key)?;
+        if conflicts.is_empty() {
+            return self.install(map);
+        }
+        let names = conflicts
+            .iter()
+            .map(|a| a.label())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let keys = map
+            .keys(a)
+            .iter()
+            .filter(|k| !self.map.keys(a).contains(k))
+            .map(Chord::label)
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.pending = Some(Pending::Confirm(
+            format!(
+                "Assign {keys} to “{}”? This removes conflicting keys from {names}.",
+                a.label()
+            ),
+            map,
+        ));
+        Ok(())
+    }
+    fn change(&mut self, change: Change) -> Result<()> {
+        self.notice.clear();
+        match change {
+            Change::Listen(a, slot) => self.pending = Some(Pending::Listening(a, slot)),
+            Change::Remove(a, i) => return self.edit(a, Some(i), None),
+            Change::Revert(a) => return self.edit(a, None, None),
+            Change::Reset(p) => {
+                self.pending = Some(Pending::Confirm(
+                    format!("Replace all shortcuts with {} defaults?", p.label()),
+                    Map::defaults(p),
+                ))
+            }
+            Change::Confirm => {
+                if let Some(Pending::Confirm(_, map)) = self.pending.take() {
+                    self.install(map)?
+                }
+            }
+            Change::Cancel => self.cancel(),
+        }
+        Ok(())
+    }
+    fn capture(&mut self, key: &Keystroke) {
+        let Some(Pending::Listening(a, index)) = self.pending else {
+            return;
+        };
+        self.notice.clear();
+        if let Err(err) = Chord::from_key(key).and_then(|k| self.edit(a, index, Some(k))) {
+            self.notice = err.to_string();
+        }
+    }
+}
+impl Desk {
+    pub(crate) fn shortcut_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &e.keystroke;
+        let focused = self.focus.is_focused(w);
+        if k.key == "escape"
+            && !k.modifiers.control
+            && !k.modifiers.alt
+            && !k.modifiers.platform
+            && !k.modifiers.shift
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            if e.is_held {
+                return;
+            }
+            if self.shortcuts.pending.is_some() || !focused {
+                if self.shortcuts.pending.is_some() {
+                    self.shortcuts.cancel();
+                    self.shortcuts.notice.clear();
+                }
+                w.focus(&self.focus);
+                cx.notify();
+                return;
+            }
+            let command = if !self.menu.is_empty() {
+                Dismiss
+            } else if !self.drawer.is_empty() {
+                Drawer(self.drawer)
+            } else if self.page != "Show" {
+                Page("Show")
+            } else {
+                Clear("All")
+            };
+            self.handle(command, w, cx);
+            return;
+        }
+        // Keep all live commands silent in the shortcut editor, even after
+        // capture succeeds and the OS sends repeats of the newly bound key.
+        if self.page == "Shortcuts" {
+            if focused && self.shortcuts.pending.is_some() {
+                w.prevent_default();
+                cx.stop_propagation();
+                if !e.is_held {
+                    self.capture_shortcut(k, w, cx);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        let Some(action) = self.shortcuts.map.lookup(k, focused, e.is_held) else {
+            if focused
+                && !e.is_held
+                && !self.locked
+                && self.page == "Show"
+                && self.menu.is_empty()
+                && let Some(cue) = self
+                    .shortcuts
+                    .slides
+                    .target(&self.selection.project.shows[self.selection.show], k)
+            {
+                w.prevent_default();
+                cx.stop_propagation();
+                self.handle(Take(cue), w, cx);
+            }
+            return;
+        };
+        let Some(command) = self.shortcut_command(action) else {
+            return;
+        };
+        w.prevent_default();
+        cx.stop_propagation();
+        self.handle(command, w, cx);
+    }
+
+    fn shortcut_command(&self, action: A) -> Option<Cmd> {
+        Some(match action {
+            A::Next => Move(1),
+            A::Previous => Move(-1),
+            A::Above | A::Below => {
+                let dir = if action == A::Above { -1 } else { 1 };
+                if self.page == "Show" {
+                    Take(self.rows.vertical(self.selection.cue, dir)?)
+                } else {
+                    Move(dir)
+                }
+            }
+            A::First => Move(-99),
+            A::Last => Move(99),
+            A::Take => Take(self.selection.cue),
+            A::Clear => Clear("All"),
+            A::Background => Clear("Media"),
+            A::Text => Clear("Text"),
+            A::Overlays => Clear("Overlays"),
+            A::Audio => Clear("Audio"),
+            A::Timer => Clear("Timer"),
+            A::StartTimer => StartTimer,
+            A::Loop => Loop,
+            A::Lock => Lock,
+            A::Audience => ToggleOutput(false),
+            A::Stage => ToggleOutput(true),
+            A::Fullscreen => Fullscreen,
+            A::Find => Search,
+            A::New => New,
+            A::Import => Open("Shows"),
+            A::Save if self.page == "Draw" => Sketch(crate::drawing::Action::Save),
+            A::Save if self.page == "Edit" => Apply,
+            A::Save => Save(true),
+            A::Export => ExportProject,
+            A::NewProject => NewProject,
+            A::Open => Open("Project"),
+            A::Packed => ExportPacked,
+            A::Undo => Undo(false),
+            A::Redo => Undo(true),
+            A::Add => Add,
+            A::Duplicate => Duplicate,
+            A::Disable => ToggleDisabled,
+            A::End => ToggleEnd,
+            A::Earlier => Shift(-1),
+            A::Later => Shift(1),
+            A::Show => Page("Show"),
+            A::Edit => Page("Edit"),
+            A::StagePage => Page("Stage"),
+            A::Draw => Page("Draw"),
+            A::Settings => Page("Settings"),
+            A::ToggleEdit => Page(if self.page == "Edit" { "Show" } else { "Edit" }),
+            A::CycleView => {
+                let modes = views::Mode::ALL;
+                let index = modes.iter().position(|m| *m == self.prefs.mode)?;
+                ViewMode(modes[(index + 1) % modes.len()])
+            }
+            A::ZoomIn => Zoom(-1),
+            A::ZoomOut => Zoom(1),
+            A::Shortcuts => Page("Shortcuts"),
+            A::Help => Page("Help"),
+            A::Playlists => Page("Playlists"),
+            A::Timeline => Page("Timeline"),
+            A::Timers => Page("Timers"),
+            A::ShowsDrawer => Drawer("Shows"),
+            A::MediaDrawer => Drawer("Media"),
+            A::AudioDrawer => Drawer("Audio"),
+            A::OverlayDrawer => Drawer("Overlays"),
+            A::TemplatesDrawer => Drawer("Templates"),
+            A::ScriptureDrawer => Drawer("Scripture"),
+            A::CalendarDrawer => Drawer("Calendar"),
+            A::FunctionsDrawer => Drawer("Functions"),
+            A::TimersDrawer => Drawer("Timers"),
+        })
+    }
+}
