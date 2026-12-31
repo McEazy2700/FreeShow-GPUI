@@ -21,6 +21,7 @@ mod obs;
 #[cfg(test)]
 mod operator;
 mod overlays;
+mod panes;
 mod planning;
 mod position;
 mod project;
@@ -535,6 +536,7 @@ struct Desk {
     focus: FocusHandle,
     grid: UniformListScrollHandle,
     rows: views::Rows,
+    pane_drag: Option<panes::Drag>,
     prefs: views::Preferences,
     screen: Screen,
     outputs: Vec<Option<WindowHandle<Output>>>,
@@ -592,6 +594,7 @@ impl Desk {
             planner: planning::Planner::new(w, cx),
             controls: controls::Panel::new(w, cx),
             prefs,
+            pane_drag: None,
             rows,
             fonts: w.text_system().clone(),
             editor,

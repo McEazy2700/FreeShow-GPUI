@@ -1031,7 +1031,7 @@ impl Desk {
                     .when(s.repeat, |b| b.bg(rgb(DARK)).text_color(rgb(PINK))),
             )
     }
-    fn tray(&self, width: f32, cx: &Context<Self>) -> Div {
+    fn tray(&self, width: f32, tray_height: f32, cx: &Context<Self>) -> Div {
         let p = self.project();
         let mut body = col()
             .id("drawer-body")
@@ -1363,7 +1363,7 @@ impl Desk {
             .bg(rgb(PANEL))
             .child(bar)
             .when(!self.drawer.is_empty(), |x| {
-                x.h(px(212.))
+                x.h(px(tray_height))
                     .child(controls.id("tray-controls").overflow_x_scroll())
                     .child(body)
             })
@@ -1385,7 +1385,13 @@ impl Render for Desk {
         let view = w.viewport_size();
         let width = f32::from(view.width);
         let side = (width * 0.193).clamp(200., 310.).floor();
-        let height = f32::from(view.height) - if self.drawer.is_empty() { 120. } else { 292. };
+        let [left, right, tray] = self.prefs.panes.layout(width, view.height.into());
+        let height = f32::from(view.height)
+            - if self.drawer.is_empty() {
+                120.
+            } else {
+                80. + tray
+            };
         let mut head = row()
             .h(px(26.))
             .flex_none()
@@ -1439,15 +1445,22 @@ impl Render for Desk {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.left(side, cx))
+                    .relative()
+                    .child(self.left(left, cx))
                     .child(div().flex_1().h_full().min_w_0().child(self.center(
-                        width - 2. * side,
+                        width - left - right,
                         height,
                         cx,
                     )))
-                    .child(self.right(side, cx)),
+                    .child(self.right(right, cx))
+                    .child(self.pane_grip(panes::Edge::Left, left, cx))
+                    .child(self.pane_grip(panes::Edge::Right, right, cx)),
             )
-            .child(self.tray(width, cx));
+            .child(self.tray(width, tray, cx))
+            .when(!self.drawer.is_empty(), |root| {
+                root.child(self.pane_grip(panes::Edge::Tray, tray, cx))
+            });
+        root = self.track_panes(root, cx);
         if !self.menu.is_empty() {
             let (x, items) = match self.menu {
                 "File" => (

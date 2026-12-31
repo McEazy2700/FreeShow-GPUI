@@ -53,6 +53,7 @@ impl Mode {
 pub struct Preferences {
     pub mode: Mode,
     pub display: Option<usize>,
+    pub panes: crate::panes::Sizes,
 }
 impl Preferences {
     pub fn read() -> Self {
