@@ -170,6 +170,19 @@ pub fn encode(events: &[Event]) -> Result<Vec<u8>> {
         line(&mut out, header);
     }
     let updated = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let parents = events
+        .iter()
+        .filter_map(|e| e.source.as_deref())
+        .filter(|s| s.original.is_none())
+        .map(|s| s.uid.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let mut replacements =
+        std::collections::BTreeMap::<&str, std::collections::BTreeSet<Stamp>>::new();
+    for s in events.iter().filter_map(|e| e.source.as_deref()) {
+        if let Some((stamp, _)) = s.original {
+            replacements.entry(&s.uid).or_default().insert(stamp);
+        }
+    }
     for e in events {
         e.valid()?;
         let (start, end, zone) = if let Some(source) = &e.source {
@@ -186,7 +199,18 @@ pub fn encode(events: &[Event]) -> Result<Vec<u8>> {
             )
         };
         line(&mut out, "BEGIN:VEVENT");
-        line(&mut out, &format!("UID:{}", escaped(&uid(e))));
+        // If a local edit has detached the master from the subscription,
+        // export the surviving replacement as a standalone event.
+        let standalone = e
+            .source
+            .as_deref()
+            .is_some_and(|s| s.original.is_some() && !parents.contains(s.uid.as_str()));
+        let key = if standalone {
+            format!("{}@freeshow-gpui", e.id)
+        } else {
+            uid(e)
+        };
+        line(&mut out, &format!("UID:{}", escaped(&key)));
         line(&mut out, &format!("DTSTAMP:{updated}"));
         date_line(&mut out, "DTSTART", e.all_day, zone, std::iter::once(start));
         if end > start {
@@ -203,13 +227,28 @@ pub fn encode(events: &[Event]) -> Result<Vec<u8>> {
         }
         line(&mut out, &format!("COLOR:#{:06x}", e.color));
         if let Some(s) = &e.source {
+            if let Some((stamp, zone)) = s.original
+                && !standalone
+            {
+                date_line(
+                    &mut out,
+                    "RECURRENCE-ID",
+                    e.all_day,
+                    zone,
+                    std::iter::once(stamp.0),
+                );
+            }
             rule_line(&mut out, &s.rule);
+            let moved = replacements.get(s.uid.as_str());
             date_line(
                 &mut out,
                 "EXDATE",
                 e.all_day,
                 zone,
-                s.excluded.iter().map(|s| s.0),
+                s.excluded
+                    .iter()
+                    .filter(|t| moved.is_none_or(|m| !m.contains(*t)))
+                    .map(|s| s.0),
             );
             date_line(
                 &mut out,

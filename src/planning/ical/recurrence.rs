@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 pub const DAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Stamp(#[serde(with = "iso")] pub Wall);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +172,10 @@ impl Rule {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Series {
+    /// Detached occurrence, indexed by the original wall time in the parent
+    /// zone even when the replacement starts in a different zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<(Stamp, Zone)>,
     pub uid: String,
     pub zone: Zone,
     pub start: Stamp,
@@ -198,6 +202,13 @@ impl Series {
     pub fn validate(&self) -> Result<()> {
         self.rule.validate()?;
         ensure!(
+            self.original.is_none()
+                || (self.rule.freq == Frequency::Once
+                    && self.extra.is_empty()
+                    && self.excluded.is_empty()),
+            "An overridden event cannot repeat"
+        );
+        ensure!(
             !self.uid.is_empty()
                 && self.uid.len() <= 1024
                 && !self.uid.chars().any(char::is_control),
@@ -213,6 +224,15 @@ impl Series {
             "Missing recurrence limit"
         );
         Ok(())
+    }
+    pub(super) fn has_slot(&self, stamp: Stamp) -> bool {
+        self.extra.contains(&stamp)
+            || self.excluded.contains(&stamp)
+            || (stamp >= self.start
+                && self.cap.is_none_or(|end| stamp <= end)
+                && self
+                    .period(self.bucket(stamp.0.date()))
+                    .is_some_and(|p| p.contains(&stamp.0)))
     }
     fn bucket(&self, day: NaiveDate) -> u32 {
         let start = self.start.0.date();

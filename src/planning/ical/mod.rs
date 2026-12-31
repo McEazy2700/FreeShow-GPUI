@@ -26,16 +26,41 @@ fn load(path: PathBuf) -> Result<Vec<Event>> {
     read::decode(&std::fs::read(path)?)
 }
 fn merge(library: &mut Library, events: Vec<Event>) -> (usize, usize) {
+    let identity = |e: &Event| {
+        (
+            write::uid(e),
+            e.source.as_ref().and_then(|s| s.original.map(|p| p.0)),
+        )
+    };
+    let native = library
+        .events
+        .iter()
+        .filter(|e| e.source.is_none())
+        .map(write::uid)
+        .collect::<std::collections::HashSet<_>>();
+    let incoming = events
+        .iter()
+        .map(identity)
+        .collect::<std::collections::HashSet<_>>();
+    // Re-importing a complete parent series replaces its set of overrides.
+    // Preserve unrelated calendars and locally authored events.
+    library.events.retain(|event| {
+        let id = identity(event);
+        id.1.is_none() || !incoming.contains(&(id.0.clone(), None)) || incoming.contains(&id)
+    });
     let positions = library
         .events
         .iter()
         .enumerate()
-        .map(|(i, e)| (write::uid(e), i))
+        .map(|(i, e)| (identity(e), i))
         .collect::<HashMap<_, _>>();
     let mut added = 0;
     let mut updated = 0;
     for mut event in events {
-        if let Some(&i) = positions.get(&write::uid(&event)) {
+        if native.contains(&write::uid(&event)) {
+            continue;
+        }
+        if let Some(&i) = positions.get(&identity(&event)) {
             if library.events[i].source.is_none() {
                 continue;
             }
@@ -49,6 +74,29 @@ fn merge(library: &mut Library, events: Vec<Event>) -> (usize, usize) {
     }
     library.events.sort_by_key(|e| e.from);
     (added, updated)
+}
+fn checked_merge(before: &Library, events: Vec<Event>) -> Result<(Library, (usize, usize))> {
+    let mut after = before.clone();
+    let counts = merge(&mut after, events);
+    let current = after
+        .events
+        .iter()
+        .map(|v| v.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let old = before
+        .events
+        .iter()
+        .map(|v| v.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    for timer in &before.timers {
+        if let Target::Event(id) = &timer.target {
+            ensure!(
+                !old.contains(id.as_str()) || current.contains(id.as_str()),
+                "A timer uses a removed occurrence. Change its target before importing."
+            );
+        }
+    }
+    Ok((after, counts))
 }
 impl Planner {
     fn import_events(&mut self, events: Vec<Event>) -> Result<String> {
@@ -64,8 +112,8 @@ impl Planner {
             .or_else(|| events.iter().map(|e| e.from).min())
             .context("No events")?
             .date();
-        let mut counts = (0, 0);
-        self.update(|library| counts = merge(library, events))?;
+        let (prepared, counts) = checked_merge(&self.library, events)?;
+        self.update(move |library| *library = prepared)?;
         self.day = date;
         Ok(format!(
             "{} added • {} updated • Imported events have no actions",

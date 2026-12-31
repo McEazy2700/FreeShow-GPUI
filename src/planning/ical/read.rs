@@ -56,6 +56,10 @@ impl<'a> Prop<'a> {
                 continue;
             };
             let v = v.trim_matches('"');
+            ensure!(
+                !(p.name == "RECURRENCE-ID" && key.eq_ignore_ascii_case("RANGE")),
+                "Range recurrence overrides are unsupported"
+            );
             if key.eq_ignore_ascii_case("TZID") {
                 ensure!(p.zone.replace(v).is_none() && !v.is_empty(), "Invalid TZID");
             } else if key.eq_ignore_ascii_case("VALUE") {
@@ -228,10 +232,6 @@ fn parse_one(props: &[Prop<'_>], budget: &mut usize) -> Result<Option<Event>> {
             ensure!(unique.insert(&p.name), "Duplicate {}", p.name);
         }
     }
-    ensure!(
-        find("RECURRENCE-ID").is_none(),
-        "Detached recurrence overrides are unsupported"
-    );
     ensure!(find("EXRULE").is_none(), "EXRULE is unsupported");
     let start = find("DTSTART").context("Missing DTSTART")?;
     let (from, zone, all_day) = start.parse_time(start.value)?;
@@ -264,6 +264,7 @@ fn parse_one(props: &[Prop<'_>], budget: &mut usize) -> Result<Option<Event>> {
     rule.clamp = value("X-FREESHOW-CLAMP").eq_ignore_ascii_case("TRUE");
     let uid = unescape(value("UID").trim())?;
     let mut series = Series {
+        original: None,
         uid: if uid.is_empty() { crate::id() } else { uid },
         zone,
         start: Stamp(from),
@@ -385,7 +386,8 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>> {
     let mut stack = Vec::<String>::new();
     let mut events = vec![];
     let mut props = vec![];
-    let mut uids = HashSet::new();
+    let mut parents = std::collections::HashMap::new();
+    let mut detached = Vec::new();
     let mut calendar = false;
     let mut budget = 250000usize;
     for (i, raw) in lines.iter().enumerate() {
@@ -413,10 +415,31 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>> {
                 if name == "VEVENT" {
                     let result = parse_one(&props, &mut budget)
                         .map_err(|e| anyhow::anyhow!("Event ending on line {} • {e:#}", i + 1))?;
-                    if let Some(event) = result {
-                        ensure!(events.len() < MAX_EVENTS, "Too many calendar events");
+                    ensure!(
+                        events.len() + detached.len() < MAX_EVENTS,
+                        "Too many calendar events"
+                    );
+                    if let Some(original) = props.iter().find(|p| p.name == "RECURRENCE-ID") {
+                        let mut ids = props.iter().filter(|p| p.name == "UID");
+                        let uid =
+                            unescape(ids.next().context("Override missing UID")?.value.trim())?;
                         ensure!(
-                            uids.insert(event.source.as_ref().unwrap().uid.clone()),
+                            !uid.is_empty() && uid.len() <= 1024 && ids.next().is_none(),
+                            "Invalid override UID"
+                        );
+                        ensure!(
+                            props.iter().filter(|v| v.name == "RECURRENCE-ID").count() == 1
+                                && !props.iter().any(|v| matches!(
+                                    v.name.as_str(),
+                                    "RRULE" | "EXDATE" | "RDATE" | "EXRULE"
+                                )),
+                            "Invalid override rules"
+                        );
+                        detached.push((uid, original.parse_time(original.value)?, result));
+                    } else if let Some(event) = result {
+                        let uid = event.source.as_ref().unwrap().uid.clone();
+                        ensure!(
+                            parents.insert(uid, events.len()).is_none(),
                             "Duplicate calendar UID"
                         );
                         events.push(event);
@@ -432,6 +455,39 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>> {
         }
     }
     ensure!(stack.is_empty() && calendar, "Incomplete VCALENDAR");
+    // A complete file may place an override before its master. First remove
+    // its original occurrence, then add the replacement as a notice-only
+    // event. A cancelled override can have no DTSTART or DTEND.
+    let mut seen = std::collections::BTreeSet::new();
+    for (uid, (time, zone, day), replacement) in detached {
+        let index = *parents
+            .get(&uid)
+            .context("Missing parent event for recurrence override")?;
+        let parent = &mut events[index];
+        let series = Arc::make_mut(parent.source.as_mut().unwrap());
+        ensure!(parent.all_day == day, "Recurrence date type mismatch");
+        let stamp = Stamp(if zone == series.zone {
+            time
+        } else if zone == Zone::Utc && series.zone != Zone::Floating {
+            series.zone.from_utc(time)
+        } else {
+            bail!("Recurrence override zone mismatch")
+        });
+        ensure!(seen.insert((index, stamp)), "Duplicate recurrence override");
+        ensure!(
+            series.has_slot(stamp),
+            "Override does not match an occurrence"
+        );
+        series.excluded.insert(stamp);
+        series.extra.remove(&stamp);
+        series.validate()?;
+        if let Some(mut event) = replacement {
+            ensure!(event.all_day == day, "Replacement date type mismatch");
+            Arc::make_mut(event.source.as_mut().unwrap()).original = Some((stamp, series.zone));
+            event.valid()?;
+            events.push(event);
+        }
+    }
     ensure!(!events.is_empty(), "No active events in calendar");
     Ok(events)
 }

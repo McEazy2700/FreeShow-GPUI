@@ -274,3 +274,109 @@ fn reject_unreachable_recurrence_filters() {
         assert!(read::decode(s.as_bytes()).is_err());
     }
 }
+
+fn detached(block: &str) -> Vec<Event> {
+    let data = cal(&format!(
+        "{block}\nEND:VEVENT\nBEGIN:VEVENT\nUID:concert@example.org\nDTSTART:20260102T100000\nRRULE:FREQ=WEEKLY;COUNT=3\nSUMMARY:Rehearsal"
+    ));
+    read::decode(data.as_bytes()).unwrap()
+}
+#[test]
+fn moved_and_cancelled_before_master_round_trip_as_independent_notices() {
+    let events = detached(
+        "RECURRENCE-ID:20260109T100000\nDTSTART:20260109T180000\nDURATION:PT30M\nSUMMARY:Evening\nEND:VEVENT\nBEGIN:VEVENT\nUID:concert@example.org\nRECURRENCE-ID:20260116T100000\nSTATUS:CANCELLED",
+    );
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().all(|e| e.action == Trigger::Notice));
+    assert_eq!(events[0].next(wall("2026-01-03 00:00")), None);
+    assert_eq!(events[1].from, wall("2026-01-09 18:00"));
+    assert_eq!(events[1].to, wall("2026-01-09 18:30"));
+    let data = String::from_utf8(write::encode(&events).unwrap()).unwrap();
+    assert!(data.contains("RECURRENCE-ID:20260109T100000"));
+    assert!(data.contains("EXDATE:20260116T100000"));
+    assert!(!data.contains("EXDATE:20260109T100000"));
+    let reread = read::decode(data.as_bytes()).unwrap();
+    for (a, b) in events.iter().zip(reread) {
+        assert_eq!(a.source, b.source);
+    }
+}
+#[test]
+fn repeating_override_update_reuses_identity_and_retracts_previous_replacement() {
+    let mut library = Library::default();
+    let change = |time: &str| {
+        detached(&format!(
+            "RECURRENCE-ID:20260109T100000\nDTSTART:20260109T{time}"
+        ))
+    };
+    assert_eq!(merge(&mut library, change("120000")), (2, 0));
+    let changed_id = library.events[1].id.clone();
+    assert_eq!(merge(&mut library, change("140000")), (0, 2));
+    assert_eq!(library.events[1].id, changed_id);
+    assert_eq!(library.events[1].from, wall("2026-01-09 14:00"));
+    assert_eq!(
+        merge(
+            &mut library,
+            detached("RECURRENCE-ID:20260109T100000\nSTATUS:CANCELLED")
+        ),
+        (0, 1)
+    );
+    assert_eq!(library.events.len(), 1);
+    assert_eq!(
+        library.events[0].next(wall("2026-01-09 07:00")),
+        Some(wall("2026-01-16 10:00"))
+    );
+}
+#[test]
+fn all_day_and_named_zone_instances_follow_original_not_replacement_zone() {
+    let events=read::decode(cal("DTSTART;VALUE=DATE:20260302\nRRULE:FREQ=DAILY;COUNT=2\nEND:VEVENT\nBEGIN:VEVENT\nUID:concert@example.org\nRECURRENCE-ID;VALUE=DATE:20260303\nDTSTART;VALUE=DATE:20260305").as_bytes()).unwrap();
+    assert!(events[1].all_day);
+    assert!(
+        String::from_utf8(write::encode(&events).unwrap())
+            .unwrap()
+            .contains("RECURRENCE-ID;VALUE=DATE:20260303")
+    );
+    let events=read::decode(cal("DTSTART;TZID=America/New_York:20260301T100000\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:concert@example.org\nRECURRENCE-ID:20260308T140000Z\nDTSTART:20260308T171500Z").as_bytes()).unwrap();
+    assert_eq!(
+        events[0].next(utc("2026-03-04 15:00")),
+        Some(utc("2026-03-15 14:00"))
+    );
+    assert_eq!(events[1].from, utc("2026-03-08 17:15"));
+    assert!(
+        String::from_utf8(write::encode(&events).unwrap())
+            .unwrap()
+            .contains("RECURRENCE-ID;TZID=America/New_York:20260308T100000")
+    );
+}
+#[test]
+fn reject_ambiguous_overrides_instead_of_silently_duplicating_them() {
+    for property in [
+        "RECURRENCE-ID:20260106T100000",
+        "RECURRENCE-ID;RANGE=THISANDFUTURE:20260109T100000",
+        "RECURRENCE-ID:20260109T100000\nRRULE:FREQ=DAILY",
+        "RECURRENCE-ID;VALUE=DATE:20260109",
+    ] {
+        let data = cal(&format!(
+            "DTSTART:20260102T100000\nRRULE:FREQ=WEEKLY;COUNT=2\nEND:VEVENT\nBEGIN:VEVENT\nUID:concert@example.org\nDTSTART:20260110T120000\n{property}"
+        ));
+        assert!(read::decode(data.as_bytes()).is_err(), "{property}");
+    }
+    assert!(
+        read::decode(cal("RECURRENCE-ID:20260109T100000\nDTSTART:20260109T120000").as_bytes())
+            .is_err()
+    );
+}
+
+#[test]
+fn removal_protects_referenced_exceptions_and_orphan_export_is_standalone() {
+    let events = detached("RECURRENCE-ID:20260109T100000\nDTSTART:20260109T120000");
+    let mut library = Library::default();
+    library.timers[0].target = Target::Event(events[1].id.clone());
+    library.events = events;
+    let updated = detached("RECURRENCE-ID:20260109T100000\nSTATUS:CANCELLED");
+    assert!(checked_merge(&library, updated).is_err());
+    assert_eq!(library.events.len(), 2);
+    let bytes = write::encode(&library.events[1..]).unwrap();
+    let only = read::decode(&bytes).unwrap();
+    assert!(only[0].source.as_ref().unwrap().original.is_none());
+    assert_eq!(only[0].from, library.events[1].from);
+}
