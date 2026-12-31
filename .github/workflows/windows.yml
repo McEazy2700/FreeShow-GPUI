@@ -63,6 +63,7 @@ jobs:
         env:
           RUST_MIN_STACK: 16777216
           RUST_BACKTRACE: 1
+          FREESHOW_WINDOWS_PIXELS: 1
         shell: pwsh
         run: |
           cargo test --locked --workspace --release operator_windows -- --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath operator.log
@@ -106,7 +107,10 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: Windows-operator
-          path: windows-operator.png
+          path: |
+            windows-operator.png
+            windows-audience.png
+            windows-stage.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v6
         with:

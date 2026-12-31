@@ -43,6 +43,8 @@ fn operator_windows() {
     launch(vec![path], move |desk, window, cx| {
         let handle = window.window_handle();
         cx.spawn(async move |cx| {
+            #[cfg(windows)]
+            let mut pixel_check: Option<std::process::Child> = None;
             let mut step = 0;
             let started = Instant::now();
             loop {
@@ -51,6 +53,52 @@ fn operator_windows() {
                     started.elapsed() < Duration::from_secs(95),
                     "Window test stalled at {step}"
                 );
+                // Keep pumping GPUI while PrintWindow requests the two
+                // HWNDs owned by this test. Never capture the desktop.
+                #[cfg(windows)]
+                if step == 9 && std::env::var_os("FREESHOW_WINDOWS_PIXELS").is_some() {
+                    if let Some(check) = pixel_check.as_mut() {
+                        let Some(result) = check.try_wait().unwrap() else {
+                            continue;
+                        };
+                        assert!(result.success(), "Output pixel check failed");
+                    } else {
+                        let handles = desk.read_with(cx, |d, _| d.outputs.clone()).unwrap();
+                        let mut ids = vec![];
+                        for handle in handles.into_iter().take(2) {
+                            let id = handle
+                                .unwrap()
+                                .update(cx, |_, window, _| {
+                                    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                                    let RawWindowHandle::Win32(h) =
+                                        HasWindowHandle::window_handle(&*window).unwrap().as_raw()
+                                    else {
+                                        panic!("Expected Windows output")
+                                    };
+                                    h.hwnd.get()
+                                })
+                                .unwrap();
+                            ids.push(id.to_string());
+                        }
+                        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+                        pixel_check = Some(
+                            std::process::Command::new("pwsh")
+                                .current_dir(root)
+                                .args([
+                                    "-NoLogo",
+                                    "-NoProfile",
+                                    "-NonInteractive",
+                                    "-File",
+                                    "scripts/windows-outputs.ps1",
+                                    &ids[0],
+                                    &ids[1],
+                                ])
+                                .spawn()
+                                .unwrap(),
+                        );
+                        continue;
+                    }
+                }
                 let advance = handle
                     .update(cx, |_, w, cx| {
                         if step == 0 && desk.read(cx).show().name() != "Rehearsal" {
