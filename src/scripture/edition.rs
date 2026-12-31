@@ -4,7 +4,7 @@ use crate::{Show, save};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs,
     io::Write,
     ops::Range,
@@ -29,6 +29,7 @@ pub(super) struct Edition {
     pub books: Vec<Book>,
     pub verses: Verses,
     text: Vec<String>,
+    positions: HashMap<String, usize>,
 }
 
 fn compact(s: &str) -> String {
@@ -37,12 +38,22 @@ fn compact(s: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect()
 }
+fn key(book: &str, location: &str) -> String {
+    format!("{} {}", compact(book), location.to_lowercase())
+}
 impl Edition {
+    /// No prefix guesses or ordinal fallback. Editions can omit books and verses.
+    pub fn locate(&self, reference: &str, mapped: Option<&str>) -> Option<usize> {
+        let (book, location) = reference.rsplit_once(' ')?;
+        let pos = *self.positions.get(&key(mapped.unwrap_or(book), location))?;
+        (pos != usize::MAX).then_some(pos)
+    }
     fn new(name: String, verses: Verses) -> Result<Self> {
         ensure!(
             !verses.is_empty() && verses.len() <= 200_000,
             "Expected a Bible with verses"
         );
+        let mut positions = HashMap::with_capacity(verses.len());
         let mut books = Vec::<Book>::new();
         let mut text = Vec::with_capacity(verses.len());
         for (i, (reference, body)) in verses.iter().enumerate() {
@@ -78,12 +89,17 @@ impl Edition {
                 });
             }
             chapters.last_mut().unwrap().verses.end = i + 1;
+            positions
+                .entry(key(book, &reference[book.len() + 1..]))
+                .and_modify(|i| *i = usize::MAX)
+                .or_insert(i);
             text.push(body.to_lowercase());
         }
         Ok(Self {
             name,
             books,
             verses,
+            positions,
             text,
         })
     }
@@ -263,7 +279,7 @@ impl Edition {
 
 // Prefer whitespace near the column limit but also support languages without
 // inter-word spaces. Slice only at UTF-8 boundaries.
-fn split(mut text: &str) -> Vec<&str> {
+pub(super) fn split(mut text: &str) -> Vec<&str> {
     let mut parts = vec![];
     while let Some((end, _)) = text.char_indices().nth(140) {
         let cut = text[..end]
@@ -288,7 +304,7 @@ pub(super) fn title(path: &Path) -> &str {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     stem.strip_prefix("edition-").unwrap_or(stem)
 }
-fn paths(folder: &Path) -> Result<Vec<PathBuf>> {
+pub(super) fn paths(folder: &Path) -> Result<Vec<PathBuf>> {
     if !folder.try_exists()? {
         return Ok(vec![]);
     }
@@ -308,7 +324,7 @@ fn paths(folder: &Path) -> Result<Vec<PathBuf>> {
     paths.sort();
     Ok(paths)
 }
-fn read(path: &Path) -> Result<Edition> {
+pub(super) fn read(path: &Path) -> Result<Edition> {
     ensure!(
         path.symlink_metadata()?.is_file(),
         "Expected a local scripture edition"

@@ -6,12 +6,33 @@ use edition::{Catalog, LIMIT};
 use gpui_component::input::InputEvent;
 use std::{collections::BTreeSet, path::Path};
 mod edition;
+mod parallel;
+mod saved;
+mod session;
 mod tray;
+pub(crate) use session::Imported;
+#[cfg(test)]
+mod comparison_tests;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Tab {
+    #[default]
+    Browse,
+    Link,
+    Favorites,
+    History,
+}
 
 const PAGE: usize = 50;
 #[derive(Clone, Debug)]
 pub(super) enum Action {
     Version(usize),
+    Compare(usize),
+    Tab(Tab),
+    Link(Option<usize>),
+    Favorite,
+    Recall(usize),
+    Remove(usize),
+    ClearHistory,
     Book(usize),
     Chapter(usize),
     Toggle(usize),
@@ -25,6 +46,7 @@ pub(super) enum Action {
 #[derive(Default)]
 struct Browser {
     catalog: Catalog,
+    secondary: Option<edition::Edition>,
     book: usize,
     chapter: usize,
     hits: Option<Vec<usize>>,
@@ -132,18 +154,19 @@ impl Browser {
 #[derive(Default)]
 pub(super) struct Library {
     browser: Browser,
+    shelf: saved::Shelf,
+    tab: Tab,
     loading: bool,
     generation: u64,
     query: Option<Field>,
     input: Option<Subscription>,
 }
-pub(crate) struct Imported(Catalog);
 pub(crate) fn import(path: &Path, verses: edition::Verses) -> Result<Imported> {
-    Ok(Imported(Catalog::import(
-        &home().join("scripture"),
-        path,
-        verses,
-    )?))
+    let folder = home().join("scripture");
+    Ok(Imported::new(
+        &folder,
+        Catalog::import(&folder, path, verses)?,
+    ))
 }
 
 impl Desk {
@@ -151,6 +174,7 @@ impl Desk {
         let query = field("", "John 3:16-18 or words", 1, w, cx);
         self.scripture.input = Some(cx.subscribe(&query, |desk, field, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                desk.scripture.tab = Tab::Browse;
                 desk.scripture.browser.changed_query(&value(&field, cx));
                 cx.notify();
             } else if let InputEvent::PressEnter { .. } = event {
@@ -170,47 +194,7 @@ impl Desk {
             self.reset_reference(w, cx);
         }
         if self.scripture.browser.catalog.active.is_none() && !self.scripture.loading {
-            self.load_scripture(None, w, cx);
-        }
-    }
-    fn load_scripture(&mut self, path: Option<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
-        self.scripture.loading = true;
-        self.scripture.generation += 1;
-        let request = self.scripture.generation;
-        let task = cx
-            .background_executor()
-            .spawn(async move { Catalog::open(&home().join("scripture"), path.as_deref()) });
-        cx.spawn_in(w, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |desk, w, cx| {
-                if desk.scripture.generation != request {
-                    return;
-                }
-                desk.scripture.loading = false;
-                match result {
-                    Ok(catalog) => desk.install_scripture(Imported(catalog), w, cx),
-                    Err(e) => desk.status = format!("Scripture • {e}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-    pub(crate) fn install_scripture(
-        &mut self,
-        imported: Imported,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.scripture.loading = false;
-        self.scripture.generation += 1;
-        self.scripture.browser = Browser {
-            catalog: imported.0,
-            ..Default::default()
-        };
-        self.reset_reference(w, cx);
-        if let Some(book) = &self.scripture.browser.catalog.active {
-            self.status = format!("{} • {} verses", book.name, book.verses.len());
+            self.load_scripture(None, None, w, cx);
         }
     }
     pub(super) fn scripture_command(
@@ -221,7 +205,88 @@ impl Desk {
     ) -> Result<()> {
         ensure!(!self.scripture.loading, "Loading scripture");
         let browser = &mut self.scripture.browser;
+        let shelf = &mut self.scripture.shelf;
+        let folder = home().join("scripture");
+        if matches!(action, Action::Find | Action::Book(_) | Action::Chapter(_)) {
+            self.scripture.tab = Tab::Browse;
+        }
         match action {
+            Action::Compare(i) => self.compare(i, w, cx)?,
+            Action::Tab(tab) => self.scripture.tab = tab,
+            Action::Link(index) => {
+                let primary = browser.catalog.active.as_ref().context("Select a Bible")?;
+                let secondary = browser
+                    .secondary
+                    .as_ref()
+                    .context("Choose another edition for comparison")?;
+                let book = &primary.books[browser.book].name;
+                let target = index
+                    .map(|i| {
+                        secondary
+                            .books
+                            .get(i)
+                            .map(|b| b.name.as_str())
+                            .context("Unknown book")
+                    })
+                    .transpose()?;
+                shelf.edit(&folder, |s| {
+                    s.link(&primary.name, &secondary.name, book, target)
+                })?;
+                self.scripture.tab = Tab::Browse;
+                self.status = format!("{} • {}", book, target.unwrap_or("Match by name"));
+            }
+            Action::Favorite => {
+                let entry = shelf.reading(browser, &browser.selected)?;
+                shelf.edit(&folder, |s| {
+                    self.status = if s.toggle(entry)? {
+                        "Saved favorite"
+                    } else {
+                        "Removed favorite"
+                    }
+                    .into();
+                    Ok(())
+                })?;
+            }
+            Action::Recall(i) => {
+                let list = match self.scripture.tab {
+                    Tab::History => &shelf.history,
+                    Tab::Favorites => &shelf.favorites,
+                    _ => anyhow::bail!("Open favorites or history first"),
+                };
+                let entry = list.get(i).context("Saved reading unavailable")?.clone();
+                browser.selected.clear();
+                if browser
+                    .catalog
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.name == entry.edition)
+                    && browser.secondary.as_ref().map(|b| b.name.as_str()) == entry.other.as_deref()
+                {
+                    entry.restore(browser, shelf)?;
+                    self.reset_reference(w, cx);
+                    self.scripture.tab = Tab::Browse;
+                    self.status = format!("Selected {}", entry.title());
+                } else {
+                    self.load_scripture(None, Some(entry), w, cx);
+                }
+            }
+            Action::Remove(i) => {
+                let tab = self.scripture.tab;
+                shelf.edit(&folder, |s| {
+                    let list = match tab {
+                        Tab::Favorites => &mut s.favorites,
+                        Tab::History => &mut s.history,
+                        _ => anyhow::bail!("Open favorites or history first"),
+                    };
+                    ensure!(i < list.len(), "Saved reading unavailable");
+                    list.remove(i);
+                    Ok(())
+                })?;
+            }
+            Action::ClearHistory => shelf.edit(&folder, |s| {
+                s.history.clear();
+                Ok(())
+            })?,
             Action::Version(i) => {
                 let path = browser
                     .catalog
@@ -229,7 +294,7 @@ impl Desk {
                     .get(i)
                     .context("Unknown edition")?
                     .clone();
-                self.load_scripture(Some(path), w, cx);
+                self.load_scripture(Some(path), None, w, cx);
             }
             Action::Book(i) => {
                 browser.open(i, 0)?;
@@ -249,12 +314,8 @@ impl Desk {
             Action::Page(delta) => browser.turn(delta),
             Action::Add { present } => {
                 ensure!(!present || !self.locked, "Unlock output first");
-                let edition = browser
-                    .catalog
-                    .active
-                    .as_ref()
-                    .context("Import a Bible first")?;
-                let show = edition.passage(&browser.selected)?;
+                let reading = shelf.reading(browser, &browser.selected)?;
+                let show = browser.show(&reading)?;
                 if self.page == "Edit" && self.editor.changed(self.show(), cx) {
                     self.execute(Apply, w, cx)?;
                 }
@@ -267,6 +328,12 @@ impl Desk {
                 self.changed(w, cx);
                 if present {
                     self.take(0, cx);
+                }
+                if let Err(e) = self.scripture.shelf.edit(&folder, |s| {
+                    s.record(reading);
+                    Ok(())
+                }) {
+                    self.status = format!("Added passage • History unavailable • {e}");
                 }
             }
         }
@@ -529,6 +596,26 @@ impl Desk {
             1 => {
                 assert_eq!(self.drawer, "Scripture");
                 assert_eq!(self.scripture.browser.rows().len(), 3);
+                // The primary came through the XML importer. Install a second
+                // synthetic edition in the test home, with a translated book
+                // name and one omitted verse to catch position-based matching.
+                let folder = home().join("scripture");
+                let primary = self.scripture.browser.catalog.paths[0].clone();
+                let imported = Catalog::import(
+                    &folder,
+                    Path::new("Parallel.xml"),
+                    vec![
+                        ("Champ 2:2".into(), "Première lecture.".into()),
+                        ("Champ 2:3".into(), "Deuxième lecture.".into()),
+                    ],
+                )
+                .unwrap();
+                let i = imported
+                    .paths
+                    .iter()
+                    .position(|p| edition::title(p) == "Parallel")
+                    .unwrap();
+                self.scripture.browser.catalog = Catalog::open(&folder, Some(&primary)).unwrap();
                 self.handle(command(Book(0)), w, cx);
                 self.handle(command(Chapter(0)), w, cx);
                 self.handle(command(Toggle(0)), w, cx);
@@ -538,10 +625,55 @@ impl Desk {
                     .as_ref()
                     .unwrap()
                     .update(cx, |f, cx| f.set_value("Field 2:2-3", w, cx));
+                self.handle(command(Action::Compare(i)), w, cx);
             }
             2 => {
                 self.handle(command(Find), w, cx);
                 assert_eq!(self.scripture.browser.selected, BTreeSet::from([1, 2]));
+                assert_eq!(
+                    self.scripture.browser.secondary.as_ref().unwrap().name,
+                    "Parallel"
+                );
+                let original = self.screen.position.clone();
+                let before = self.project().shows.len();
+                self.handle(command(Add { present: false }), w, cx);
+                assert_eq!(self.project().shows.len(), before);
+                assert!(self.status.contains("No unique match"), "{}", self.status);
+                self.handle(command(Action::Tab(Tab::Link)), w, cx);
+                self.handle(command(Action::Link(Some(0))), w, cx);
+                self.handle(command(Action::Favorite), w, cx);
+                self.handle(command(Action::Clear), w, cx);
+                self.handle(command(Action::Tab(Tab::Favorites)), w, cx);
+                self.handle(command(Action::Recall(0)), w, cx);
+                assert_eq!(self.scripture.browser.selected, BTreeSet::from([1, 2]));
+                assert_eq!(original, self.screen.position);
+                if self.locked {
+                    self.handle(Lock, w, cx);
+                }
+                self.handle(command(Add { present: true }), w, cx);
+                assert_eq!(self.project().shows.len(), before + 1, "{}", self.status);
+                let live = self.screen.current.as_ref().unwrap();
+                assert!(live.layers[0].text.contains("First reading."));
+                assert!(live.layers[1].text.contains("Première lecture."));
+                self.handle(Move(1), w, cx);
+                assert!(
+                    self.screen.current.as_ref().unwrap().layers[1]
+                        .text
+                        .contains("Deuxième lecture.")
+                );
+                self.handle(command(Action::Clear), w, cx);
+                self.handle(command(Action::Tab(Tab::History)), w, cx);
+                self.handle(command(Action::Recall(0)), w, cx);
+                let i = self
+                    .scripture
+                    .browser
+                    .catalog
+                    .paths
+                    .iter()
+                    .position(|p| edition::title(p) == "Parallel")
+                    .unwrap();
+                self.handle(command(Action::Compare(i)), w, cx);
+                assert!(self.scripture.browser.secondary.is_none());
                 let previous = self.screen.position.clone();
                 let count = self.project().shows.len();
                 self.handle(command(Add { present: false }), w, cx);
@@ -580,6 +712,13 @@ impl Desk {
                 let edition = self.scripture.browser.catalog.active.as_ref().unwrap();
                 assert_eq!(edition.name, "Operator edition");
                 assert_eq!(edition.verses.len(), 3);
+                assert_eq!(self.scripture.shelf.favorites.len(), 1);
+                assert_eq!(self.scripture.shelf.history.len(), 2);
+                assert_eq!(
+                    self.scripture.shelf.favorites[0].parallel,
+                    ["Champ 2:2", "Champ 2:3"]
+                );
+                assert!(self.scripture.browser.secondary.is_none());
                 assert_eq!(
                     self.screen.current.as_ref().unwrap().text,
                     "Second reading.\nField 2:3"
