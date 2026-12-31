@@ -48,6 +48,15 @@ jobs:
           if ($test.ExitCode) { throw "Smoke test failed" }
           $hash = (Get-FileHash FreeShow-GPUI.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  FreeShow-GPUI.exe" | Set-Content FreeShow-GPUI.exe.sha256 -Encoding ascii
+      - name: Verify WinRT timed subtitles against actual decoded pixels
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-gpui --bin freeshow-gpui captions::winrt::native_subtitle_transport -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath transport.log
+          if ($LASTEXITCODE -or !(Select-String -Path transport.log -Pattern 'FREESHOW_SUBTITLES_TEST=PASS')) {
+            Get-Content transport.log | Select-Object -Last 22 | ForEach-Object { Write-Host "::error::$_" }
+            throw "Subtitle timing or decoder identity check failed"
+          }
+          Write-Host "::notice::WinRT subtitle transport passed paused seeks, pixel checks, replacement and end of stream"
       - name: Report executable size and slide compilation time
         shell: pwsh
         run: |
@@ -216,6 +225,8 @@ jobs:
       - name: Build and test on Linux
         run: |
           cargo build --locked
+          cargo test --locked --bin freeshow-gpui captions::winrt::native_subtitle_transport -- --ignored --exact --nocapture --test-threads=1 | tee transport.log
+          grep -q 'FREESHOW_SUBTITLES_TEST=PASS' transport.log
           mkdir -p "$RUNNER_TEMP/exchange"
           FREESHOW_PDF_FIXTURE="$RUNNER_TEMP/exchange/handout.pdf" \
           FREESHOW_PPTX_FIXTURE="$RUNNER_TEMP/exchange/show.pptx" \
