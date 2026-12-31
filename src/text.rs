@@ -4,6 +4,9 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::{collections::HashMap, io::Read, path::Path};
 
+#[path = "pptx/mod.rs"]
+mod pptx;
+
 fn group_name(code: &str) -> String {
     let code = code.trim().trim_start_matches('[').trim_end_matches(']');
     let Some(first) = code.chars().next() else {
@@ -60,12 +63,15 @@ pub fn read(path: &Path, limit_mb: u64) -> Result<String> {
 pub fn load(path: &Path) -> Result<Show> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     match ext(path).as_str() {
+        "pptx" | "ppsx" => pptx::read(path),
         "show" => Show::parse(&read(path, 64)?),
         "txt" => text_show(&name, &read(path, 4)?, false),
         "" | "xml" | "opensong" | "openlyrics" => xml_show(&name, &read(path, 8)?),
         "cho" | "chordpro" | "chopro" | "crd" | "pro" => chordpro(&name, &read(path, 4)?),
         "png" | "jpg" | "jpeg" | "webp" | "gif" => Show::load(path),
-        _ => anyhow::bail!("Select a .show, text, OpenSong, OpenLyrics, ChordPro or image file"),
+        _ => anyhow::bail!(
+            "Select a .show, PowerPoint, text, OpenSong, OpenLyrics, ChordPro or image file"
+        ),
     }
 }
 

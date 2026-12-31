@@ -104,6 +104,19 @@ impl Desk {
                     self.page = "Show";
                 }
                 Ok(Loaded::Show(mut s)) => {
+                    if s.data["origin"] == "powerpoint" {
+                        let issues = s.data["gpuiPptx"]["unsupported"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(V::as_str)
+                            .collect::<Vec<_>>();
+                        self.status = if issues.is_empty() {
+                            format!("Imported {} static PowerPoint slides", s.cues.len())
+                        } else {
+                            format!("PowerPoint • review unsupported {}", issues.join(", "))
+                        };
+                    }
                     while !keys.insert(s.key.clone()) {
                         s.key = id();
                     }
