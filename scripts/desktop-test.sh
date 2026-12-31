@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run only inside an isolated Xvfb display. The test sends real key events.
+set -euo pipefail
+export FREESHOW_TEST_DISPLAY="${DISPLAY:?Run via xvfb-run}"
+export XDG_SESSION_TYPE=x11 RUST_MIN_STACK=16777216
+unset WAYLAND_DISPLAY
+export XDG_RUNTIME_DIR
+XDG_RUNTIME_DIR="$(mktemp -d)"
+chmod 700 "$XDG_RUNTIME_DIR"
+xfwm4 --compositor=off >"$XDG_RUNTIME_DIR/wm.log" 2>&1 &
+wm=$!
+trap 'kill "$wm" 2>/dev/null || true' EXIT
+sleep 2
+kill -0 "$wm" || { cat "$XDG_RUNTIME_DIR/wm.log"; exit 1; }
+cargo test --locked operator_windows -- --ignored --nocapture --test-threads=1
+python3 scripts/visual.py "$1" target/debug/freeshow-gpui

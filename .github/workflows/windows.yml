@@ -85,8 +85,45 @@ jobs:
             LICENSE
             README.md
           if-no-files-found: error
+  visual:
+    name: Render and inspect audience and stage windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+      LP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install headless display, media codecs and text recognition
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 x11-utils libxtst6 \
+            imagemagick python3-pil tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
+            mesa-vulkan-drivers libvulkan-dev libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-base
+          rustup update stable --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Build and test on Linux
+        run: |
+          cargo build --locked
+          cargo test --workspace --locked
+      - name: Exercise native operator and inspect rendered output
+        run: |
+          xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: visual-results
+          path: visual-results/
+          if-no-files-found: warn
   release:
-    needs: build
+    needs: [build, visual]
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     permissions:
       contents: write
