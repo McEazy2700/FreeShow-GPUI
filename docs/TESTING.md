@@ -37,6 +37,12 @@ The workflow uploads the captured images and the application logs in the visual-
 
 ![Stage samples](stage-checks.jpg)
 
+## Extended navigation check
+
+Run `python3 scripts/soak.py /tmp/freeshow-load target/debug/freeshow-gpui 20` with `FREESHOW_TEST_DISPLAY=$DISPLAY` inside an isolated Xvfb session with a window manager. The test imports a 5,000-reference arrangement, navigates between both ends, checks audience text with OCR after every block, clears the output and requests an orderly close. It records process memory and thread counts in `soak.json`.
+
+On the Linux debug build with software graphics, the initial 100-key run verified 20 blocks and held at 21 threads. Resident memory went from 172.4 MiB after opening the output to 183.0 MiB after 100 keys. This short run cannot establish long-term stability or predict Windows GPU memory use.
+
 ## Remaining compatibility work
 
 The native client currently speaks a separate remote protocol. Check upstream API compatibility, provider and cloud sync, import and export formats, live capture, NDI, streaming integrations, translation coverage, accessibility, dynamic content, effects and per-item animation separately before relying on this port in a production event. The benchmarks in this repository do not establish end-to-end performance against the original application.

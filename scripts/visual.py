@@ -100,9 +100,9 @@ def fixture():
         "deferred":[item("START",box=(70,120,1780,300)),
                     dict(item("FINALE",box=(70,610,1780,280)),actions=dict(showTimer=3,transition={"type":"none"}))],
         "effects":[dict(item("ROTATE",size=145,box=(80,100,850,880)),
-                        actions={"transition":{"between":{"type":"spin","duration":4000,"easing":"linear"}}}),
+                        actions={"transition":{"in":{"type":"spin","duration":4000,"easing":"linear"}}}),
                    dict(item("FOCUS",size=145,box=(990,100,850,880)),
-                        actions={"transition":{"between":{"type":"blur","duration":4000,"easing":"linear"}}})],
+                        actions={"transition":{"in":{"type":"blur","duration":4000,"easing":"linear"}}})],
         "ticker":[item("ANNOUNCEMENTS",size=110,box=(90,110,1740,450)),
                   dict(item("TICKER",size=100,box=(170,620,1580,270)),
                        scrolling={"type":"right_left","speed":12,"gap":240})],
@@ -182,6 +182,14 @@ def run(binary,private):
                     shot=grab(audience,name)
                     return shot if max(v for _,v in shot.getextrema())<60 else None
                 img=wait_for(cleared)
+            if name=="effects":
+                # Sample motion separately. Only the settled text should be white.
+                moving=after_change(audience,"effects-moving",img)
+                time.sleep(4.15)
+                img=grab(audience,"effects-final")
+                for i,kind in enumerate(("spin","blur")):
+                    area=(i*img.width//2,0,(i+1)*img.width//2,img.height)
+                    check(moving.crop(area).tobytes()!=img.crop(area).tobytes(),kind+" did not animate")
             previous=img
             pixels=list(img.get_flattened_data() if hasattr(img,"get_flattened_data") else img.getdata())
             red=sum(r>180 and g<120 for r,g,b in pixels)
@@ -232,12 +240,6 @@ def run(binary,private):
                 area=(0,int(img.height*.55),img.width,img.height)
                 check(max(img.crop(area).getextrema()[0])<80,"Deferred text appeared too early")
                 previous=after_change(audience,"deferred-ready",img,area)
-            if name=="effects":
-                # Capture the changing text before the final OCR check.
-                previous=after_change(audience,"effects-moving",img)
-                time.sleep(4.15)
-                previous=grab(audience,"effects-final")
-                check(previous.tobytes()!=img.tobytes(),"No item transition seen")
             if name=="ticker":
                 area=(0,int(img.height*.55),img.width,img.height)
                 moving=after_change(audience,"ticker-moving",img,area)
