@@ -610,7 +610,7 @@ impl Desk {
                         self.cue()
                             .layers
                             .iter()
-                            .filter(|l| l.widget.is_some() && crate::indicators::from_layer(l).is_none() && !table::is_layer(l) && !matches!(l.widget.as_deref(),Some(widget::Widget::Chart(_))))
+                            .filter(|l| matches!(l.widget.as_deref(),Some(widget::Widget::Code{..}|widget::Widget::Hands(_)|widget::Widget::Clock(..))))
                             .map(|l| {
                                 let label = if matches!(
                                     l.widget.as_deref(),
@@ -623,6 +623,7 @@ impl Desk {
                                 button(cx, "delete", label, RemoveWidget(l.item))
                             }),
                     )
+                    .child(self.symbol_tools(cx))
                     .child(self.indicator_controls(cx))
                     .child(self.chart_tools(cx))
                     .child(title("Text box delay (seconds)"))

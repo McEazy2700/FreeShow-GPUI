@@ -2,10 +2,12 @@
 //! selection, and never store another copy of a large project for indexing.
 use super::*;
 use gpui_component::input::InputEvent;
-use std::collections::HashSet;
+mod cache;
+use cache::Cache;
 
 pub struct Finder {
     pub query: Field,
+    cache: Cache,
     _events: Subscription,
     work: Option<Task<()>>,
     pub results: Vec<(usize, usize)>,
@@ -33,6 +35,7 @@ impl Finder {
         });
         Self {
             query,
+            cache: Cache::default(),
             _events: events,
             work: None,
             results: vec![],
@@ -55,6 +58,7 @@ impl Desk {
         f.active = scope.is_some() || !text.trim().is_empty();
         f.pending = f.active;
         cx.notify();
+        let mut cache = std::mem::take(&mut f.cache);
         if !f.pending {
             return;
         }
@@ -62,14 +66,18 @@ impl Desk {
         let shows = self.selection.project.shows.clone();
         f.work = Some(cx.spawn_in(w, async move |this, cx| {
             Timer::after(Duration::from_millis(90)).await;
-            let hits = cx
+            let (hits, cache) = cx
                 .background_executor()
-                .spawn(async move { matches_scoped(&shows, &text, scope.as_ref()) })
+                .spawn(async move {
+                    let hits = matches_scoped(&shows, &text, scope.as_ref(), &mut cache);
+                    (hits, cache)
+                })
                 .await;
             let _ = this.update_in(cx, |d, w, cx| {
                 if d.finder.revision != rev {
                     return;
                 }
+                d.finder.cache = cache;
                 d.finder.pending = false;
                 d.finder.results = hits;
                 if d.finder.accept
@@ -87,13 +95,15 @@ impl Desk {
 // linked slide. Different layouts of the same source remain distinct shows.
 #[cfg(test)]
 fn matches_in(shows: &[Arc<Show>], q: &str) -> Vec<(usize, usize)> {
-    matches_scoped(shows, q, None)
+    matches_scoped(shows, q, None, &mut Cache::default())
 }
 fn matches_scoped(
     shows: &[Arc<Show>],
     q: &str,
     scope: Option<&crate::organization::Scope>,
+    cache: &mut Cache,
 ) -> Vec<(usize, usize)> {
+    cache.refresh(shows);
     let query = q.to_lowercase();
     let words = query.split_whitespace().take(32).collect::<Vec<_>>();
     let mut exact = vec![];
@@ -133,16 +143,11 @@ fn matches_scoped(
             details.push((i, 0));
             continue;
         }
-        let mut seen = HashSet::new();
-        for (n, c) in show.cues.iter().enumerate() {
-            if !seen.insert(c.id.as_str()) {
-                continue;
-            }
-            let line = format!("{} {} {}", c.group, c.text, c.notes).to_lowercase();
+        cache.scan(show, |n, line| {
             if rest.iter().all(|w| line.contains(w)) {
                 details.push((i, n));
             }
-        }
+        });
     }
     exact.extend(details);
     exact
@@ -167,3 +172,6 @@ mod tests {
         assert!(matches_in(&shows, "missing").is_empty());
     }
 }
+
+#[cfg(test)]
+mod measurements;

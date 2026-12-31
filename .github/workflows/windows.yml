@@ -58,6 +58,12 @@ jobs:
           if (!$sample) { throw 'Missing timing sample' }
           Write-Host "::notice::Windows x64 build $bytes bytes. $sample"
           "Windows x64 executable size in bytes $bytes. $sample" >> $env:GITHUB_STEP_SUMMARY
+          cargo test --locked --workspace --release search_benchmark -- --ignored --nocapture 2>&1 | Tee-Object -FilePath search.log
+          if ($LASTEXITCODE) { exit 1 }
+          $timing = (Select-String -Path search.log -Pattern 'Search benchmark, 100 shows' | Select-Object -First 1).Line
+          if (!$timing) { throw 'Missing search timing sample' }
+          Write-Host "::notice::$timing"
+          $timing >> $env:GITHUB_STEP_SUMMARY
       - name: Exercise operator, audience, stage, editing and persistence
         timeout-minutes: 5
         env:
@@ -70,24 +76,6 @@ jobs:
           if ($LASTEXITCODE) {
             Get-Content operator.log | Select-String -Pattern 'Operator step|panicked|error:|assertion|failed|left:|right:' | Select-Object -Last 14 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
-          }
-      - name: Check Windows capture against a covered synthetic window
-        timeout-minutes: 5
-        env:
-          FREESHOW_WGC_ALLOW_UNSUPPORTED: 1
-        shell: pwsh
-        run: |
-          cargo test --locked --workspace --release camera::window::win32::ci::synthetic_window -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath capture.log
-          if ($LASTEXITCODE) { exit 1 }
-          $evidence = @(Select-String -Path capture.log -Pattern '^FREESHOW_WGC_TEST=(PASS|UNSUPPORTED .+)$')
-          if ($evidence.Count -ne 1) { throw 'Missing or ambiguous capture test result' }
-          $result = $evidence[0].Matches[0].Groups[1].Value
-          if ($result -eq 'PASS') {
-            Write-Host "::notice::Application capture verified with occlusion and source loss"
-            "Application capture verified with occlusion and source loss." >> $env:GITHUB_STEP_SUMMARY
-          } else {
-            Write-Host "::warning::Application capture unverified. $result"
-            "Application capture unverified. $result" >> $env:GITHUB_STEP_SUMMARY
           }
       - name: Check Windows GUI startup and shutdown
         env:
@@ -139,6 +127,43 @@ jobs:
             LICENSE
             README.md
           if-no-files-found: error
+  capture:
+    name: Verify Windows application capture
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Check Windows capture against a covered synthetic window
+        timeout-minutes: 15
+        env:
+          FREESHOW_WGC_ALLOW_UNSUPPORTED: 1
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-media --lib camera::window::win32::ci::synthetic_window -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath capture.log
+          if ($LASTEXITCODE) {
+            Get-Content capture.log | Select-Object -Last 25 | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object {
+              Write-Host "::error::$($_.Substring(0, [Math]::Min(240,$_.Length)))"
+            }
+            exit 1
+          }
+          $evidence = @(Select-String -Path capture.log -Pattern '^FREESHOW_WGC_TEST=(PASS|UNSUPPORTED .+)$')
+          if ($evidence.Count -ne 1) { throw 'Missing or ambiguous capture test result' }
+          $result = $evidence[0].Matches[0].Groups[1].Value
+          if ($result -eq 'PASS') {
+            Write-Host "::notice::Application capture verified with occlusion and source loss"
+            "Application capture verified with occlusion and source loss." >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            Write-Host "::warning::Application capture unverified. $result"
+            "Application capture unverified. $result" >> $env:GITHUB_STEP_SUMMARY
+          }
   visual:
     name: Render and inspect audience and stage windows
     runs-on: ubuntu-24.04
@@ -185,7 +210,7 @@ jobs:
           path: visual-results/
           if-no-files-found: warn
   release:
-    needs: [build, visual]
+    needs: [build, visual, capture]
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     permissions:
       contents: write

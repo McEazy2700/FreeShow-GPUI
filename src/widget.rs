@@ -12,6 +12,7 @@ use std::{f32::consts::TAU, sync::Arc};
 
 #[derive(Debug)]
 pub enum Widget {
+    Icon(crate::symbols::Symbol),
     Chart(crate::chart::Chart),
     Indicator(crate::indicators::Indicator),
     Table(crate::table::Table),
@@ -29,6 +30,9 @@ impl Widget {
         match string(&v["type"]) {
             "timer" | "slide_tracker" | "events" => crate::indicators::Indicator::read(v)
                 .map(Self::Indicator)
+                .map(Arc::new),
+            "icon" => crate::symbols::Symbol::read(v)
+                .map(Self::Icon)
                 .map(Arc::new),
             "chart" => crate::chart::Chart::read(v).map(Self::Chart).map(Arc::new),
             "table" => crate::table::Table::read(v)
@@ -102,11 +106,17 @@ impl Widget {
         if let Self::Indicator(v) = self {
             return v.ticks();
         }
-        !matches!(self, Self::Code { .. } | Self::Table(_) | Self::Chart(_))
+        !matches!(
+            self,
+            Self::Code { .. } | Self::Table(_) | Self::Chart(_) | Self::Icon(_)
+        )
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
         if let Self::Indicator(indicator) = self.as_ref() {
             return indicator.render(layer, box_view, width);
+        }
+        if let Self::Icon(icon) = self.as_ref() {
+            return icon.render(layer, box_view, width);
         }
         if let Self::Chart(chart) = self.as_ref() {
             return chart.render(layer, box_view, width);

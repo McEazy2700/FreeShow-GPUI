@@ -123,7 +123,14 @@ impl Layer {
             editable: source["lines"].is_array()
                 && !matches!(
                     string(&source["type"]),
-                    "clock" | "qr_code" | "table" | "chart" | "timer" | "slide_tracker" | "events"
+                    "icon"
+                        | "clock"
+                        | "qr_code"
+                        | "table"
+                        | "chart"
+                        | "timer"
+                        | "slide_tracker"
+                        | "events"
                 ),
             panel: crate::decoration::Panel::read(box_style, bounds),
             fit: crate::decoration::Fit::read(source),
@@ -356,7 +363,8 @@ impl Show {
                                 || it["style"].is_string()
                                 || matches!(
                                     string(&it["type"]),
-                                    "clock"
+                                    "icon"
+                                        | "clock"
                                         | "qr_code"
                                         | "table"
                                         | "chart"
@@ -540,13 +548,21 @@ pub struct Project {
     pub interchange_data: Option<Arc<V>>,
     pub name: String,
     pub shows: Vec<Arc<Show>>,
+    #[serde(default)]
     pub media: Vec<PathBuf>,
+    #[serde(default)]
     pub audio: Vec<PathBuf>,
+    #[serde(default)]
     pub date: String,
+    #[serde(default)]
     pub agenda: String,
     #[serde(default)]
     pub overlays: Vec<crate::overlays::Card>,
+    #[serde(default = "default_columns")]
     pub cols: usize,
+}
+fn default_columns() -> usize {
+    4
 }
 impl Project {
     pub fn empty() -> Self {
@@ -937,4 +953,28 @@ fn layout_benchmark() {
         "5,000 layout references, median over 21 compiles: {} µs",
         samples[10]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn projects_with_missing_optional_preferences_keep_their_own_cues() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("simple.fsproject");
+    let doc = Show::new("Only", &[("First", "Actual file content")]);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"name":"My project","shows":[doc]})).unwrap(),
+    )
+    .unwrap();
+    let p = Project::read(&path).unwrap();
+    assert_eq!(p.cols, 4);
+    assert_eq!(p.shows[0].cues[0].text, "Actual file content");
+    assert!(p.media.is_empty() && p.audio.is_empty() && p.overlays.is_empty());
+    for bad in [
+        json!({"name":"Broken"}),
+        json!({"name":"Broken","shows":[]}),
+    ] {
+        std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        assert!(Project::read(&path).is_err());
+    }
 }

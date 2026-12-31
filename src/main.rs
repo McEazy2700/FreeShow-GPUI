@@ -53,6 +53,7 @@ mod shortcuts;
 mod show;
 mod stage;
 mod styles;
+mod symbols;
 mod table;
 mod templates;
 mod text;
@@ -88,6 +89,9 @@ use std::{
 struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(data) = symbols::load(path) {
+            return Ok(Some(data));
+        }
         if let Some(f) = Self::get(path) {
             Ok(Some(f.data))
         } else {
@@ -181,7 +185,12 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                 let view = cx.new(|cx| Desk::new(w, cx));
                 frame_milestone("desk initialized");
                 if !args.is_empty() {
-                    view.update(cx, |d, cx| d.import(args, "Shows", w, cx));
+                    view.update(cx, |d, cx| {
+                        // A file supplied at launch must never preload an unrelated
+                        // previous service on the program bus while parsing.
+                        d.screen = Screen::default();
+                        d.import(args, "Shows", w, cx);
+                    });
                 }
                 ready(view.clone(), w, cx);
                 let desk = view.downgrade();
@@ -299,6 +308,8 @@ enum Cmd {
     Table(table::Action),
     Indicator(Option<usize>, indicators::Change),
     LoadIndicator(usize),
+    Icons(i32),
+    Symbol(symbols::Change),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
     Widget(&'static str),
@@ -636,6 +647,7 @@ struct Desk {
     overlay_editor: Option<overlays::Editor>,
     overlay_page: usize,
     indicator_inputs: indicators::Inputs,
+    symbols: symbols::Panel,
     chart_grid: Field,
     chart_hole: Field,
     code: Field,
@@ -715,6 +727,7 @@ impl Desk {
             replacer: replace::Panel::new(w, cx),
             finder: search::Finder::new(w, cx),
             indicator_inputs: indicators::Inputs::new(w, cx),
+            symbols: Default::default(),
             chart_grid: field("East: 50\nWest: 30\nNorth: 20", "Label: 30", 4, w, cx),
             chart_hole: field("0", "Ring hole %", 1, w, cx),
             code: field("", "QR text or link", 1, w, cx),
@@ -1153,6 +1166,7 @@ impl Desk {
                         table::Action::Select(_) | table::Action::Add | table::Action::Remove(_)
                     )
                     | Indicator(_, _)
+                    | Symbol(_)
                     | Chart(_, _)
                     | Widget(_)
                     | RemoveWidget(_)
@@ -1522,6 +1536,7 @@ impl Desk {
                 self.status =
                     "Dates loaded. Choose Apply dates on the event list to save changes.".into();
             }
+            Icons(delta) => self.toggle_symbols(delta, w, cx),
             LoadChart(i) => {
                 let data = &self.show().data["slides"][&self.cue().id]["items"][i]["chart"];
                 let grid = chart::edit_text(string(&data["data"]))?;
@@ -1682,6 +1697,12 @@ impl Desk {
                             .as_array_mut()
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
                         indicators::write(items, i, op, self.indicator_inputs.values(cx))?;
+                    }
+                    Symbol(action) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        symbols::apply(items, action, &self.symbol_text(cx))?;
                     }
                     Chart(i, kind) => {
                         let items = s.data["slides"][&c.id]["items"]

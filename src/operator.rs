@@ -104,7 +104,7 @@ fn operator_windows() {
                         if step == 0 && desk.read(cx).show().name() != "Rehearsal" {
                             return false;
                         }
-                        if matches!(step, 54 | 57) && !desk.read(cx).scripture_ready() {
+                        if matches!(step, 54 | 55 | 57) && !desk.read(cx).scripture_ready() {
                             return false;
                         }
                         if ((86..=90).contains(&step) || (177..=180).contains(&step))
@@ -153,6 +153,7 @@ fn operator_windows() {
                                 match step {
                                     0 => {
                                         assert_eq!(d.show().cues.len(), 5);
+                                        assert!(d.screen.current.is_none());
                                         d.controls_check(w, cx);
                                         d.timeline_check(w, cx);
                                         d.camera_check(w, cx);
@@ -424,7 +425,8 @@ fn operator_windows() {
                                     184..=188 => d.exercise_shapes(step - 184, w, cx),
                                     189..=191 => d.exercise_replace(step-189,w,cx),
                                     192..=196 => d.exercise_profiles(step - 192, w, cx),
-                                    197 => {
+                                    197..=199 => d.exercise_symbols(step-197,w,cx),
+                                    200 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -434,7 +436,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 197 {
+                if step == 200 {
                     break;
                 }
                 if advance {
