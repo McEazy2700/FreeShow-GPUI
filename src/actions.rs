@@ -32,6 +32,7 @@ pub fn has(options: &Value, key: &str, legacy: &str) -> bool {
             .into_iter()
             .flatten()
             .filter(|v| v["enabled"] != false)
+            .filter(|v| crate::macros::immediate(v))
             .flat_map(|v| v["triggers"].as_array().into_iter().flatten())
             .any(|v| string(v).split(':').next() == Some(key))
 }

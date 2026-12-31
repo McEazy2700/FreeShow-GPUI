@@ -182,6 +182,15 @@ def run(binary,private):
                     shot=grab(audience,name)
                     return shot if max(v for _,v in shot.getextrema())<60 else None
                 img=wait_for(cleared)
+            if name=="lines":
+                # The previous ticker changes on every frame. A different
+                # screenshot alone cannot tell us the next take is visible.
+                def reached_last():
+                    shot=grab(audience,name)
+                    words=subprocess.check_output(["tesseract",str(OUT/"lines.png"),"stdout","--psm","6"],
+                        stderr=subprocess.DEVNULL,text=True).upper()
+                    return shot if "FIRST" in words and "LAST" in words else None
+                img=wait_for(reached_last)
             if name=="effects":
                 # Sample motion separately. Only the settled text should be white.
                 moving=after_change(audience,"effects-moving",img)

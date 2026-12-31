@@ -18,6 +18,7 @@ mod formatting;
 mod library;
 mod live;
 mod locale;
+mod macros;
 mod obs;
 #[cfg(test)]
 mod operator;
@@ -521,6 +522,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    macros: macros::Deck,
     api: api::Panel,
     probe_frame: bool,
     shortcuts: shortcuts::Preferences,
@@ -594,6 +596,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
             probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
@@ -716,6 +719,7 @@ impl Desk {
                                 remote::Action::Previous => d.step(-1, cx),
                                 remote::Action::Next => d.step(1, cx),
                                 remote::Action::Clear => {
+                                    d.macros.disarm();
                                     d.cancel_timeline(cx);
                                     d.stop_motion(cx);
                                     d.screen = Screen::default();
@@ -789,6 +793,7 @@ impl Desk {
         self.redo.clear();
     }
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.macros.disarm();
         self.cancel_timeline(cx);
         self.selection.show = self.selection.show.min(self.project().shows.len() - 1);
         self.selection.cue = self.selection.cue.min(self.show().cues.len() - 1);
@@ -846,6 +851,7 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.macro_guard();
         if self.page != "Themes" {
             self.themes.end_preview();
         }
@@ -936,7 +942,10 @@ impl Desk {
                 &mut self.screen,
             );
             self.refresh_values(true);
-            self.emit_controls(n);
+            if !self.macros.dispatching {
+                self.emit_controls(n);
+            }
+            self.macro_cue(n, cx);
             self.timeline_capture(n, cx);
             self.reveal();
         }
@@ -1002,6 +1011,13 @@ impl Desk {
         self.sync(cx);
     }
     fn execute(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if !self.macros.dispatching {
+            if matches!(cmd, Clear("All") | Lock | Quit | Page("Edit" | "Timeline")) {
+                self.macros.disarm();
+            } else if matches!(cmd, Take(_) | Move(_) | Select(_) | Clear(_)) {
+                self.macros.interrupt();
+            }
+        }
         if self.page == "Edit"
             && matches!(
                 cmd,

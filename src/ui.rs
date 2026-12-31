@@ -871,6 +871,7 @@ impl Desk {
             "API" => self.api_panel(main, cx),
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
+            "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
@@ -1407,6 +1408,7 @@ impl Desk {
                 );
             }
             "Functions" => {
+                body = body.child(self.macro_buttons(cx));
                 controls = controls
                     .child(button(cx, "display", "OBS", Page("OBS")))
                     .child(button(cx, "display", tr("Camera"), Page("Camera")))
@@ -1503,6 +1505,7 @@ impl Render for Desk {
         }
         head = self.camera_alert(head, cx);
         head = self.obs_badge(head, cx);
+        head = self.macro_badge(head, cx);
         head = self.api_badge(head, cx);
         if !self.status.is_empty() {
             head = head.child(

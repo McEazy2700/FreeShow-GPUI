@@ -97,6 +97,7 @@ fn operator_windows() {
                                     d.obs_check(w, cx);
                                     d.shortcuts_check(w, cx);
                                     d.api_check(w, cx);
+                                    d.macros_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {

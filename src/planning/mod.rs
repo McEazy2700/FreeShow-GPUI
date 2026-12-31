@@ -461,6 +461,7 @@ impl Planner {
             .into_iter()
             .flatten()
             .filter(|a| a["enabled"] != false)
+            .filter(|a| crate::macros::immediate(a))
         {
             for trigger in action["triggers"]
                 .as_array()

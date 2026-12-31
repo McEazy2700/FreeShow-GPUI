@@ -52,6 +52,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 - **Draw** offers pen, shapes, erasing, pointer and zoom tools. Ctrl+Z and Ctrl+Y undo or redo annotations while Draw is open. Ctrl+S saves to the local drawing library.
 - **Tables** can be imported from CSV, TSV, PowerPoint and existing shows. Edit individual cells or paste a rectangular range. Merged PowerPoint cells are flattened and mixed fonts within a cell are approximated.
 - **Chords** are stored separately from projected text. In Edit, use the chord editor to change symbols or transpose the current box or show. Stage can display and transpose chords independently. ChordPro export uses the active layout. Use .show for a full-fidelity copy of the source data.
+- **Actions** in Functions can run reviewed sequences of local commands and waits. Open a project action or slide occurrence, review its steps, then run once, pin it or arm that occurrence. Stop from the header. Locking output or editing the project disarms the sequences. Unsupported and conditional sequences cannot run. Simple slide flags such as clearing a layer still take effect when the slide is presented.
 - **OBS Studio** connects to WebSocket 5 through Functions → OBS. Enable the server in OBS and use the loopback address and server password. A private LAN IP requires wss and a trusted certificate. The client does not save the password. Scene switching affects the live OBS program. Streaming and recording changes require a second click.
 - **Widgets** include QR codes, analog and digital clocks. The editor can add and remove these items. QR generation is offline. Verify codes at audience viewing distance. The renderer supports styled boxes, rounded corners, outlines and image fitting.
 - **Playlists** live under Audio → Playlists. Use the two independent decks for local tracks, auto advance, shuffle, looping, fades and crossfades.
@@ -73,7 +74,7 @@ On a dedicated X11 display with Vulkan, a window manager, Python, Pillow, XTest,
 
 ## Performance
 
-On the [Windows x64 runner for b7e9edc](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53031742035), the executable was 16,420,352 bytes. The window title first appeared after 303 ms with 50 ms polling. That is a startup milestone. It does not measure when the first audience frame becomes visible. The median for 5,000 references was 3.807 ms. Runner conditions vary between builds.
+On the [Windows x64 runner for d261386](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53040072533), the release executable was 28,463,616 bytes. The operator's first GPUI frame callback was observed after 268 ms with 50 ms polling. The working set was 65 MiB three seconds later. A separate pixel check verified the operator at 1024 × 697. The median for 5,000 references was 1.752 ms. These measurements are specific to the runner and do not time the first audience frame.
 
 The slide grid and service order render visible rows. Repeated references share parsed layers, audience text and notes. The operator, audience and stage share immutable slide snapshots. A background writer coalesces pending autosaves and replaces the session atomically. The video decoder has a single pending frame slot.
 
