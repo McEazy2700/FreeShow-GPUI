@@ -26,6 +26,7 @@ mod library;
 mod live;
 mod locale;
 mod macros;
+mod media_browser;
 mod microphone;
 mod obs;
 #[cfg(test)]
@@ -344,6 +345,7 @@ enum Cmd {
     ToggleRemote,
     CopyRemote,
     ToggleRemoteList,
+    Browse(media_browser::Choice),
     OpenController,
     Planning,
     ReplaceText(replace::Change),
@@ -652,6 +654,7 @@ struct Desk {
     drawing: drawing::Board,
     editor: Editor,
     replacer: replace::Panel,
+    media_browser: media_browser::Browser,
     finder: search::Finder,
     scenes: Option<scenes::State>,
     quick: Option<quickedit::Draft>,
@@ -739,6 +742,7 @@ impl Desk {
             menu: "",
             grid: UniformListScrollHandle::new(),
             replacer: replace::Panel::new(w, cx),
+            media_browser: media_browser::Browser::new(w, cx),
             finder: search::Finder::new(w, cx),
             indicator_inputs: indicators::Inputs::new(w, cx),
             symbols: Default::default(),
@@ -939,6 +943,7 @@ impl Desk {
         self.redo.clear();
     }
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.media_browser.invalidate(false);
         self.macros.disarm();
         self.cancel_timeline(cx);
         self.selection.show = self.selection.show.min(self.project().shows.len() - 1);
@@ -1321,7 +1326,11 @@ impl Desk {
             Variable(action) => self.variable_action(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
+            Browse(choice) => self.media_browser.change(choice, w),
             Drawer(t) => {
+                if matches!(t, "Media" | "Audio") {
+                    self.media_browser.invalidate(true);
+                }
                 self.drawer = if self.drawer == t { "" } else { t };
 
                 if self.drawer == "Scripture" {

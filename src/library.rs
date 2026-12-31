@@ -31,9 +31,10 @@ mod scripture;
 use scripture::bible;
 impl Desk {
     pub fn open(&mut self, kind: &'static str, w: &mut Window, cx: &mut Context<Self>) {
+        let folder = matches!(kind, "Folder" | "Audio folder" | "Media folder");
         let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: kind != "Folder",
-            directories: kind == "Folder",
+            files: !folder,
+            directories: folder,
             multiple: !matches!(kind, "Project" | "Scripture"),
             prompt: Some(format!("Import {kind}").into()),
         });
@@ -98,6 +99,10 @@ impl Desk {
             .iter()
             .map(|s| s.key.clone())
             .collect::<std::collections::HashSet<_>>();
+        let mut media: std::collections::HashSet<_> = p.media.iter().cloned().collect();
+        let mut audio: std::collections::HashSet<_> = p.audio.iter().cloned().collect();
+        let mut skipped = 0;
+        let mut other = false;
         let mut themes = vec![];
         let mut changed = false;
         let mut select = self.selection.show;
@@ -109,18 +114,34 @@ impl Desk {
                     continue;
                 }
                 Ok(Loaded::Overlay(card)) => {
+                    other = true;
                     self.status = card.notice();
                     self.drawer = "Overlays";
                     self.overlay_page = crate::overlays::page_for(p.overlays.len());
                     p.overlays.push(card);
                 }
-                Ok(Loaded::Image(path)) => p.media.push(path),
-                Ok(Loaded::Audio(path)) => p.audio.push(path),
+                Ok(Loaded::Image(path)) => {
+                    if media.insert(path.clone()) {
+                        p.media.push(path)
+                    } else {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+                Ok(Loaded::Audio(path)) => {
+                    if audio.insert(path.clone()) {
+                        p.audio.push(path)
+                    } else {
+                        skipped += 1;
+                        continue;
+                    }
+                }
                 Ok(Loaded::Bible(verses)) => {
                     self.install_scripture(verses, w, cx);
                     continue;
                 }
                 Ok(Loaded::Project(project)) => {
+                    other = true;
                     self.archive_session()?;
                     p = project;
                     let hidden = p.hidden_project_entries();
@@ -131,6 +152,7 @@ impl Desk {
                     self.page = "Show";
                 }
                 Ok(Loaded::Show(mut s)) => {
+                    other = true;
                     if s.data["origin"] == "propresenter" {
                         let issues = s.data["gpuiProPresenter"]["review"]
                             .as_array()
@@ -175,13 +197,16 @@ impl Desk {
             self.checkpoint();
             self.selection = Selection {
                 show: select,
-                cue: 0,
+                cue: if other { 0 } else { self.selection.cue },
                 project: p,
             };
             self.changed(w, cx);
         }
         if !themes.is_empty() {
             self.import_themes(themes, w, cx)?;
+        }
+        if skipped > 0 && !other {
+            self.status = format!("Skipped {skipped} files already in the project");
         }
         if !errors.is_empty() {
             self.status = format!("{} skipped • {}", errors.len(), errors[0]);
@@ -347,20 +372,46 @@ enum Loaded {
     Bible(crate::scripture::Imported),
 }
 fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
+    let kind = kind.strip_suffix(" folder").unwrap_or(kind);
     let mut files = vec![];
     let mut results = vec![];
     for path in paths {
+        if !local_file(&path) {
+            results.push(Err(anyhow::anyhow!("Use local files")));
+            continue;
+        }
         if path.is_dir() {
             match std::fs::read_dir(&path) {
                 Ok(dir) => {
                     let mut shows = dir
                         .flatten()
+                        .filter(|entry| entry.file_type().is_ok_and(|ty| ty.is_file()))
                         .map(|entry| entry.path())
-                        .filter(|p| ext(p) == "show")
+                        .filter(|p| match kind {
+                            "Media" => {
+                                video::video(p)
+                                    || matches!(
+                                        ext(p).as_str(),
+                                        "png" | "jpg" | "jpeg" | "webp" | "gif"
+                                    )
+                            }
+                            "Audio" => matches!(
+                                ext(p).as_str(),
+                                "mp3" | "wav" | "wma" | "m4a" | "aac" | "flac" | "ogg"
+                            ),
+                            _ => ext(p) == "show",
+                        })
+                        .take(10001)
                         .collect::<Vec<_>>();
+                    if shows.len() > 10000 {
+                        results.push(Err(anyhow::anyhow!(
+                            "Choose a folder with at most 10,000 matching files"
+                        )));
+                        continue;
+                    }
                     shows.sort();
                     if shows.is_empty() {
-                        results.push(Err(anyhow::anyhow!("No .show files in this folder")));
+                        results.push(Err(anyhow::anyhow!("No matching files in this folder")));
                     }
                     files.extend(shows);
                 }
@@ -422,4 +473,32 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
         }));
     }
     results
+}
+
+#[cfg(test)]
+mod folders {
+    use super::{Loaded, load_files};
+    #[test]
+    fn media_folders_are_shallow_filtered_sorted_and_do_not_parse_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in [
+            "b.mp4",
+            "c.mp3",
+            "a.PNG",
+            "z.fsproject",
+            "d.svg",
+            "bad.show",
+        ] {
+            std::fs::write(tmp.path().join(name), b"unread").unwrap();
+        }
+        std::fs::create_dir(tmp.path().join("nested.jpeg")).unwrap();
+        let files = |kind| load_files(vec![tmp.path().to_owned()], kind);
+        let media = files("Media folder");
+        assert_eq!(media.len(), 2);
+        assert!(matches!(&media[0],Ok(Loaded::Image(path)) if path.ends_with("a.PNG")));
+        assert!(matches!(&media[1],Ok(Loaded::Image(path)) if path.ends_with("b.mp4")));
+        let audio = files("Audio folder");
+        assert_eq!(audio.len(), 1);
+        assert!(matches!(&audio[0],Ok(Loaded::Audio(path)) if path.ends_with("c.mp3")));
+    }
 }
