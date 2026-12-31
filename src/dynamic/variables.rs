@@ -6,10 +6,32 @@ fn id(key: &str) -> &str {
         .unwrap_or_default()
 }
 
+type Names = std::collections::HashMap<String, String>;
+pub(super) type Lookup = Arc<std::sync::OnceLock<Option<Names>>>;
+
+// Preserve the source map's first match when names normalize to the same
+// spelling. Very large manifests fall back to a scan without copying names.
+fn index(values: &serde_json::Map<String, V>) -> Option<Names> {
+    if !(12..=4096).contains(&values.len()) {
+        return None;
+    }
+    let mut remaining = 256 * 1024usize;
+    let mut names = Names::with_capacity(values.len());
+    for (id, v) in values {
+        let name = string(&v["name"]);
+        remaining = remaining.checked_sub(id.len())?.checked_sub(name.len())?;
+        names.entry(normalized(name)).or_insert_with(|| id.clone());
+    }
+    Some(names)
+}
 fn find<'a>(source: &'a Source, name: &str) -> Option<&'a V> {
     let name = normalized(name);
     let v = &source.variable_data.as_ref()?["manifest"]["variables"];
-    v.as_object()?
+    let values = v.as_object()?;
+    if let Some(names) = source.lookup.get_or_init(|| index(values)) {
+        return values.get(names.get(&name)?);
+    }
+    values
         .values()
         .find(|v| normalized(string(&v["name"])) == name)
 }

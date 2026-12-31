@@ -296,6 +296,7 @@ impl Desk {
             "slides",
             self.rows.len(),
             cx.processor(move |d, range: std::ops::Range<usize>, _, cx| {
+                let mut grid = dynamic::Grid::new(d.project(), d.selection.show);
                 range
                     .map(|r| {
                         let height = match mode {
@@ -307,9 +308,7 @@ impl Desk {
                         };
                         let mut line = row().pl(px(4.)).h(px(height));
                         for &n in d.rows.row(r) {
-                            let resolved =
-                                dynamic::Source::new(d.project(), d.selection.show, n, false)
-                                    .map(|s| s.resolve(n, chrono::Local::now(), Some(d)));
+                            let resolved = grid.resolve(n, Some(d));
                             let cue = resolved.as_ref().unwrap_or(&d.show().cues[n]);
                             let active = d.screen.position.as_ref().is_some_and(|(k, i)| {
                                 k == &d.show().key

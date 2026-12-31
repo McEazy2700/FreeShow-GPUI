@@ -64,6 +64,12 @@ jobs:
           if (!$timing) { throw 'Missing search timing sample' }
           Write-Host "::notice::$timing"
           $timing >> $env:GITHUB_STEP_SUMMARY
+          cargo test --locked --workspace --release grid_benchmark -- --ignored --nocapture 2>&1 | Tee-Object -FilePath grid.log
+          if ($LASTEXITCODE) { exit 1 }
+          $timing = (Select-String -Path grid.log -Pattern 'Dynamic grid benchmark, 250 shows' | Select-Object -First 1).Line
+          if (!$timing) { throw 'Missing grid timing sample' }
+          Write-Host "::notice::$timing"
+          $timing >> $env:GITHUB_STEP_SUMMARY
       - name: Exercise operator, audience, stage, editing and persistence
         timeout-minutes: 5
         env:
@@ -197,7 +203,7 @@ jobs:
       - name: Install headless display, media codecs and text recognition
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 x11-utils libxtst6 \
+          sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 python3-gi ffmpeg x11-utils libxtst6 \
             imagemagick zbar-tools python3-pil python3-venv poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
             mesa-vulkan-drivers libvulkan-dev libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libfontconfig1-dev libwayland-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \

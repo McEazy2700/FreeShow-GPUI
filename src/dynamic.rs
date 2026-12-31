@@ -24,6 +24,7 @@ pub struct Source {
     context: Option<Arc<fields::ProjectInfo>>,
     metadata: Option<Arc<V>>,
     variable_data: Option<Arc<V>>,
+    lookup: variables::Lookup,
     indicator_project: Option<Arc<Vec<Arc<Show>>>>,
     ticking: bool,
     current_dynamic: bool,
@@ -100,11 +101,43 @@ fn chart_tokens(cue: &Cue) -> impl Iterator<Item = &str> {
         _ => None,
     })
 }
+/// A single visible range uses one clock reading and one snapshot of the
+/// service order. Its borrowed project prevents reuse across project edits.
+pub(crate) struct Grid<'a> {
+    project: &'a Project,
+    show: usize,
+    context: Option<Arc<fields::ProjectInfo>>,
+    indicators: Option<Arc<Vec<Arc<Show>>>>,
+    lookup: Option<variables::Lookup>,
+    now: Option<DateTime<Local>>,
+}
+impl<'a> Grid<'a> {
+    pub(crate) fn new(project: &'a Project, show: usize) -> Self {
+        Self {
+            project,
+            show,
+            context: None,
+            indicators: None,
+            lookup: None,
+            now: None,
+        }
+    }
+    pub(crate) fn resolve(&mut self, n: usize, desk: Option<&Desk>) -> Option<Arc<Cue>> {
+        let source = Source::prepare(self, n, false)?;
+        let now = *self.now.get_or_insert_with(Local::now);
+        Some(source.resolver(n, now, desk).cue(&source.show.cues[n]))
+    }
+}
 impl Source {
     pub(crate) fn live_show(&self) -> &Show {
         &self.show
     }
     pub fn new(p: &Project, i: usize, n: usize, with_next: bool) -> Option<Self> {
+        Self::prepare(&mut Grid::new(p, i), n, with_next)
+    }
+    fn prepare(grid: &mut Grid<'_>, n: usize, with_next: bool) -> Option<Self> {
+        let p = grid.project;
+        let i = grid.show;
         let show = p.shows.get(i)?;
         let cue = show.cues.get(n)?;
         let next = if with_next {
@@ -134,7 +167,11 @@ impl Source {
             .iter()
             .flatten()
             .any(|c| crate::indicators::needs_project(c))
-            .then(|| Arc::new(p.shows.clone()));
+            .then(|| {
+                grid.indicators
+                    .get_or_insert_with(|| Arc::new(p.shows.clone()))
+                    .clone()
+            });
         let indicators_tick = views.iter().flatten().any(|c| {
             c.layers
                 .iter()
@@ -147,13 +184,14 @@ impl Source {
             next,
             project_index: i,
             project_name: p.name.clone(),
-            context: texts
-                .into_iter()
-                .chain(more())
-                .any(needs_context)
-                .then(|| Arc::new(fields::ProjectInfo::new(p, i))),
+            context: texts.into_iter().chain(more()).any(needs_context).then(|| {
+                grid.context
+                    .get_or_insert_with(|| Arc::new(fields::ProjectInfo::new(p, i)))
+                    .clone()
+            }),
             metadata: p.interchange_data.clone(),
             variable_data: p.interchange_data.clone(),
+            lookup: grid.lookup.get_or_insert_with(Default::default).clone(),
             indicator_project,
             ticking: indicators_tick || texts.into_iter().chain(more()).any(ticking),
             current_dynamic,
@@ -374,8 +412,10 @@ impl Desk {
             .as_deref()
             .map(|m| &m["manifest"]["variables"])
             != current.as_deref().map(|m| &m["manifest"]["variables"]);
-        Arc::make_mut(self.screen.dynamic.as_mut().unwrap()).variable_data = current.clone();
+        let snapshot = Arc::make_mut(self.screen.dynamic.as_mut().unwrap());
+        snapshot.variable_data = current.clone();
         if changed {
+            snapshot.lookup = Default::default();
             self.refresh_values(false);
         }
     }

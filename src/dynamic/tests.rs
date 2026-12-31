@@ -262,3 +262,101 @@ impl Desk {
         self.screen = saved;
     }
 }
+
+fn large_grid() -> Project {
+    let mut p = Project::empty();
+    let mut show = Show::new(
+        "Team",
+        &[(
+            "Intro",
+            "{project_item_number}/{project_items_count} {slide_number} {$station_127} {show_name_next}",
+        )],
+    );
+    let order = show.order();
+    *order = vec![order[0].clone(); 24];
+    show.compile().unwrap();
+    p.shows[0] = Arc::new(show);
+    for i in 1..250 {
+        let mut other = Show::new(&format!("Room {i}"), &[("Welcome", "Welcome")]);
+        other.key = format!("room-{i}");
+        p.shows.push(Arc::new(other));
+    }
+    let mut variables = json!({});
+    for n in 0..128 {
+        variables[format!("key{n:03}")] =
+            json!({"type":"text","name":format!("Station {n}"),"text":format!("Desk {n}")});
+    }
+    variables["zz"] = json!({"name":"station_127","text":"Duplicate"});
+    p.interchange_data = Some(Arc::new(json!({"manifest":{"variables":variables}})));
+    p
+}
+#[test]
+fn visible_grid_shares_context_only_for_this_project_and_draw() {
+    let mut p = large_grid();
+    let mut grid = Grid::new(&p, 0);
+    let a = Source::prepare(&mut grid, 0, false).unwrap();
+    let b = Source::prepare(&mut grid, 23, false).unwrap();
+    assert!(Arc::ptr_eq(
+        a.context.as_ref().unwrap(),
+        b.context.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(&a.lookup, &b.lookup));
+    assert_eq!(
+        grid.resolve(23, None).unwrap().text,
+        "1/250 24 Desk 127 Room 1"
+    );
+    assert_eq!(
+        grid.resolve(0, None).unwrap().text,
+        "1/250 1 Desk 127 Room 1"
+    );
+    Arc::make_mut(p.interchange_data.as_mut().unwrap())["manifest"]["variables"]["key127"]["text"] =
+        json!("Updated");
+    Arc::make_mut(&mut p.shows[1]).data["name"] = json!("Changed");
+    assert_eq!(
+        Grid::new(&p, 0).resolve(0, None).unwrap().text,
+        "1/250 1 Updated Changed"
+    );
+    assert_eq!(
+        a.resolve(0, at_noon(), None).text,
+        "1/250 1 Desk 127 Room 1"
+    );
+    let mut plain = Grid::new(&p, 1);
+    assert!(plain.resolve(0, None).is_none() && plain.now.is_none() && plain.lookup.is_none());
+}
+#[test]
+#[ignore = "comparative timing for dynamic project and variable resolution"]
+fn grid_benchmark() {
+    use std::{hint::black_box, time::Instant};
+    let p = large_grid();
+    let draw = |reuse: bool| {
+        let mut grid = Grid::new(&p, 0);
+        (0..24)
+            .map(|n| {
+                let cue = if reuse {
+                    grid.resolve(n, None).unwrap()
+                } else {
+                    let source = Source::new(&p, 0, n, false).unwrap();
+                    source.lookup.set(None).unwrap(); // force the original name scan
+                    source.resolve(n, Local::now(), None)
+                };
+                black_box(cue.text.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(draw(false), draw(true));
+    let mut samples = [vec![], vec![]];
+    for round in 0..31 {
+        for mode in [round % 2, 1 - round % 2] {
+            let now = Instant::now();
+            black_box(draw(mode == 1));
+            samples[mode].push(now.elapsed().as_micros());
+        }
+    }
+    for group in &mut samples {
+        group.sort_unstable();
+    }
+    eprintln!(
+        "Dynamic grid benchmark, 250 shows, 128 named variables, 24 thumbnails, median of 31. Independent {} us, shared {} us",
+        samples[0][15], samples[1][15]
+    );
+}
