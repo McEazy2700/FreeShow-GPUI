@@ -128,6 +128,8 @@ impl Desk {
             .child("The API uses one-based command indices. Lookup results use zero-based slide positions. Successful commands are silent. Query get_state for feedback.")
             .child(r#"{"action":"index_select_slide","index":2}"#)
             .child(r#"{"action":"get_shows"}"#)
+            .child("WebSockets can request change-only updates. Use unsubscribe to clear your event list.")
+            .child(r#"{"action":"subscribe","events":["slide","timers","audio"],"intervalMs":500}"#)
             .child("The operator lock and Edit view block remote changes. Stop the API to disconnect all clients.");
         main.child(panel)
     }

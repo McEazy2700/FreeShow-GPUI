@@ -28,6 +28,10 @@ struct State {
     #[serde(default)]
     text_hidden: bool,
     group: Option<String>,
+    next_group: Option<String>,
+    slide: Option<usize>,
+    #[serde(default)]
+    background_hidden: bool,
 }
 
 struct Endpoint {
@@ -71,6 +75,9 @@ impl Endpoint {
             Some(Action::Next) => ("POST", "next"),
             Some(Action::Previous) => ("POST", "previous"),
             Some(Action::Clear) => ("POST", "clear"),
+            Some(Action::PreviousGroup) => ("POST", "previous-group"),
+            Some(Action::NextGroup) => ("POST", "next-group"),
+            Some(Action::Background) => ("POST", "background"),
         };
         let req = format!(
             "{method} /{}/{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -266,7 +273,15 @@ impl Render for Controller {
             .child(col().id("remote.text").overflow_y_scroll().flex_1().gap_4().justify_center()
                 .child(div().text_size(px(25.)).line_height(px(32.)).child(live.and_then(|s|s.current.clone()).unwrap_or_else(||if connected{"".into()}else{"On the presenting computer, start the LAN remote in Functions and copy its address.".into()})))
                 .when_some(live.and_then(|s|s.next.clone()), |d,s|d.child(div().text_color(rgb(0xbcbccd)).child(format!("Next   {s}")))))
-            .when_some(live.and_then(|s|s.group.clone()),|d,group|d.child(div().text_color(rgb(0xfa59ae)).truncate().child(group)))
+            .when_some(live,|d,s|{
+                let mut caption=s.group.clone().unwrap_or_default();
+                if let Some(n)=s.slide {caption=format!("Slide {n}  •  {caption}");}
+                if let Some(next)=s.next_group.as_ref().filter(|next|Some(*next)!=s.group.as_ref()) {
+                    caption.push_str(&format!("   →   {next}"));
+                }
+                d.child(div().text_color(rgb(0xfa59ae)).truncate().child(caption))
+            })
+            .child(row().gap_2().justify_between().flex_wrap().children([("‹ Group",Action::PreviousGroup),(if live.is_some_and(|s|s.background_hidden){"Show media"}else{"Hide media"},Action::Background),("Group ›",Action::NextGroup)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
             .child(row().gap_2().justify_between().children([("First",Action::First),(if live.is_some_and(|s|s.text_hidden){"Show text"}else{"Hide text"},Action::Text),("Last",Action::Last)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
             .child(row().gap_2().justify_between().children([("Previous",Action::Previous),("Clear",Action::Clear),("Next",Action::Next)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
     }
@@ -284,6 +299,11 @@ mod tests {
         server.publish(&s, false);
         let host = Endpoint::parse(&server.url).unwrap();
         let snapshot = host.state().unwrap();
+        assert_eq!(snapshot.slide, Some(1));
+        assert_eq!(
+            snapshot.next_group,
+            s.next.as_ref().map(|c| c.group.clone())
+        );
         assert_eq!(snapshot.current.unwrap(), s.current.as_ref().unwrap().text);
         assert_eq!(snapshot.next.unwrap(), s.next.as_ref().unwrap().text);
         for action in [
@@ -292,6 +312,9 @@ mod tests {
             Action::First,
             Action::Text,
             Action::Last,
+            Action::PreviousGroup,
+            Action::NextGroup,
+            Action::Background,
             Action::Clear,
         ] {
             host.request(Some(action)).unwrap();

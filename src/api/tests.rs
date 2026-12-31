@@ -269,6 +269,14 @@ impl Desk {
         self.handle(Cmd::Page("API"), w, cx);
         self.api_request(&lock(true), w, cx).unwrap();
         assert!(self.locked);
+        for cmd in [
+            json!({"action":"timer_seek_add","seconds":5}),
+            json!({"action":"random_slide"}),
+            json!({"action":"playlist_next"}),
+            json!({"action":"mute","value":true}),
+        ] {
+            assert!(self.api_request(&cmd, w, cx).is_err());
+        }
         assert!(
             self.api_request(&json!({"action":"next_slide"}), w, cx)
                 .is_err()
@@ -290,6 +298,22 @@ impl Desk {
             .unwrap()
             .unwrap();
         assert_eq!(state["data"]["index"], 1);
+        assert_eq!(state["data"]["live"]["number"], 2);
+        assert_eq!(state["data"]["live"]["slideId"], self.cue().id);
+        for query in [
+            "get_live_cue",
+            "get_next_cue",
+            "get_timers",
+            "get_overlays",
+            "get_playlists",
+            "get_playing_audio_state",
+        ] {
+            let reply = self
+                .api_request(&json!({"action":query}), w, cx)
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply["action"], query);
+        }
         assert!(state.get("auth").is_none());
         self.api_request(&json!({"action":"clear_slide"}), w, cx)
             .unwrap();
@@ -480,4 +504,180 @@ fn shared_rest_port_keeps_an_idle_websocket_connected() {
         serde_json::from_str::<V>(&read(&mut socket)).unwrap()["data"],
         true
     );
+}
+
+#[test]
+fn websocket_subscriptions_are_authenticated_read_only_and_stop_immediately() {
+    let server = Server::start(0, PASSWORD).unwrap();
+    let address = format!("ws://127.0.0.1:{}/", server.port);
+    let (mut denied, _) = client(address.as_str(), connection(&server)).unwrap();
+    denied
+        .send(Message::text(
+            json!({"action":"subscribe","events":["state"]}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&read(&mut denied)).unwrap()["status"],
+        401
+    );
+    assert!(server.rx.try_recv().is_err());
+    let (mut socket, _) = client(address.as_str(), connection(&server)).unwrap();
+    socket
+        .send(Message::text(
+            json!({"password":PASSWORD,"action":"subscribe","events":["clear_all"]}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&read(&mut socket)).unwrap()["status"],
+        400
+    );
+    assert!(server.rx.try_recv().is_err());
+    socket
+        .send(Message::text(
+            json!({"action":"subscribe","events":["slide"],"intervalMs":10000}).to_string(),
+        ))
+        .unwrap();
+    let ack: V = serde_json::from_str(&read(&mut socket)).unwrap();
+    assert_eq!(ack["data"]["events"], json!(["slide"]));
+    let call = server.rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(call.data, json!({"action":"get_live_cue"}));
+    call.reply
+        .send(Some(json!({"action":"get_live_cue","data":{"index":6}})))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&read(&mut socket)).unwrap(),
+        json!({"action":"get_live_cue","data":{"index":6},"event":"slide"})
+    );
+    socket
+        .send(Message::text(json!({"action":"unsubscribe"}).to_string()))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&read(&mut socket)).unwrap()["data"]["events"],
+        json!([])
+    );
+    drop(server);
+    assert_closed(&mut socket);
+}
+
+#[test]
+fn media_channels_gain_and_timer_values_are_typed_and_bounded() {
+    use super::Track;
+    use freeshow_media::Control;
+    let p = sample();
+    let cmd = |input| parse(&input, &p, 0);
+    for (v, db, n) in [
+        (0.35, false, 35),
+        (1., false, 100),
+        (90., false, 90),
+        (-6., true, 50),
+    ] {
+        assert_eq!(
+            cmd(json!({"action":"change_volume","volume":v,"useDB":db,"channelId":"deck_b"}))
+                .unwrap(),
+            Command::Audio(Some("deck_b".into()), Track::Set(Control::Volume(n)))
+        );
+    }
+    assert_eq!(
+        cmd(json!({"action":"mute","id":"main","value":false})).unwrap(),
+        Command::Audio(Some("main".into()), Track::Mute(Some(false)))
+    );
+    assert_eq!(
+        cmd(json!({"action":"timer_seek_add","seconds":-5,"id":"speaker"})).unwrap(),
+        Command::TimerSeek(Some("speaker".into()), -5, true)
+    );
+    assert_eq!(
+        cmd(json!({"action":"toggle_media_mute","value":true})).unwrap(),
+        Command::Video(Control::Mute(true))
+    );
+    for invalid in [
+        json!({"action":"change_volume","volume":1,"useDB":true}),
+        json!({"action":"mute","value":"true"}),
+        json!({"action":"playlist_next","channelId":"not-a-deck"}),
+        json!({"action":"playlist_next","path":"local.mp3"}),
+        json!({"action":"timer_seek_add","seconds":999999}),
+        json!({"action":"timer_seekto","seconds":1.1}),
+        json!({"action":"start_playlist","id":"show"}),
+        json!({"action":"name_run_action","value":"Send"}),
+    ] {
+        assert!(cmd(invalid.clone()).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn cue_jumps_skip_disabled_slides_and_resolve_specific_targets() {
+    use super::command::jump;
+    let mut p = sample();
+    let show = Arc::make_mut(&mut p.shows[0]);
+    show.order()[1]["disabled"] = json!(true);
+    show.compile().unwrap();
+    assert_eq!(jump(show, 0, "next_group"), Some(2));
+    assert_eq!(jump(show, 2, "previous_group"), Some(0));
+    assert_eq!(jump(show, 0, "last_slide"), Some(2));
+    assert_eq!(jump(show, 0, "random_slide"), Some(2));
+    let disabled = show.cues[1].id.clone();
+    let sid = show.cues[2].id.clone();
+    assert!(parse(&json!({"action":"id_select_slide","id":disabled}), &p, 0).is_err());
+    assert!(matches!(
+        parse(&json!({"action":"id_select_slide","slideId":sid}), &p, 0).unwrap(),
+        Command::Control(Action::Cue { index: 2, .. })
+    ));
+}
+
+#[test]
+fn metadata_projections_exclude_private_action_configuration_and_sources() {
+    let mut p = sample();
+    p.interchange_data = Some(Arc::new(json!({"manifest":{
+        "actions":{"a":{"name":"Second","triggers":["send_rest_command"],"password":"private"},"b":{"name":"First"}},
+        "categories":{"c":{"name":"Songs","file":"private"}},
+        "variables":{"v":{"name":"Number","number":0,"token":"private","history":["private"]}}
+    }})));
+    let data = json!({"id":"v"});
+    for key in [
+        "get_variables",
+        "get_variable",
+        "get_actions",
+        "get_categories",
+    ] {
+        let reply = library(key, &data, &p, 0).unwrap().to_string();
+        assert!(!reply.contains("private"));
+        assert!(!reply.contains("send_rest_command"));
+    }
+    assert_eq!(library("get_variable", &data, &p, 0).unwrap()["value"], 0);
+    assert_eq!(
+        library("get_actions", &data, &p, 0).unwrap()[0]["name"],
+        "First"
+    );
+    let card = crate::overlays::Card::message("Hello").unwrap();
+    let id = card.api_id().to_owned();
+    p.overlays.push(card);
+    assert_eq!(
+        parse(
+            &json!({"action":"id_select_overlay","id":id,"value":true}),
+            &p,
+            0
+        )
+        .unwrap(),
+        Command::Overlay(0, Some(true))
+    );
+    assert_eq!(
+        parse(&json!({"action":"clear_overlay","id":id}), &p, 0).unwrap(),
+        Command::Overlay(0, Some(false))
+    );
+}
+#[test]
+fn dynamic_feedback_is_bounded_and_never_reinterprets_inserted_text() {
+    use super::snapshot::dynamic;
+    let lookup = |key: &str| match key {
+        "title" => json!("Welcome {private}"),
+        "index" => json!("7"),
+        _ => V::Null,
+    };
+    assert_eq!(
+        dynamic("{index} • {title} | {unknown}", lookup).unwrap(),
+        "7 • Welcome {private} | {unknown}"
+    );
+    assert_eq!(dynamic("index", lookup).unwrap(), "7");
+    assert_eq!(dynamic("plain", lookup).unwrap(), "plain");
+    assert!(dynamic(&"{index}".repeat(17), lookup).is_err());
+    assert!(dynamic("{big}", |_| json!("x".repeat(8193))).is_err());
 }

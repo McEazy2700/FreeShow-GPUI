@@ -3,6 +3,8 @@
 //! No polling, browser origins, arbitrary namespaces, callbacks or redirects.
 #[path = "rest.rs"]
 mod rest;
+#[path = "subscription.rs"]
+mod subscription;
 use anyhow::{Result, ensure};
 use serde_json::{Value as V, json};
 use sha2::{Digest, Sha256};
@@ -375,6 +377,7 @@ fn serve(
 ) -> Result<()> {
     let (mut ws, socket_io, mut authorized) = upgrade(socket, digest)?;
     let mut session = None;
+    let mut watch = subscription::Watch::default();
     let mut connected = !socket_io;
     let mut last_ping = Instant::now();
     let mut last_activity = last_ping;
@@ -404,6 +407,14 @@ fn serve(
         }
         if !socket_io && last_activity.elapsed() >= Duration::from_secs(300) {
             break;
+        }
+        if authorized
+            && connected
+            && let Some(event) = watch.poll(Instant::now(), |query| {
+                exchange(shared, tx, json!({"action":query}))
+            })?
+        {
+            reply(&mut ws, socket_io, event)?;
         }
         let frame = match ws.read() {
             Ok(frame) => frame,
@@ -458,6 +469,13 @@ fn serve(
             break;
         }
         authorized = true;
+        if matches!(data["action"].as_str(), Some("subscribe" | "unsubscribe")) {
+            let ack = watch
+                .configure(&data, Instant::now())
+                .unwrap_or_else(|_| json!({"status":400,"error":"Invalid subscription"}));
+            reply(&mut ws, socket_io, ack)?;
+            continue;
+        }
         let answer = exchange(shared, tx, data)?;
         if let Some(v) = answer {
             reply(&mut ws, socket_io, v)?

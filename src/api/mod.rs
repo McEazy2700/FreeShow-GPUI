@@ -7,6 +7,7 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 mod wire;
+pub(crate) use command::Track;
 use wire::Server;
 use zeroize::Zeroizing;
 
