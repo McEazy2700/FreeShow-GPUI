@@ -21,6 +21,9 @@ use std::{
 
 #[derive(Default, Debug, Clone, PartialEq, Deserialize)]
 struct State {
+    navigator: Option<u64>,
+    #[serde(skip)]
+    entries: Arc<Vec<crate::remote::navigator::Entry>>,
     current: Option<String>,
     next: Option<String>,
     timer: String,
@@ -63,11 +66,8 @@ impl Endpoint {
         })
     }
     fn request(&self, action: Option<Action>) -> Result<Vec<u8>> {
-        let timeout = Duration::from_millis(900);
-        let mut stream = TcpStream::connect_timeout(&self.address.into(), timeout)?;
-        stream.set_read_timeout(Some(timeout))?;
-        stream.set_write_timeout(Some(timeout))?;
         let (method, path) = match action {
+            Some(Action::Take(v, i)) => return self.exchange("POST", &format!("take/{v}/{i}")),
             None => ("GET", "state"),
             Some(Action::First) => ("POST", "first"),
             Some(Action::Last) => ("POST", "last"),
@@ -79,6 +79,13 @@ impl Endpoint {
             Some(Action::NextGroup) => ("POST", "next-group"),
             Some(Action::Background) => ("POST", "background"),
         };
+        self.exchange(method, path)
+    }
+    fn exchange(&self, method: &str, path: &str) -> Result<Vec<u8>> {
+        let timeout = Duration::from_millis(900);
+        let mut stream = TcpStream::connect_timeout(&self.address.into(), timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
         let req = format!(
             "{method} /{}/{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             self.token, self.address
@@ -97,6 +104,27 @@ impl Endpoint {
             .context("Incomplete response")?;
         Ok(bytes.split_off(pos + 4))
     }
+    fn load(&self, previous: &mut State) -> Result<State> {
+        let mut next = self.state()?;
+        if let Some(v) = next.navigator {
+            if previous.navigator == Some(v) {
+                next.entries = previous.entries.clone();
+            } else {
+                let entries: Vec<crate::remote::navigator::Entry> =
+                    serde_json::from_slice(&self.exchange("GET", &format!("list/{v}"))?)?;
+                ensure!(
+                    entries.len() <= 5000
+                        && entries
+                            .iter()
+                            .all(|e| e.index < 5000 && e.caption.len() < 512),
+                    "Invalid slide list"
+                );
+                next.entries = Arc::new(entries);
+            }
+        }
+        *previous = next.clone();
+        Ok(next)
+    }
     fn state(&self) -> Result<State> {
         Ok(serde_json::from_slice(&self.request(None)?)?)
     }
@@ -113,12 +141,13 @@ impl Connection {
         let out = latest.clone();
         std::thread::spawn(move || {
             let mut command = None;
+            let mut previous = State::default();
             loop {
                 let result = (|| -> Result<_> {
                     if let Some(action) = command {
                         host.request(Some(action))?;
                     }
-                    host.state()
+                    host.load(&mut previous)
                 })()
                 .map_err(|e| e.to_string());
                 let failed = result.is_err();
@@ -137,6 +166,7 @@ impl Connection {
     }
 }
 struct Controller {
+    browsing: bool,
     focus: FocusHandle,
     input: Entity<InputState>,
     connection: Option<Connection>,
@@ -154,6 +184,7 @@ pub fn open(cx: &mut App) -> Result<()> {
         |w, cx| {
             w.set_window_title("FreeShow • Remote");
             let view = cx.new(|cx| Controller {
+                browsing: false,
                 focus: cx.focus_handle(),
                 input: cx.new(|cx| InputState::new(w, cx).placeholder("Paste host address")),
                 connection: None,
@@ -168,6 +199,7 @@ pub fn open(cx: &mut App) -> Result<()> {
 impl Controller {
     fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.state = None;
+        self.browsing = false;
         self.status.clear();
         if self.connection.take().is_none() {
             match Endpoint::parse(&self.input.read(cx).value().to_string()) {
@@ -195,6 +227,11 @@ impl Controller {
                                                 return true;
                                             }
                                             Ok(next) => {
+                                                if next.navigator
+                                                    != d.state.as_ref().and_then(|s| s.navigator)
+                                                {
+                                                    d.browsing = false;
+                                                }
                                                 d.state = Some(next);
                                                 d.status.clear();
                                             }
@@ -258,10 +295,77 @@ impl Render for Controller {
                 }))
                 .child(live.map(|s| s.timer.clone()).unwrap_or_default());
         }
+        if live.is_some_and(|s| !s.entries.is_empty()) {
+            top = top.child(btn(if self.browsing { "Live" } else { "Slides" }).on_click(
+                cx.listener(|d, _, _, cx| {
+                    d.browsing = !d.browsing;
+                    cx.notify();
+                }),
+            ));
+        }
         top = top.child(
             btn(if connected { "Disconnect" } else { "Connect" })
                 .on_click(cx.listener(|d, _, w, cx| d.toggle(w, cx))),
         );
+        if self.browsing
+            && let Some(state) = live
+            && let Some(version) = state.navigator
+        {
+            let entries = state.entries.clone();
+            return col()
+                .size_full()
+                .p_4()
+                .gap_3()
+                .bg(rgb(0x181820))
+                .text_color(rgb(0xffffff))
+                .track_focus(&self.focus)
+                .child(top)
+                .child(
+                    div()
+                        .text_color(rgb(0xbcbccd))
+                        .child("Choose a slide to take it live"),
+                )
+                .child(
+                    uniform_list(
+                        "remote.cues",
+                        entries.len(),
+                        cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                            range
+                                .map(|i| {
+                                    let entry = &entries[i];
+                                    let index = entry.index;
+                                    div()
+                                        .id(("remote.cue", i))
+                                        .h(px(42.))
+                                        .px_3()
+                                        .flex()
+                                        .items_center()
+                                        .bg(rgb(if i % 2 == 0 { 0x30313c } else { 0x282932 }))
+                                        .opacity(if enabled { 1. } else { 0.45 })
+                                        .hover(|d| d.bg(rgb(0x4b3853)))
+                                        .cursor_pointer()
+                                        .child(div().truncate().child(format!(
+                                            "{}    {}",
+                                            index + 1,
+                                            entry.caption
+                                        )))
+                                        .on_click(cx.listener(move |d, _, _, cx| {
+                                            if d.state.as_ref().is_some_and(|s| {
+                                                s.navigator == Some(version) && !s.locked
+                                            }) {
+                                                d.send(Action::Take(version, index), cx);
+                                                d.browsing = false;
+                                                cx.notify();
+                                            }
+                                        }))
+                                })
+                                .collect()
+                        }),
+                    )
+                    .flex_1(),
+                )
+                .into_any_element();
+        }
         col().size_full().p_4().gap_3().bg(rgb(0x181820)).text_color(rgb(0xffffff)).track_focus(&self.focus)
             .on_key_down(cx.listener(|d,e:&KeyDownEvent,w,cx|{
                 if !d.focus.is_focused(w){return;}
@@ -284,12 +388,66 @@ impl Render for Controller {
             .child(row().gap_2().justify_between().flex_wrap().children([("‹ Group",Action::PreviousGroup),(if live.is_some_and(|s|s.background_hidden){"Show media"}else{"Hide media"},Action::Background),("Group ›",Action::NextGroup)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
             .child(row().gap_2().justify_between().children([("First",Action::First),(if live.is_some_and(|s|s.text_hidden){"Show text"}else{"Hide text"},Action::Text),("Last",Action::Last)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
             .child(row().gap_2().justify_between().children([("Previous",Action::Previous),("Clear",Action::Clear),("Next",Action::Next)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
+        .into_any_element()
     }
 }
 #[cfg(test)]
 mod tests {
     use super::{Action, Endpoint};
     use crate::{remote::Remote, screen::Screen, show::Project};
+    #[test]
+    fn shared_list_is_opt_in_bounded_to_one_revision_and_excludes_private_messages() {
+        use std::sync::Arc;
+        let server = Remote::bind("127.0.0.1".parse().unwrap()).unwrap();
+        let host = Endpoint::parse(&server.url).unwrap();
+        let mut show = crate::show::Show::new(
+            "Gathering",
+            &[("A", "First"), ("B", "SECRET"), ("C", "Third")],
+        );
+        Arc::make_mut(&mut show.cues[0]).notes = "PRIVATE".into();
+        Arc::make_mut(&mut show.cues[1]).disabled = true;
+        let show = Arc::new(show);
+        let live = Screen::default();
+        server.publish(&live, false);
+        let mut snapshot = super::State::default();
+        assert!(host.load(&mut snapshot).unwrap().entries.is_empty());
+        server.toggle_list(&show).unwrap();
+        server.publish(&live, false);
+        let state = host.load(&mut snapshot).unwrap();
+        let revision = state.navigator.unwrap();
+        assert_eq!(state.entries.len(), 2);
+        assert_eq!(state.entries[0].caption, "A • First");
+        assert_eq!(state.entries[1].index, 2);
+        let old = state.entries;
+        assert!(Arc::ptr_eq(
+            &old,
+            &host.load(&mut snapshot).unwrap().entries
+        ));
+        assert!(!server.permits(revision, 1, &show));
+        assert!(server.permits(revision, 2, &show));
+        host.request(Some(Action::Take(revision, 2))).unwrap();
+        assert_eq!(
+            server
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap(),
+            Action::Take(revision, 2)
+        );
+        server.publish(&live, true);
+        assert!(host.request(Some(Action::Take(revision, 2))).is_err());
+        server.publish(&live, false);
+        let edited = Arc::new((*show).clone());
+        assert!(!server.permits(revision, 2, &edited));
+        server.reconcile(&edited);
+        assert!(!server.sharing());
+        assert!(!server.permits(revision, 2, &show));
+        assert!(host.request(Some(Action::Take(revision, 2))).is_err());
+        assert_eq!(
+            host.exchange("GET", &format!("list/{revision}")).unwrap(),
+            b"[]"
+        );
+        assert!(server.rx.try_recv().is_err());
+    }
     #[test]
     fn native_client_exchanges_state_and_commands() {
         let server = Remote::bind("127.0.0.1".parse().unwrap()).unwrap();

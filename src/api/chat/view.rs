@@ -252,3 +252,39 @@ impl Desk {
         main.child(panel.child(log))
     }
 }
+
+#[cfg(test)]
+impl Desk {
+    pub(crate) fn exercise_chat(&mut self, step: usize, w: &mut Window, cx: &mut Context<Desk>) {
+        assert_eq!(crate::operator::DATA.get(), Some(&home()));
+        let before = self.show().export().unwrap();
+        let position = self.screen.position.clone();
+        match step {
+            0 => {
+                self.api.server = Some(crate::api::wire::Server::start(0, &id()).unwrap());
+                self.api.chat.receive(&json!({"action":"send_chat_message","sender":"Stage","text":"PRIVATE operator question","options":["Yes","Wait"]}),None,false).unwrap();
+                assert_eq!(self.api.chat.unread(), 1);
+                self.handle(Page("API"), w, cx);
+            }
+            1 => {
+                self.handle(Page("Chat"), w, cx);
+                self.api.chat.poll(true);
+                assert_eq!(self.api.chat.unread(), 0);
+                assert_eq!(self.api.chat.log.entries.len(), 1);
+            }
+            2 => {
+                self.chat_action(Button::Clear, w, cx);
+                assert!(self.api.chat.clear);
+                assert_eq!(self.api.chat.log.entries.len(), 1);
+            }
+            _ => {
+                self.chat_action(Button::Confirm, w, cx);
+                assert!(self.api.chat.log.entries.is_empty());
+                self.api.stop(w, cx);
+                self.handle(Page("Show"), w, cx);
+            }
+        }
+        assert_eq!(self.screen.position, position);
+        assert_eq!(self.show().export().unwrap(), before);
+    }
+}

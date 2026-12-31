@@ -901,6 +901,7 @@ impl Desk {
             "Controls" => self.controls_panel(main, cx),
             "Playlists" => self.playlists_panel(main, cx),
             "API" => self.api_panel(main, cx),
+            "Chat" => self.chat_panel(main, cx),
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Microphone" => self.microphone_panel(main, cx),
@@ -1589,7 +1590,17 @@ impl Desk {
                                 button(cx, "", "Copy address", CopyRemote)
                                     .bg(crate::theme::chrome(LIGHT)),
                             )
-                            .child(r.url.clone()),
+                            .child(button(
+                                cx,
+                                "",
+                                if r.sharing() {
+                                    "Stop sharing list"
+                                } else {
+                                    "Share slide titles and text excerpts"
+                                },
+                                ToggleRemoteList,
+                            ))
+                            .child(div().flex_1().truncate().child(r.url.clone())),
                     )
                 } else {
                     body.child("Use the remote only on a trusted private network. Anyone with its link can view and control slides over HTTP.")

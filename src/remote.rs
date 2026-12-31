@@ -1,5 +1,6 @@
 //! Optional LAN controller. No listener until enabled by the operator.
 //! Capabilities are scoped to this session and restricted to transport controls.
+pub(crate) mod navigator;
 use super::{Screen, id};
 use std::{
     io::{Read, Write},
@@ -12,6 +13,7 @@ use std::{
 };
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
+    Take(u64, usize),
     First,
     Last,
     Text,
@@ -22,10 +24,27 @@ pub enum Action {
     Background,
     Clear,
 }
+// A video can trigger several dozen presenter updates per second. Share
+// immutable text handles and serialize only when a controller requests it.
+// Never hold this lock during encoding or a socket write.
+#[derive(Default, Clone, serde::Serialize)]
+struct Snapshot {
+    navigator: Option<u64>,
+    current: Option<gpui::SharedString>,
+    next: Option<gpui::SharedString>,
+    group: Option<String>,
+    next_group: Option<String>,
+    slide: Option<usize>,
+    timer: String,
+    locked: bool,
+    text_hidden: bool,
+    background_hidden: bool,
+}
 pub struct Remote {
+    navigator: navigator::Navigator,
     pub url: String,
     pub rx: Receiver<Action>,
-    state: Arc<RwLock<(bool, String)>>,
+    state: Arc<RwLock<Snapshot>>,
     _stop: mpsc::Sender<()>,
 }
 impl Remote {
@@ -48,7 +67,9 @@ impl Remote {
         server.set_nonblocking(true)?;
         let (tx, rx) = mpsc::sync_channel(8);
         let (stop, stop_rx) = mpsc::channel();
-        let state = Arc::new(RwLock::new((false, "{}".to_owned())));
+        let state = Arc::new(RwLock::new(Snapshot::default()));
+        let navigator = navigator::Navigator::default();
+        let shared = navigator.clone();
         let snapshot = state.clone();
         std::thread::spawn(move || {
             while matches!(
@@ -56,11 +77,12 @@ impl Remote {
                 Err(mpsc::RecvTimeoutError::Timeout)
             ) {
                 if let Ok((client, _)) = server.accept() {
-                    let _ = respond(client, &token, &snapshot, &tx);
+                    let _ = respond(client, &token, &snapshot, &tx, &shared);
                 }
             }
         });
         Ok(Self {
+            navigator,
             url,
             rx,
             state,
@@ -68,22 +90,34 @@ impl Remote {
         })
     }
     pub fn publish(&self, s: &Screen, locked: bool) {
-        let snapshot = serde_json::json!({"current":s.current.as_ref().map(|c|&c.text),"next":s.next.as_ref().map(|c|&c.text),"locked":locked,"timer":s.clock(),"text_hidden":s.hide_text,"group":s.current.as_ref().map(|c|&c.group),"next_group":s.next.as_ref().map(|c|&c.group),"slide":s.position.as_ref().map(|(_,i)|i.saturating_add(1)),"background_hidden":s.hide_bg});
+        let snapshot = Snapshot {
+            navigator: self.navigator.revision(),
+            current: s.current.as_ref().map(|c| c.text.clone()),
+            next: s.next.as_ref().map(|c| c.text.clone()),
+            group: s.current.as_ref().map(|c| c.group.clone()),
+            next_group: s.next.as_ref().map(|c| c.group.clone()),
+            slide: s.position.as_ref().map(|(_, i)| i.saturating_add(1)),
+            timer: s.clock(),
+            locked,
+            text_hidden: s.hide_text,
+            background_hidden: s.hide_bg,
+        };
         if let Ok(mut value) = self.state.write() {
             // On a lock boundary discard pending presses while the request
             // worker cannot enqueue new ones. They must not fire at unlock.
-            if locked || value.0 {
+            if locked || value.locked {
                 for _ in self.rx.try_iter() {}
             }
-            *value = (locked, snapshot.to_string());
+            *value = snapshot;
         }
     }
 }
 fn respond(
     mut client: TcpStream,
     key: &str,
-    snapshot: &RwLock<(bool, String)>,
+    snapshot: &RwLock<Snapshot>,
     tx: &SyncSender<Action>,
+    navigator: &navigator::Navigator,
 ) -> std::io::Result<()> {
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_millis(600)))?;
@@ -115,9 +149,41 @@ fn respond(
         .trim_start_matches('/')
         .split('/');
     let mut status = "200 OK";
-    let data = match (parts.next(), method, parts.next(), parts.next()) {
+    let data: Arc<str> = match (parts.next(), method, parts.next(), parts.next()) {
+        (Some(k), "GET", Some("list"), Some(rev)) if k == key && parts.next().is_none() => rev
+            .parse()
+            .ok()
+            .and_then(|r| navigator.fetch(r))
+            .unwrap_or_else(|| "[]".into()),
+        (Some(k), "POST", Some("take"), Some(rev)) if k == key => {
+            let target = rev
+                .parse::<u64>()
+                .ok()
+                .zip(parts.next().and_then(|v| v.parse::<usize>().ok()));
+            let state = snapshot
+                .read()
+                .map_err(|_| std::io::Error::other("Remote unavailable"))?;
+            if state.locked {
+                status = "423 Locked";
+            } else if let Some((version, index)) = target
+                && parts.next().is_none()
+                && index < 5000
+                && navigator.revision() == Some(version)
+            {
+                if tx.try_send(Action::Take(version, index)).is_err() {
+                    status = "429 Too Many Requests";
+                }
+            } else {
+                status = "409 Stale slide list";
+            }
+            "{}".into()
+        }
         (Some(k), "GET", Some("state"), None) if k == key => {
-            snapshot.read().map(|s| s.1.clone()).unwrap_or_default()
+            let copy = snapshot
+                .read()
+                .map_err(|_| std::io::Error::other("Remote unavailable"))?
+                .clone();
+            serde_json::to_string(&copy)?.into()
         }
         (
             Some(k),
@@ -142,16 +208,16 @@ fn respond(
             let state = snapshot
                 .read()
                 .map_err(|_| std::io::Error::other("Remote unavailable"))?;
-            if state.0 {
+            if state.locked {
                 status = "423 Locked";
             } else if tx.try_send(action).is_err() {
                 status = "429 Too Many Requests";
             }
-            "{}".to_owned()
+            "{}".into()
         }
         _ => {
             status = "404 Not Found";
-            "{}".to_owned()
+            "{}".into()
         }
     };
     write!(

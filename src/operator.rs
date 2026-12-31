@@ -427,7 +427,28 @@ fn operator_windows() {
                                     192..=196 => d.exercise_profiles(step - 192, w, cx),
                                     197..=199 => d.exercise_symbols(step-197,w,cx),
                                     200..=202 => d.exercise_locale(step - 200, w, cx),
-                                    203 => {
+                                    203..=206 => d.exercise_chat(step-203,w,cx),
+                                    207 => {
+                                        d.remote=Some(crate::remote::Remote::bind("127.0.0.1".parse().unwrap()).unwrap());
+                                        d.handle(Drawer("Functions"),w,cx);
+                                        assert!(!d.remote.as_ref().unwrap().sharing());
+                                    }
+                                    208 => {
+                                        d.handle(ToggleRemoteList,w,cx);
+                                        assert!(d.remote.as_ref().unwrap().sharing(),"{}",d.status);
+                                    }
+                                    209 => {
+                                        d.handle(ToggleRemoteList,w,cx);
+                                        assert!(!d.remote.as_ref().unwrap().sharing());
+                                        d.handle(ToggleRemote,w,cx);
+                                        assert!(d.remote.is_none());
+                                        d.handle(Drawer("Functions"),w,cx);
+                                    }
+                                    210 => {
+                                        d.handle(Menu("File"),w,cx);
+                                        assert_eq!(d.menu,"File");
+                                    }
+                                    211 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -437,7 +458,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 203 {
+                if step == 211 {
                     break;
                 }
                 if advance {

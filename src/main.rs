@@ -343,6 +343,7 @@ enum Cmd {
     StartTimer,
     ToggleRemote,
     CopyRemote,
+    ToggleRemoteList,
     OpenController,
     Planning,
     ReplaceText(replace::Change),
@@ -841,9 +842,17 @@ impl Desk {
                             if d.locked || d.page == "Edit" {
                                 continue;
                             }
+                            if let remote::Action::Take(version, index) = action
+                                && !d.remote.as_ref().is_some_and(|r| {
+                                    r.permits(version, index, &d.project().shows[d.selection.show])
+                                })
+                            {
+                                continue;
+                            }
                             d.macros.interrupt();
                             d.cancel_timeline(cx);
                             match action {
+                                remote::Action::Take(_, index) => d.take(index, cx),
                                 remote::Action::First => d.remote_jump("first_slide", cx),
                                 remote::Action::Last => d.remote_jump("last_slide", cx),
                                 remote::Action::PreviousGroup => {
@@ -1015,6 +1024,7 @@ impl Desk {
         }
         self.obs.permission(self.page == "OBS" && !self.locked);
         if let Some(remote) = &self.remote {
+            remote.reconcile(&self.project().shows[self.selection.show]);
             remote.publish(&self.screen, self.locked || self.page == "Edit");
         }
         self.sync_displays(cx);
@@ -1516,6 +1526,16 @@ impl Desk {
                 cx.write_to_clipboard(slide.item());
                 self.copied = Some(slide);
                 self.status = "Slide copied".into();
+            }
+            ToggleRemoteList => {
+                if let Some(r) = &self.remote {
+                    r.toggle_list(&self.project().shows[self.selection.show])?;
+                    self.status = if r.sharing() {
+                        "Sharing enabled slide labels and text excerpts until you edit or switch shows".into()
+                    } else {
+                        "Slide list sharing stopped".into()
+                    };
+                }
             }
             CopyRemote => {
                 if let Some(r) = &self.remote {
