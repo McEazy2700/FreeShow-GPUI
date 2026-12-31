@@ -33,6 +33,7 @@ enum Face {
 pub(super) struct Frame<'a> {
     pub show: &'a Show,
     pub index: usize,
+    pub item: usize,
     pub project_index: usize,
     pub project: Option<&'a [Arc<Show>]>,
     pub manifest: &'a V,

@@ -96,10 +96,21 @@ pub(super) fn label(seconds: i64, hours: bool, pad: bool) -> String {
     out
 }
 pub(super) fn resolve(v: &V, f: &Frame<'_>, expand: impl FnMut(&str) -> String) -> (Face, String) {
-    let id = string(&v["id"]);
+    let key;
+    let raw_id = string(&v["id"]);
+    let id = if raw_id.is_empty()
+        && (v["type"].is_string() || v["start"].is_number() || v["end"].is_number())
+    {
+        key = format!("{}-{}-{}", f.show.key, f.show.cues[f.index].id, f.item);
+        key.as_str()
+    } else {
+        raw_id
+    };
     let saved = &f.manifest["timers"][id];
     let config = if saved.is_object() { saved } else { v };
-    let live = f.desk.and_then(|d| d.planner.indicator_timer(id));
+    let live = f
+        .desk
+        .and_then(|d| d.planner.indicator_timer(id, config["value"].is_number()));
     let r = live
         .or_else(|| fallback(config, f, expand))
         .unwrap_or(Reading {

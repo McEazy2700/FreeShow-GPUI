@@ -8,7 +8,7 @@ use crate::indicators::{EventRow, Reading, Window};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 impl Planner {
-    pub(crate) fn indicator_timer(&self, id: &str) -> Option<Reading> {
+    pub(crate) fn indicator_timer(&self, id: &str, saved_value: bool) -> Option<Reading> {
         let fallback;
         let id = if id.is_empty() {
             fallback = self.stage_clock(None)?;
@@ -16,6 +16,10 @@ impl Planner {
         } else {
             id
         };
+        if saved_value && !self.running.contains_key(id) && self.imported.iter().any(|v| v.id == id)
+        {
+            return None;
+        }
         let spec = self.spec(id)?;
         let run = self.running.get(id).copied().unwrap_or_default();
         let (shown, left) = spec.value(&run, self.tick(), &self.library.events)?;

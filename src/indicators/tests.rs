@@ -178,6 +178,17 @@ impl Desk {
         assert_eq!(captions.len(), 3);
         assert_eq!(captions[0], expected);
         assert_eq!(captions[1], "1/5");
+        self.screen.named_timer = None;
+        self.planner.slide(
+            &self.selection.project,
+            self.selection.show,
+            self.selection.cue,
+            &mut self.screen,
+        );
+        assert!(
+            self.screen.named_timer.is_none(),
+            "A native timer item should not also add a global overlay"
+        );
         self.execute(Cmd::RemoveWidget(i), w, cx).unwrap();
         (
             self.selection,
