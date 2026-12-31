@@ -45,6 +45,7 @@ pub struct Frame {
 }
 #[derive(Default)]
 struct Shared {
+    pending_seeks: usize,
     frame: Option<Frame>,
     error: Option<anyhow::Error>,
     status: Status,
@@ -120,6 +121,7 @@ impl Player {
                         if stopped.load(Ordering::Acquire) {
                             return Ok(());
                         }
+                        let mut sought = false;
                         match rx.recv_timeout(wake) {
                             Err(RecvTimeoutError::Disconnected) => return Ok(()),
                             Err(RecvTimeoutError::Timeout) => {}
@@ -131,6 +133,7 @@ impl Player {
                                     Control::Mute(v) => state.muted = v,
                                     Control::Repeat(v) => state.repeat = v,
                                     Control::Seek(ms) => {
+                                        sought = true;
                                         state.position_ms = ms;
                                         state.ended = false;
                                     }
@@ -153,6 +156,15 @@ impl Player {
                             anyhow::bail!("No video frames. Check the installed codecs.")
                         }
                         let mut slot = out.lock().unwrap();
+                        if sought {
+                            slot.pending_seeks -= 1;
+                        }
+                        // A control may arrive while a previous decode is in flight.
+                        // Never reuse such a frame as the target of a seek.
+                        if slot.pending_seeks > 0 {
+                            wake = Duration::ZERO;
+                            continue;
+                        }
                         slot.status = state;
                         if let Some(frame) = frame {
                             received = true;
@@ -181,6 +193,15 @@ impl Player {
     pub fn control(&self, c: Control) -> Result<()> {
         if let Control::Volume(n) = c {
             ensure!(n <= 100, "Maximum volume is 100%");
+        }
+        if matches!(c, Control::Seek(_)) {
+            let mut s = self.shared.lock().unwrap();
+            self.send
+                .try_send(c)
+                .context("Playback controls unavailable")?;
+            s.pending_seeks += 1;
+            s.frame = None;
+            return Ok(());
         }
         self.send
             .try_send(c)

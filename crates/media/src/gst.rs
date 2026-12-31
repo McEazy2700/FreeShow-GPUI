@@ -197,11 +197,13 @@ impl Backend {
                 _ => {}
             }
         }
-        let Some(sample) = self
-            .sink
-            .as_ref()
-            .and_then(|s| s.try_pull_sample(ClockTime::ZERO))
-        else {
+        let Some(sample) = self.sink.as_ref().and_then(|s| {
+            if state.paused {
+                s.try_pull_preroll(ClockTime::ZERO)
+            } else {
+                s.try_pull_sample(ClockTime::ZERO)
+            }
+        }) else {
             return Ok(None);
         };
         let format = sample

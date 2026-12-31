@@ -216,6 +216,7 @@ impl Backend {
             Control::Repeat(r) => self.player.SetIsLoopingEnabled(r)?,
             Control::Seek(ms) => {
                 self.events.ended.store(false, Ordering::Release);
+                self.events.frame.store(false, Ordering::Release);
                 self.session.SetPosition(TimeSpan {
                     Duration: ms.saturating_mul(10000).min(i64::MAX as u64) as i64,
                 })?;
