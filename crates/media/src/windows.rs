@@ -367,3 +367,7 @@ impl Surface {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "windows_ci.rs"]
+mod ci;

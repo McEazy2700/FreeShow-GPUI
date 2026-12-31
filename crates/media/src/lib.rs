@@ -273,3 +273,6 @@ mod tests {
         assert!(p.control(Control::Volume(101)).is_err());
     }
 }
+
+#[cfg(test)]
+mod motion;
