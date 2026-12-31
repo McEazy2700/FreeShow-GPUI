@@ -38,7 +38,7 @@ fn transform(op: Op) -> Matrix {
             ];
             std::array::from_fn(|r| std::array::from_fn(|col| a[r][col] + s * b[r][col]))
         }
-        Opacity => ID,
+        Opacity | Blur => ID,
     }
 }
 
@@ -77,7 +77,7 @@ impl Tables {
             (opacity != 1.).then(|| std::array::from_fn(|i| (i as f32 * opacity).round() as u8));
         let map = if ops
             .iter()
-            .all(|op| matches!(op.0, Brightness | Contrast | Invert | Opacity))
+            .all(|op| matches!(op.0, Brightness | Contrast | Invert | Opacity | Blur))
         {
             let steps: Vec<_> = ops.iter().copied().map(transform).collect();
             Map::Scalar(std::array::from_fn(|i| {

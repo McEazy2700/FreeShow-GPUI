@@ -1,5 +1,6 @@
 //! FreeShow background colors are applied to the selected occurrence. Media
 //! adjustments follow the inherited source, while layout filters do not.
+mod blur;
 mod color;
 mod edit;
 mod image;
@@ -21,6 +22,7 @@ pub(crate) enum Channel {
     Contrast,
     Saturation,
     Hue,
+    Blur,
     Invert,
     Grayscale,
     Sepia,
@@ -28,11 +30,12 @@ pub(crate) enum Channel {
 }
 
 impl Channel {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Brightness,
         Self::Contrast,
         Self::Saturation,
         Self::Hue,
+        Self::Blur,
         Self::Grayscale,
         Self::Sepia,
         Self::Invert,
@@ -45,6 +48,7 @@ impl Channel {
             Contrast => "contrast",
             Saturation => "saturate",
             Hue => "hue-rotate",
+            Blur => "blur",
             Invert => "invert",
             Grayscale => "grayscale",
             Sepia => "sepia",
@@ -62,11 +66,16 @@ impl Channel {
         match self {
             Self::Brightness | Self::Contrast | Self::Saturation => 10.,
             Self::Hue => 360.,
+            Self::Blur => 100.,
             _ => 1.,
         }
     }
     fn read(self, raw: &str) -> Option<f32> {
         let number = |s: &str| s.trim().parse::<f32>().ok().filter(|n| n.is_finite());
+        if self == Self::Blur {
+            let n = number(raw.strip_suffix("px").unwrap_or(raw))?;
+            return (n >= 0.).then(|| n.min(self.limit()));
+        }
         if self == Self::Hue {
             let value = if let Some(d) = raw.strip_suffix("deg") {
                 number(d)?
@@ -107,9 +116,6 @@ const MAX_OPS: usize = 16;
 // Never execute CSS, load URLs or evaluate expressions from a document.
 // Only a short flat list of named, finite numeric operations is accepted.
 fn operations(css: &str) -> Option<Vec<Op>> {
-    parse(css, true)
-}
-fn parse(css: &str, editing: bool) -> Option<Vec<Op>> {
     let mut rest = css.trim();
     if rest.len() > MAX_TEXT {
         return None;
@@ -134,7 +140,7 @@ fn parse(css: &str, editing: bool) -> Option<Vec<Op>> {
             .find(|i| name.trim().eq_ignore_ascii_case(i.name()))
         {
             ops.push(Op::new(ch, ch.read(value.trim())?));
-        } else if name.trim() != "blur" || editing && !matches!(value.trim(), "0px" | "0") {
+        } else {
             // Keep unsupported syntax in the original file, outside the
             // editable list. We must not silently replace it with a preset.
             return None;
@@ -148,6 +154,7 @@ fn parse(css: &str, editing: bool) -> Option<Vec<Op>> {
 pub(crate) struct Plan {
     ops: Vec<Op>,
     tables: OnceLock<Tables>,
+    sigma: f32,
 }
 impl PartialEq for Plan {
     fn eq(&self, other: &Self) -> bool {
@@ -166,7 +173,9 @@ impl Plan {
         self.tables.get_or_init(|| Tables::compile(&self.ops))
     }
     fn apply(&self, pixels: &mut [u8]) {
-        self.tables().apply(pixels)
+        if self.ops.iter().any(|op| op.0 != Channel::Blur) {
+            self.tables().apply(pixels)
+        }
     }
     pub(crate) fn media(media: &V) -> Option<Arc<Self>> {
         let css = media["filters"]
@@ -178,7 +187,7 @@ impl Plan {
         if css.is_empty() {
             return base.cloned();
         }
-        let mut ops = parse(css, false).unwrap_or_default();
+        let mut ops = operations(css).unwrap_or_default();
         ops.retain(|op| op.value() != op.0.base());
         if ops.is_empty() {
             return base.cloned();
@@ -188,7 +197,16 @@ impl Plan {
             both.extend(ops);
             ops = both;
         }
+        // Successive Gaussian filters add variance, not radius.
+        let sigma = ops
+            .iter()
+            .filter(|op| op.0 == Channel::Blur)
+            .map(|op| op.value() * op.value())
+            .sum::<f32>()
+            .sqrt()
+            .min(100.);
         Some(Arc::new(Self {
+            sigma,
             ops,
             tables: OnceLock::new(),
         }))

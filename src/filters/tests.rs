@@ -108,7 +108,7 @@ fn edits_detach_child_layout_only_and_keep_custom_css_until_reset() {
     let parent = s.cues[0].id.clone();
     let child = s.cues[1].id.clone();
     s.data["slides"][&parent]["children"] = json!([child]);
-    s.order()[0]["children"] = json!({(&child):{"retain":7,"filter":"blur(5px) contrast(80%)"}});
+    s.order()[0]["children"] = json!({(&child):{"retain":7,"filter":"unknown(5px) contrast(80%)"}});
     s.compile().unwrap();
     let before = s.data.clone();
     let c = s.cues[1].clone();
@@ -165,6 +165,11 @@ impl Desk {
                     "{}",
                     self.status
                 );
+                self.handle(Cmd::Filter(Change::Step(Channel::Blur, 1)), w, cx);
+                assert_eq!(
+                    self.show().options(self.cue())["filter"],
+                    "brightness(0.9) blur(2px)"
+                );
                 assert!(self.screen.current.as_ref().unwrap().adjustment.is_none());
             }
             _ => {
@@ -178,4 +183,51 @@ impl Desk {
             }
         }
     }
+}
+
+#[test]
+fn media_and_occurrence_blurs_combine_by_variance_and_reset_independently() {
+    let mut s = fixture();
+    s.data["media"]["a"]["filters"] = json!("blur(3px)");
+    s.order()[0]["filter"] = json!("blur(4px)");
+    s.compile().unwrap();
+    assert_eq!(s.cues[0].adjustment.as_ref().unwrap().sigma, 5.);
+    assert_eq!(s.cues[1].adjustment.as_ref().unwrap().sigma, 3.);
+    let cue = s.cues[0].clone();
+    adjust(&mut s, &cue, Change::Step(Channel::Blur, -1)).unwrap();
+    assert_eq!(s.options(&cue)["filter"], "blur(2px)");
+    adjust(&mut s, &cue, Change::Reset).unwrap();
+    s.compile().unwrap();
+    assert_eq!(s.cues[0].adjustment.as_ref().unwrap().sigma, 3.);
+    for invalid in ["blur(50%)", "blur(NaN)", "blur(-1px)", "blur(1em)"] {
+        assert!(operations(invalid).is_none());
+    }
+    assert_eq!(Plan::combine(None, "blur(120px)").unwrap().sigma, 100.);
+}
+
+#[test]
+fn changing_filter_while_a_blur_is_pending_cannot_restore_a_stale_frame() {
+    use std::time::{Duration, Instant};
+    let raw = ::image::RgbaImage::from_raw(7, 3, [10, 30, 50, 255].repeat(21)).unwrap();
+    let frame = Arc::new(RenderImage::new([::image::Frame::new(raw)]));
+    let mut cache = Video::default();
+    let first = Plan::combine(None, "blur(3px)");
+    let second = Plan::combine(None, "blur(2px) invert(1)");
+    let wait = cache.next(Some(frame.clone()), first.as_ref()).unwrap();
+    assert_eq!(wait.as_bytes(0).unwrap(), [0, 0, 0, 255]);
+    let wait = cache.next(None, second.as_ref()).unwrap();
+    assert_eq!(wait.as_bytes(0).unwrap(), [0, 0, 0, 255]);
+    let start = Instant::now();
+    loop {
+        if let Some(result) = cache.next(None, second.as_ref()) {
+            assert_eq!(result.as_bytes(0).unwrap(), [245, 225, 205, 255].repeat(21));
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "No processed frame"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(Arc::ptr_eq(&cache.next(None, None).unwrap(), &frame));
 }

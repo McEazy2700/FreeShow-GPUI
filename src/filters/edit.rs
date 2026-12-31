@@ -16,6 +16,7 @@ impl Channel {
             Contrast => "Contrast",
             Saturation => "Saturation",
             Hue => "Hue",
+            Blur => "Blur",
             Invert => "Invert",
             Grayscale => "Grayscale",
             Sepia => "Sepia",
@@ -25,6 +26,8 @@ impl Channel {
     fn display(self, n: f32) -> String {
         if self == Self::Hue {
             format!("{n:.0}°")
+        } else if self == Self::Blur {
+            format!("{n:.0}px")
         } else {
             format!("{:.0}%", n * 100.)
         }
@@ -32,6 +35,8 @@ impl Channel {
     fn step(self, n: f32, delta: i8) -> f32 {
         if self == Self::Hue {
             (n + delta as f32 * 15.).rem_euclid(360.)
+        } else if self == Self::Blur {
+            (n + delta as f32 * 2.).clamp(0., self.limit())
         } else {
             (n + delta as f32 * 0.1).clamp(0., self.limit())
         }
@@ -44,7 +49,11 @@ fn css(ops: &[Op]) -> String {
                 "{}({}{})",
                 op.0.name(),
                 op.value(),
-                if op.0 == Channel::Hue { "deg" } else { "" }
+                match op.0 {
+                    Channel::Hue => "deg",
+                    Channel::Blur => "px",
+                    _ => "",
+                }
             )
         })
         .collect::<Vec<_>>()

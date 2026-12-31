@@ -1,4 +1,7 @@
-use super::Plan;
+use super::{
+    Plan,
+    blur::{MAX_BYTES as LIMIT, Scratch},
+};
 use gpui::{
     App, Asset, Global, ImageCacheError, ImageSource, ImgResourceLoader, RenderImage, Resource,
     Window,
@@ -9,9 +12,12 @@ use std::{
     sync::{Arc, Weak},
 };
 
-const LIMIT: usize = 128 * 1024 * 1024;
-
-fn convert(frame: &RenderImage, plan: &Plan) -> Option<(Arc<RenderImage>, usize)> {
+fn convert(
+    frame: &RenderImage,
+    plan: &Plan,
+    scratch: &mut Scratch,
+    video: bool,
+) -> Option<(Arc<RenderImage>, usize)> {
     let count = frame.frame_count();
     if count == 0 || count > 1024 {
         return None;
@@ -25,13 +31,15 @@ fn convert(frame: &RenderImage, plan: &Plan) -> Option<(Arc<RenderImage>, usize)
             return None;
         }
         let size = frame.size(index);
-        let mut data = source.to_vec();
+        let w = size.width.0.try_into().ok()?;
+        let h = size.height.0.try_into().ok()?;
+        let (mut data, w, h) = if plan.sigma > 0. {
+            scratch.run(source, w, h, plan.sigma, video)?
+        } else {
+            (source.to_vec(), w, h)
+        };
         plan.apply(&mut data);
-        let image = RgbaImage::from_raw(
-            size.width.0.try_into().ok()?,
-            size.height.0.try_into().ok()?,
-            data,
-        )?;
+        let image = RgbaImage::from_raw(w.try_into().ok()?, h.try_into().ok()?, data)?;
         frames.push(Frame::from_parts(image, 0, 0, frame.delay(index)));
     }
     Some((Arc::new(RenderImage::new(frames)), bytes))
@@ -44,6 +52,7 @@ fn convert(frame: &RenderImage, plan: &Plan) -> Option<(Arc<RenderImage>, usize)
 pub(crate) struct Video {
     source: Option<Arc<RenderImage>>,
     applied: Option<Arc<Plan>>,
+    worker: Option<Worker>,
 }
 impl Video {
     pub(crate) fn next(
@@ -51,18 +60,117 @@ impl Video {
         incoming: Option<Arc<RenderImage>>,
         plan: Option<&Arc<Plan>>,
     ) -> Option<Arc<RenderImage>> {
+        let changed = self.applied.as_ref() != plan;
+        let fresh = incoming.is_some();
         if let Some(data) = incoming {
             self.source = Some(data);
-        } else if self.applied.as_ref() == plan {
+        }
+        if changed {
+            self.applied = plan.cloned();
+        }
+        let source = self.source.as_ref()?;
+        if let Some(p) = plan
+            && p.sigma > 0.
+        {
+            if self.worker.is_none() {
+                self.worker = Worker::start();
+            }
+            let ready = self
+                .worker
+                .as_mut()
+                .and_then(|worker| worker.poll(source, p, fresh, changed));
+            // Do not leave an unblurred paused frame on air while processing.
+            return ready.or_else(|| (changed || self.worker.is_none()).then(black));
+        }
+        self.worker = None;
+        if !fresh && !changed {
             return None;
         }
-        self.applied = plan.cloned();
-        let frame = self.source.as_ref()?;
         if let Some(plan) = plan {
-            convert(frame, plan).map(|v| v.0)
+            convert(source, plan, &mut Scratch::default(), true).map(|v| v.0)
         } else {
-            Some(frame.clone())
+            Some(source.clone())
         }
+    }
+}
+
+fn black() -> Arc<RenderImage> {
+    Arc::new(RenderImage::new([Frame::new(RgbaImage::from_pixel(
+        1,
+        1,
+        ::image::Rgba([0, 0, 0, 255]),
+    ))]))
+}
+
+// Never queue frames behind a slow filter. The decoder retains its newest
+// source. A single in-flight request is followed by the latest available
+// frame, including a paused frame when the occurrence settings change.
+type Job = (u64, Arc<RenderImage>, Arc<Plan>);
+struct Worker {
+    input: std::sync::mpsc::SyncSender<Job>,
+    output: std::sync::mpsc::Receiver<(u64, Arc<RenderImage>)>,
+    generation: u64,
+    busy: bool,
+    pending: bool,
+}
+impl Worker {
+    fn start() -> Option<Self> {
+        let (input, jobs) = std::sync::mpsc::sync_channel::<Job>(1);
+        let (done, output) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("freeshow-blur".into())
+            .spawn(move || {
+                let mut scratch = Scratch::default();
+                while let Ok((generation, raw, plan)) = jobs.recv() {
+                    let result = convert(&raw, &plan, &mut scratch, true)
+                        .map(|v| v.0)
+                        .unwrap_or_else(black);
+                    if done.send((generation, result)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            input,
+            output,
+            generation: 0,
+            busy: false,
+            pending: true,
+        })
+    }
+    fn poll(
+        &mut self,
+        source: &Arc<RenderImage>,
+        plan: &Arc<Plan>,
+        fresh: bool,
+        changed: bool,
+    ) -> Option<Arc<RenderImage>> {
+        if changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.pending |= fresh || changed;
+        let mut ready = None;
+        if self.busy {
+            match self.output.try_recv() {
+                Ok((generation, result)) => {
+                    self.busy = false;
+                    if generation == self.generation {
+                        ready = Some(result);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
+            }
+        }
+        if !self.busy && self.pending {
+            self.busy = self
+                .input
+                .try_send((self.generation, source.clone(), plan.clone()))
+                .is_ok();
+            self.pending = !self.busy;
+        }
+        ready
     }
 }
 
@@ -76,7 +184,7 @@ impl Asset for Photo {
         let load = ImgResourceLoader::load(key.0, cx);
         async move {
             let image = load.await?;
-            convert(&image, &key.1)
+            convert(&image, &key.1, &mut Scratch::default(), false)
                 .ok_or_else(|| ImageCacheError::Asset("Filtered image exceeds limits".into()))
         }
     }
