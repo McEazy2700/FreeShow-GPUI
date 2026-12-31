@@ -916,6 +916,7 @@ impl Desk {
             "Controls" => self.controls_panel(main, cx),
             "Playlists" => self.playlists_panel(main, cx),
             "API" => self.api_panel(main, cx),
+            "S3" => self.s3_panel(main, cx),
             "Chat" => self.chat_panel(main, cx),
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
@@ -926,6 +927,7 @@ impl Desk {
             "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
+            "Performance" => self.performance_panel(main, width, cx),
             "Profiles" => self.profiles_panel(main, cx),
             "Themes" => self.themes_panel(main, cx),
             "Language" => main.child(
@@ -1149,11 +1151,18 @@ impl Desk {
                 Page("Shortcuts"),
             ))
             .child(button(cx, "audio", "Audio outputs", Page("Routing")))
+            .child(button(
+                cx,
+                "timer",
+                "Performance monitor",
+                Page("Performance"),
+            ))
             .when(cfg!(all(windows, target_arch = "x86_64")), |s| {
                 s.child(button(cx, "play", "NDI® video output", Page("Broadcast")))
                     .child(broadcast::credit(cx))
             })
             .child(button(cx, "settings", "FreeShow API", Page("API")))
+            .child(button(cx, "folder", "S3 backups", Page("S3")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(self.profile_settings(cx))
             .child(button(cx, "paint", "Themes", Page("Themes")))
@@ -1539,6 +1548,7 @@ impl Desk {
 }
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ui_build = crate::performance::frames::operator();
         if std::mem::take(&mut self.probe_frame) {
             frame_milestone("building first frame");
             w.on_next_frame(|w, _| {

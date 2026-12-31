@@ -688,6 +688,7 @@ pub struct Output {
 }
 impl Render for Output {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::performance::frames::output(self.stage);
         if !self.stage || self.snapshot.as_ref().is_some_and(|v| v.has_output()) {
             self.presented.update(&self.scene.motion, window);
             self.scene.animate(window);

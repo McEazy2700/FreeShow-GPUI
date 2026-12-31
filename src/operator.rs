@@ -101,6 +101,9 @@ fn operator_windows() {
                 }
                 let advance = handle
                     .update(cx, |_, w, cx| {
+                        if step == 217 && !desk.read(cx).performance_ready() {
+                            return false;
+                        }
                         if step == 0 && desk.read(cx).show().name() != "Rehearsal" {
                             return false;
                         }
@@ -449,7 +452,8 @@ fn operator_windows() {
                                         assert_eq!(d.menu,"File");
                                     }
                                     211..=215 => d.exercise_selection(step - 211, w, cx),
-                                    216 => {
+                                    216..=218 => d.exercise_performance(step - 216, w, cx),
+                                    219 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -459,7 +463,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 216 {
+                if step == 219 {
                     break;
                 }
                 if advance {

@@ -3,6 +3,8 @@
 mod backup;
 mod inspect;
 mod panel;
+#[path = "../s3/review.rs"]
+pub(crate) mod s3_review;
 #[cfg(test)]
 mod tests;
 use super::{Book, Context, Desk, Field, ResultPage, Window, field, root, store, value};

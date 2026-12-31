@@ -47,6 +47,7 @@ impl Desk {
             .flex_wrap()
             .gap_1()
             .child(btn(cx, "import", "Backup ZIP", Action::Backup))
+            .child(button(cx, "folder", "S3 backups", Cmd::Page("S3")))
             .child(btn(
                 cx,
                 "folder",

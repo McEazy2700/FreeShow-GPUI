@@ -35,6 +35,7 @@ mod operator;
 mod organization;
 mod overlays;
 mod panes;
+mod performance;
 mod planning;
 mod position;
 mod profiles;
@@ -45,6 +46,7 @@ mod replace;
 mod reveal;
 mod rich;
 mod routing;
+mod s3;
 mod scenes;
 mod screen;
 mod scripture;
@@ -128,6 +130,7 @@ fn frame_milestone(message: &str) {
     }
 }
 fn main() {
+    performance::frames::startup();
     frame_milestone("main");
     let args = std::env::args_os()
         .skip(1)
@@ -171,6 +174,7 @@ fn main() {
 }
 
 fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut App) + 'static) {
+    performance::frames::startup();
     Application::new().with_assets(Assets).run(move |cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -253,6 +257,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
 #[derive(Clone, Debug)]
 enum Cmd {
     Profile(profiles::Action),
+    Performance(performance::Action),
     Stage(stage::Action),
     Plan(planning::Action),
     Variable(variables::Action),
@@ -615,10 +620,12 @@ struct Selection {
 }
 struct Desk {
     profiles: Option<profiles::Panel>,
+    performance: performance::Panel,
     broadcast: broadcast::Panel,
     microphone: microphone::Panel,
     macros: macros::Deck,
     api: api::Panel,
+    s3: Option<s3::Panel>,
     probe_frame: bool,
     routing: routing::Panel,
     shortcuts: shortcuts::Preferences,
@@ -706,12 +713,14 @@ impl Desk {
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
             profiles: None,
+            performance: Default::default(),
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
             microphone: Default::default(),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
+            s3: None,
             probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
             routing: routing::Panel::new(),
             shortcuts: shortcuts::Preferences::new(w, cx),
@@ -889,6 +898,7 @@ impl Desk {
                         repaint |= d.tick_draws();
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
+                            d.performance_tick(cx);
                             repaint |= d.poll_displays(cx);
                             repaint |= d.tick_plan(cx);
                             repaint |= d.refresh_values(false);
@@ -1006,6 +1016,7 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.performance_guard(cx);
         self.sync_marks();
         if self.page != "Replace" {
             self.replacer.clear();
@@ -1033,6 +1044,9 @@ impl Desk {
             self.end_gesture();
         }
         self.obs.permission(self.page == "OBS" && !self.locked);
+        if self.page != "S3" || self.locked {
+            self.s3 = None;
+        }
         if let Some(remote) = &self.remote {
             remote.reconcile(&self.project().shows[self.selection.show]);
             remote.publish(&self.screen, self.locked || self.page == "Edit");
@@ -1296,7 +1310,11 @@ impl Desk {
                 locale::select(&lang.0, w, cx)?;
             }
             Profile(action) => self.profile_action(action, w, cx)?,
+            Performance(action) => self.performance.command(action),
             Page(p) => {
+                if p == "S3" && self.s3.is_none() && !self.locked {
+                    self.s3 = Some(s3::Panel::new(w, cx));
+                }
                 if p == "Profiles" {
                     self.open_profiles(w, cx);
                 }
