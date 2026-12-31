@@ -6,6 +6,7 @@ mod ical;
 #[path = "../indicators/planner.rs"]
 mod indicator_bridge;
 mod model;
+mod subscription;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -41,6 +42,7 @@ pub enum Action {
     Today,
     NewEvent,
     ImportCalendar,
+    Feed(subscription::Command),
     ExportCalendar,
     EditEvent(String),
     CancelEvent,
@@ -206,6 +208,7 @@ impl EventForm {
 }
 pub struct Planner {
     library: Library,
+    feeds: subscription::Feeds,
     imported: Vec<TimerSpec>,
     running: HashMap<String, Run>,
     slide_timer: Option<String>,
@@ -252,6 +255,7 @@ impl Planner {
             slide_timer: None,
             origin: Instant::now(),
             schedule: Scheduler::new(wall),
+            feeds: Default::default(),
             day: wall.date(),
             event_form: None,
             confirmation: None,
@@ -612,6 +616,7 @@ impl Desk {
         ensure!(!self.locked || !affects_output, "Unlock output first");
         let confirming = p.confirmation.take();
         match action {
+            Feed(op) => return self.feed_command(op, w, cx),
             ImportCalendar => {
                 self.import_calendar(cx);
                 return Ok(());

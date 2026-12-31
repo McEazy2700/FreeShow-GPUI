@@ -111,6 +111,8 @@ impl Desk {
         }
         let content = if self.page == "Timers" {
             self.timer_editor(width, cx)
+        } else if self.planner.feeds.opened() {
+            self.feed_panel(cx)
         } else if let Some(form) = &self.planner.event_form {
             self.event_editor(form, cx)
         } else {
@@ -357,6 +359,11 @@ impl Desk {
                         .child(button(cx, "›", Action::Month(1)))
                         .child(button(cx, "Today", Action::Today))
                         .child(button(cx, "Import .ics", Action::ImportCalendar))
+                        .child(button(
+                            cx,
+                            "Calendar feeds",
+                            Action::Feed(super::subscription::Command::Open),
+                        ))
                         .child(button(cx, "Export .ics", Action::ExportCalendar))
                         .child(space())
                         .child(

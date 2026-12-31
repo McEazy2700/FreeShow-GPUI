@@ -4,7 +4,7 @@ mod notation;
 mod render;
 #[cfg(test)]
 mod tests;
-use crate::{Cmd, Desk, Editor, Show, col, row, value};
+use crate::{Cmd, Desk, Editor, col, row, value};
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::input::Input;
@@ -209,92 +209,17 @@ impl Desk {
                     e.commit(&mut show, cx)?;
                     show.compile()?;
                 }
-                let safe = show
-                    .name()
-                    .replace(['/', '\\', ':', '?', '<', '>', '|', '*', '"'], "_");
-                let dialog = cx.prompt_for_new_path(
-                    &dirs::document_dir().unwrap_or_else(crate::home),
-                    Some(&format!("{safe}.cho")),
+                self.choose_song_export(
+                    std::sync::Arc::new(show),
+                    crate::song_export::Format::ChordPro,
+                    cx,
                 );
-                let exec = cx.background_executor().clone();
-                cx.spawn(async move |this, cx| {
-                    let result = match dialog.await {
-                        Ok(Ok(Some(mut path))) => {
-                            if path.extension().is_none() {
-                                path.set_extension("cho");
-                            }
-                            exec.spawn(async move {
-                                let text = export(&show)?;
-                                crate::show::save(&path, text.as_bytes())
-                            })
-                            .await
-                        }
-                        Ok(Err(e)) => Err(e),
-                        _ => return,
-                    };
-                    let _ = this.update(cx, |d, cx| {
-                        d.status =
-                            result.map_or_else(|e| e.to_string(), |_| "ChordPro exported".into());
-                        cx.notify();
-                    });
-                })
-                .detach();
             }
         }
         Ok(())
     }
 }
-fn export(show: &Show) -> Result<String> {
-    let clean = |s: &str| s.replace(['\r', '\n', '{', '}'], " ");
-    let mut out = format!("{{title: {}}}\n", clean(show.name()));
-    for key in [
-        "key",
-        "artist",
-        "composer",
-        "author",
-        "copyright",
-        "year",
-        "tempo",
-        "capo",
-        "CCLI",
-    ] {
-        if let Some(v) = show.data["meta"][key].as_str().filter(|s| !s.is_empty()) {
-            out.push_str(&format!("{{{key}: {}}}\n", clean(v)));
-        }
-    }
-    let mut lines = 0;
-    for cue in &show.cues {
-        let mut page = String::new();
-        for layer in cue
-            .layers
-            .iter()
-            .filter(|l| l.editable && l.image.is_none())
-        {
-            let body = notation::encode(&layer.text, layer.chords.as_deref());
-            for line in body.split('\n') {
-                if line.trim_start().starts_with(['#', '{']) {
-                    let n = line.len() - line.trim_start().len();
-                    page.push_str(&line[..n]);
-                    page.push('\\');
-                    page.push_str(&line[n..]);
-                } else {
-                    page.push_str(line);
-                }
-                page.push('\n');
-            }
-        }
-        if page.trim().is_empty() {
-            continue;
-        }
-        out.push_str(&format!("\n{{start_of_verse: {}}}\n", clean(&cue.group)));
-        out.push_str(&page);
-        out.push_str("{end_of_verse}\n");
-        lines += 1;
-        ensure!(
-            out.len() <= 4 * 1024 * 1024,
-            "ChordPro text exceeds the 4 MiB import size"
-        );
-    }
-    ensure!(lines > 0, "No lyrics or chords in this layout");
-    Ok(out)
+#[cfg(test)]
+fn export(show: &crate::Show) -> Result<String> {
+    crate::song_export::render(show, crate::song_export::Format::ChordPro)
 }

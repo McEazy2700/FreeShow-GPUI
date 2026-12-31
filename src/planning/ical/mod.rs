@@ -9,6 +9,7 @@ mod write;
 use super::{Desk, Planner, model::*};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, PathPromptOptions};
+pub(super) use read::decode;
 pub use recurrence::Series;
 use std::{collections::HashMap, path::PathBuf};
 
@@ -75,7 +76,10 @@ fn merge(library: &mut Library, events: Vec<Event>) -> (usize, usize) {
     library.events.sort_by_key(|e| e.from);
     (added, updated)
 }
-fn checked_merge(before: &Library, events: Vec<Event>) -> Result<(Library, (usize, usize))> {
+pub(super) fn checked_merge(
+    before: &Library,
+    events: Vec<Event>,
+) -> Result<(Library, (usize, usize))> {
     let mut after = before.clone();
     let counts = merge(&mut after, events);
     let current = after

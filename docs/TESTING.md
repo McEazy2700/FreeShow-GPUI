@@ -6,6 +6,9 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| Color filters | [Stills, image item and moving video](filters.jpg) from `scripts/filters.py`. Tests include unchanged source colors, dimming, grayscale, combined filters, selective inversion and advancing video. | GPU and camera color management |
+| Song exchange | [File menu](song-text.png) through a private test file chooser. Verified four formats, non-ASCII words, chord marks and omission of notes. | Third-party application versions |
+| Calendar | Moved and cancelled occurrences, reimport, named zones, all-day events, timer protection and offline feed review. | Real hosted calendars and custom time zone definitions |
 | Local settings | [Live performance graphs](performance.png) and [manual backup fields](backups.png). `scripts/settings.py` clicks to pause and checks the width of all seven fields in a fresh profile. | High DPI and long translated labels |
 | S3 exchange | Signing examples, conditional writes, loopback requests, simulated responses, ZIP checks and migration review. | Live provider, permissions, outages and address compatibility |
 | [Context menus](context-menu.png) | `scripts/context_menu.py` verifies right-click selection on X11. `operator_windows` tests dismissal, confirmation, edits, linked child copies and retention of the live frame. | Stylus, touch and extra mouse buttons |

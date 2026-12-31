@@ -1689,6 +1689,7 @@ impl Render for Desk {
                         ("Organize shows and projects…", Page("Organize")),
                         ("Import shows folder…", Open("Folder")),
                         ("Export show…", Save(false)),
+                        ("Export song text  ›", Menu("Song text")),
                         ("Export OpenLyrics…", ExportLyrics),
                         ("Export SongBeamer…", ExportSongBeamer),
                         ("Export PowerPoint…", ExportPowerPoint),
@@ -1700,6 +1701,28 @@ impl Render for Desk {
                         ("Show text handout (PDF)…", Handout(false)),
                         ("Project text handout (PDF)…", Handout(true)),
                         ("Quit", Quit),
+                    ],
+                ),
+                "Song text" => (
+                    0.,
+                    vec![
+                        ("‹  File", Menu("File")),
+                        (
+                            "Plain lyrics (.txt)…",
+                            ExportSong(song_export::Format::Lyrics),
+                        ),
+                        (
+                            "Text with chords (.txt)…",
+                            ExportSong(song_export::Format::Text),
+                        ),
+                        (
+                            "ChordPro (.cho)…",
+                            ExportSong(song_export::Format::ChordPro),
+                        ),
+                        (
+                            "OpenSong (.xml)…",
+                            ExportSong(song_export::Format::OpenSong),
+                        ),
                     ],
                 ),
                 "Edit" if self.marks.active() => (42., self.selection_menu()),

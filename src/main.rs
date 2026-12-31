@@ -61,6 +61,7 @@ mod session;
 mod shapes;
 mod shortcuts;
 mod show;
+mod song_export;
 mod stage;
 mod styles;
 mod symbols;
@@ -311,6 +312,7 @@ enum Cmd {
     Save(bool),
     ExportProject,
     ExportLyrics,
+    ExportSong(song_export::Format),
     ExportSongBeamer,
     ExportPowerPoint,
     ExportPacked,
@@ -1044,6 +1046,7 @@ impl Desk {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
+        self.calendar_feed_guard();
         self.weather_guard();
         self.guard_boxes();
         self.sync_marks();
@@ -1296,6 +1299,7 @@ impl Desk {
                     | Save(_)
                     | ExportProject
                     | ExportLyrics
+                    | ExportSong(_)
                     | ExportSongBeamer
                     | ExportPowerPoint
                     | ExportPacked
@@ -1561,6 +1565,9 @@ impl Desk {
             ExportPacked => self.export_packed(cx)?,
             Handout(all) => self.export_handout(all, cx)?,
             ExportLyrics => self.export_lyrics(cx)?,
+            ExportSong(kind) => {
+                self.choose_song_export(self.project().shows[self.selection.show].clone(), kind, cx)
+            }
             ExportSongBeamer => self.export_songbeamer(cx)?,
             ExportPowerPoint => self.export_powerpoint(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
