@@ -243,7 +243,11 @@ impl Screen {
         if !self.hide_bg {
             if let Some(frame) = self.motion.as_ref() {
                 view = view.child(motion_background(frame.clone(), canvas));
-            } else if old.bg == new.bg && old.image == new.image && !self.was_hidden[1] {
+            } else if old.bg == new.bg
+                && old.image == new.image
+                && old.adjustment == new.adjustment
+                && !self.was_hidden[1]
+            {
                 view = view.child(background(new, w, canvas));
             } else {
                 let (out, incoming) = change.media.poses(ms);
@@ -544,14 +548,13 @@ fn motion_background(frame: Arc<RenderImage>, canvas: OutputCanvas) -> impl Into
         .object_fit(canvas.fit.mode())
 }
 fn background(c: &Cue, w: f32, canvas: OutputCanvas) -> Div {
-    let mut view = plane(w, canvas).bg(rgb(color(&c.bg, 0)));
-    let image = c.image.as_ref().map(|p| img(p.clone())).or_else(|| {
-        (c.bg == "night").then(|| {
-            img(ImageSource::Resource(Resource::Embedded(
-                "night.jpg".into(),
-            )))
-        })
-    });
+    let mut view = plane(w, canvas).bg(rgb(crate::filters::solid(c)));
+    let image = c
+        .image
+        .clone()
+        .map(Resource::from)
+        .or_else(|| (c.bg == "night").then(|| Resource::Embedded("night.jpg".into())))
+        .map(|source| img(crate::filters::still(source, c.adjustment.as_ref())));
     if let Some(im) = image {
         view = view
             .child(
@@ -651,7 +654,14 @@ fn items_with_camera(
             if let Some(path) = &layer.image {
                 if !hide_bg {
                     view = view.child(
-                        container.child(img(path.clone()).size_full().object_fit(layer.fit.mode())),
+                        container.child(
+                            img(crate::filters::still(
+                                path.clone().into(),
+                                layer.adjustment.as_ref(),
+                            ))
+                            .size_full()
+                            .object_fit(layer.fit.mode()),
+                        ),
                     );
                 }
                 continue;

@@ -20,6 +20,7 @@ mod displays;
 mod drawing;
 mod dynamic;
 mod effects;
+mod filters;
 mod formats;
 mod formatting;
 mod handout;
@@ -331,6 +332,7 @@ enum Cmd {
     Caption(captions::Change),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
+    Filter(filters::Change),
     CameraBox(camera_item::Action),
     Widget(&'static str),
     Metro(metronome::Action),
@@ -841,8 +843,12 @@ impl Desk {
                         } else {
                             120
                         };
-                        if let Some(decoder) = &d.decoder {
-                            match decoder.poll() {
+                        if let Some(decoder) = &mut d.decoder {
+                            let filter = d
+                                .linked_motion
+                                .as_ref()
+                                .and_then(|_| d.screen.current.as_ref()?.adjustment.as_ref());
+                            match decoder.program_frame(filter) {
                                 Ok(Some(frame)) => {
                                     d.screen.motion = Some(frame);
                                     frame_ready = true;
@@ -1257,6 +1263,7 @@ impl Desk {
                     | Visualizer(_)
                     | Caption(_)
                     | Chart(_, _)
+                    | Filter(_)
                     | CameraBox(_)
                     | Widget(_)
                     | MetroCue(_)
@@ -1861,6 +1868,7 @@ impl Desk {
                         }
                         .into();
                     }
+                    Filter(change) => filters::adjust(&mut s, c, change)?,
                     CameraBox(action) => {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()

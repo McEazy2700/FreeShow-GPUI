@@ -61,6 +61,7 @@ pub struct Layer {
     pub panel: Option<Arc<crate::decoration::Panel>>,
     pub fit: crate::decoration::Fit,
     pub camera: Option<Arc<crate::camera_item::Plate>>,
+    pub adjustment: Option<Arc<crate::filters::Plan>>,
     pub click_reveal: bool,
     pub line_reveal: bool,
     pub rich: crate::rich::Rich,
@@ -133,6 +134,11 @@ impl Layer {
             },
             widget: crate::widget::Widget::read(source),
             camera: crate::camera_item::Plate::read(source),
+            adjustment: if !input && source["src"].is_string() {
+                crate::filters::Plan::media(source)
+            } else {
+                None
+            },
             editable: !input
                 && source["lines"].is_array()
                 && !matches!(
@@ -210,6 +216,7 @@ pub struct Cue {
     pub layers: Arc<Vec<Layer>>,
     pub image: Option<PathBuf>,
     pub motion: Option<Arc<crate::actions::Motion>>,
+    pub adjustment: Option<Arc<crate::filters::Plan>>,
     pub disabled: bool,
     pub delay: u64,
 }
@@ -321,6 +328,7 @@ impl Show {
         }
         let mut image = None;
         let mut motion = None;
+        let mut media_filter: Option<Arc<crate::filters::Plan>> = None;
         for (index, entry) in order.iter().enumerate() {
             let key = entry["id"].as_str().context("Invalid slide reference")?;
             let bare = entry.as_object().is_some_and(|o| o.len() == 1);
@@ -331,6 +339,7 @@ impl Show {
                     index,
                     image: image.clone(),
                     motion: motion.clone(),
+                    adjustment: media_filter.clone(),
                     id: source.id.clone(),
                     group: source.group.clone(),
                     accent: source.accent,
@@ -444,7 +453,7 @@ impl Show {
                     )
                 };
                 let disabled = opts["disabled"] == true || entry["disabled"] == true;
-                let prior = disabled.then(|| (image.clone(), motion.clone()));
+                let prior = disabled.then(|| (image.clone(), motion.clone(), media_filter.clone()));
                 let mut transient = false;
                 if let Some(key) = opts["background"].as_str() {
                     let media = &data["media"][key];
@@ -459,11 +468,17 @@ impl Show {
                     if motion.is_some() {
                         image = None;
                     }
+                    media_filter = if image.is_some() || motion.is_some() {
+                        crate::filters::Plan::media(media)
+                    } else {
+                        None
+                    };
                     transient = media["loop"] == false || media["videoType"] == "foreground";
                 }
                 if crate::actions::has(opts, "clear_background", "clearBackground") {
                     image = None;
                     motion = None;
+                    media_filter = None;
                 }
                 let bg = opts["color"]
                     .as_str()
@@ -483,14 +498,19 @@ impl Show {
                     layers,
                     image: image.clone(),
                     motion: motion.clone(),
+                    adjustment: crate::filters::Plan::combine(
+                        media_filter.as_ref(),
+                        string(&opts["filter"]),
+                    ),
                     disabled,
                     delay: opts["nextTimer"].as_u64().unwrap_or(0),
                 }));
                 if let Some(prior) = prior {
-                    (image, motion) = prior;
+                    (image, motion, media_filter) = prior;
                 } else if transient {
                     image = None;
                     motion = None;
+                    media_filter = None;
                 }
             }
         }

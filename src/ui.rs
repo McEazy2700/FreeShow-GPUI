@@ -758,6 +758,7 @@ impl Desk {
                             },
                         ),
                     )
+                    .child(self.filter_controls(cx))
                     .child(title("Auto-advance (seconds)"))
                     .child(input(&e.seconds))
                     .children(e.transitions.iter().enumerate().map(|(i, t)| {
