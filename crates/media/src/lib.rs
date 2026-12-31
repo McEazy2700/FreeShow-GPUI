@@ -1,5 +1,6 @@
 //! In-process media playback. Each player owns a platform session on a worker
 //! thread. A slow UI can skip frames but can never build up a queue of them.
+pub mod broadcast;
 pub mod camera;
 mod output;
 use anyhow::{Context, Result, ensure};
