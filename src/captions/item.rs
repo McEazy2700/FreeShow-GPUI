@@ -180,9 +180,17 @@ impl RenderOnce for Label {
         let mut run = self.item.run.clone();
         run.len = label.len();
         let n = self.item.fit(w, &text, &label, &run, self.size) * self.scale;
+        // GPUI's StyledText paints the glyph run only. Paint a separate
+        // line box so even a translucent backdrop is composited just once.
+        let empty = match self.item.align {
+            TextAlign::Left => empty.items_start(),
+            TextAlign::Center => empty.items_center(),
+            TextAlign::Right => empty.items_end(),
+        };
         empty.child(
             div()
-                .w_full()
+                .max_w_full()
+                .when_some(run.background_color.take(), |v, color| v.bg(color))
                 .text_align(self.item.align)
                 .text_size(px(n.max(0.1)))
                 .line_height(px((n * 1.22).max(0.1)))

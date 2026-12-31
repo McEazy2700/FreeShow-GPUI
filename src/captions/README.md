@@ -49,3 +49,10 @@ Run `cargo test captions::tests` for parser, timing and editing tests. The
 ignored operator window test also exercises draft isolation, sending, lock,
 stopping, unarmed subtitles and cue copying. Run desktop tests only inside
 a private Xvfb display because they generate real keyboard and mouse events.
+
+For the native rendering regression test, use the same temporary profile
+and 1600×900 private Xvfb environment as `scripts/desktop-test.sh`. Run
+`/usr/bin/python3 src/captions/desktop.py OUTPUT_DIR target/debug/freeshow-gpui`.
+It types into the draft, checks the audience rendering with OCR and color
+samples, erases the draft while the caption is live, and compares every
+pixel before sending and after stopping.
