@@ -1,14 +1,18 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod actions;
 mod controller;
+mod formatting;
 mod library;
 #[cfg(test)]
 mod operator;
 mod project;
 mod remote;
+mod rich;
 mod screen;
 mod session;
 mod show;
 mod text;
+mod transition;
 mod ui;
 mod video;
 use anyhow::{Result, ensure};
@@ -199,6 +203,7 @@ enum Cmd {
     AddBox,
     RemoveBox,
     Position(&'static str),
+    TransitionEdit(bool, &'static str),
     Color(u32),
     Format(&'static str),
     Template(&'static str),
@@ -242,6 +247,8 @@ struct Editor {
     notes: Field,
     author: Field,
     seconds: Field,
+    transitions: [transition::Transition; 2],
+    transition_changed: [bool; 2],
     cue: Cue,
     style: Layer,
     _listener: Subscription,
@@ -276,6 +283,8 @@ impl Editor {
             _listener: listener,
             notes: field(&c.notes, "Speaker notes", 2, w, cx),
             author: field(string(&s.data["meta"]["author"]), "Author", 1, w, cx),
+            transitions: s.transitions(c),
+            transition_changed: [false; 2],
             seconds: field(&c.delay.to_string(), "Seconds", 1, w, cx),
             cue: c.clone(),
             style,
@@ -284,6 +293,7 @@ impl Editor {
     }
     fn changed(&self, show: &Show, cx: &App) -> bool {
         self.styled
+            || self.transition_changed.contains(&true)
             || value(&self.body, cx) != self.style.text
             || value(&self.title, cx) != show.name()
             || value(&self.notes, cx) != self.cue.notes
@@ -316,6 +326,37 @@ impl Editor {
         } else {
             entry
         };
+        for (i, key) in ["transition", "mediaTransition"].iter().enumerate() {
+            if self.transition_changed[i] {
+                let data = &mut opt[*key];
+                if !data.is_object() {
+                    *data = json!({});
+                }
+                let section = if data["between"].is_object() {
+                    "between"
+                } else if data["in"].is_object() {
+                    "in"
+                } else {
+                    ""
+                };
+                let target = if section.is_empty() {
+                    data
+                } else {
+                    &mut data[section]
+                };
+                let t = self.transitions[i];
+                target["type"] = json!(t.kind);
+                target["duration"] = json!(t.duration);
+                target["easing"] = json!(t.easing);
+                target["fadeInOffset"] = json!(t.offset);
+                if t.kind == "slide" {
+                    if !target["custom"].is_object() {
+                        target["custom"] = json!({});
+                    }
+                    target["custom"]["direction"] = json!(t.direction);
+                }
+            }
+        }
         if seconds != c.delay {
             opt["nextTimer"] = json!(seconds);
         }
@@ -329,6 +370,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    fonts: Arc<WindowTextSystem>,
     selection: Selection,
     undo: Vec<Selection>,
     redo: Vec<Selection>,
@@ -358,6 +400,8 @@ struct Desk {
     player: Player,
     writer: session::Writer,
     decoder: Option<video::Decoder>,
+    linked_motion: Option<Arc<actions::Motion>>,
+    advance_on_end: bool,
     remote: Option<remote::Remote>,
 }
 impl Desk {
@@ -382,6 +426,7 @@ impl Desk {
         screen.take(init, 0);
         screen.advance = None;
         let mut d = Self {
+            fonts: w.text_system().clone(),
             editor,
             focus,
             status,
@@ -415,6 +460,8 @@ impl Desk {
             player: Player::default(),
             writer: session::Writer::new(path),
             decoder: None,
+            linked_motion: None,
+            advance_on_end: false,
             remote: None,
         };
         d.display = cx
@@ -447,15 +494,22 @@ impl Desk {
                                 }
                             }
                         }
+                        let mut ended = d.decoder.as_ref().is_some_and(|v| v.0.status().ended);
                         if let Some(player) = &d.player.0 {
                             if let Err(err) = player.poll() {
                                 d.status = err.to_string();
                                 d.player.stop();
                                 repaint = true;
                             } else if player.status().ended {
+                                ended = true;
                                 d.player.stop();
                                 repaint = true;
                             }
+                        }
+                        if ended && d.advance_on_end && !d.locked && d.page != "Edit" {
+                            d.advance_on_end = false;
+                            d.step(1, cx);
+                            repaint = true;
                         }
                         while let Some(action) =
                             d.remote.as_ref().and_then(|r| r.rx.try_recv().ok())
@@ -464,11 +518,12 @@ impl Desk {
                                 continue;
                             }
                             match action {
-                                remote::Action::Previous => d.step(-1),
-                                remote::Action::Next => d.step(1),
+                                remote::Action::Previous => d.step(-1, cx),
+                                remote::Action::Next => d.step(1, cx),
                                 remote::Action::Clear => {
                                     d.stop_motion(cx);
                                     d.screen = Screen::default();
+                                    d.advance_on_end = false;
                                     d.player.stop();
                                 }
                             }
@@ -476,7 +531,7 @@ impl Desk {
                         }
                         if !d.locked && d.screen.advance.is_some_and(|at| Instant::now() >= at) {
                             d.screen.advance = None;
-                            d.step(1);
+                            d.step(1, cx);
                             repaint = true;
                         }
                         if last_tick.elapsed() >= Duration::from_millis(960) {
@@ -529,6 +584,7 @@ impl Desk {
         self.selection.show = self.selection.show.min(self.project().shows.len() - 1);
         self.selection.cue = self.selection.cue.min(self.show().cues.len() - 1);
         self.screen.advance = None;
+        self.advance_on_end = false;
         if let Some((key, n)) = &mut self.screen.position
             && let Some(current) = &self.screen.current
         {
@@ -561,6 +617,7 @@ impl Desk {
     }
     fn stop_motion(&mut self, cx: &mut Context<Self>) {
         self.decoder = None;
+        self.linked_motion = None;
         if let Some(old) = self.screen.motion.take() {
             cx.defer(move |cx| cx.drop_image(old, None));
         }
@@ -583,7 +640,7 @@ impl Desk {
         }
         cx.notify();
     }
-    fn take(&mut self, n: usize) {
+    fn take(&mut self, n: usize, cx: &mut Context<Self>) {
         if self.locked {
             self.status = "Output is locked".into();
             return;
@@ -591,13 +648,60 @@ impl Desk {
         if let Some(c) = self.show().cues.get(n)
             && !c.disabled
         {
+            let a = actions::Actions::read(self.show(), c);
+            let linked = c.motion.clone();
+            let new_background = self.show().options(c)["background"].is_string();
+            self.advance_on_end = a.next_after_media;
+            if a.clear_audio {
+                self.player.stop();
+            }
+            if a.clear_overlays {
+                self.screen.overlay.clear();
+            }
+            if a.stop_timers {
+                self.screen.timer = None;
+            }
+            if let Some(p) = a.audio
+                && let Err(e) = self.player.play(&p)
+            {
+                self.status = e.to_string();
+            }
+            if a.clear_background
+                || self.linked_motion != linked
+                || (linked.is_none() && new_background)
+            {
+                self.stop_motion(cx);
+                if let Some(media) = linked {
+                    let start = || -> Result<_> {
+                        let decoder = video::Decoder::start(&media.path)?;
+                        decoder
+                            .0
+                            .control(freeshow_media::Control::Mute(media.muted))?;
+                        decoder.0.control(freeshow_media::Control::Repeat(
+                            media.repeat && !a.next_after_media,
+                        ))?;
+                        Ok(decoder)
+                    };
+                    match start() {
+                        Ok(decoder) => {
+                            self.decoder = Some(decoder);
+                            self.linked_motion = Some(media);
+                        }
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+            } else if a.next_after_media
+                && let Some(decoder) = &self.decoder
+            {
+                let _ = decoder.0.control(freeshow_media::Control::Repeat(false));
+            }
             self.selection.cue = n;
             self.screen
                 .take(&self.selection.project.shows[self.selection.show], n);
             self.reveal();
         }
     }
-    fn step(&mut self, delta: i32) {
+    fn step(&mut self, delta: i32, cx: &mut Context<Self>) {
         let len = self.show().cues.len() as i32;
         let mut index = self.selection.cue as i32;
         if delta.abs() > 1 && delta.abs() != 99 {
@@ -630,7 +734,7 @@ impl Desk {
                 break;
             }
             if !self.show().cues[index as usize].disabled {
-                self.take(index as usize);
+                self.take(index as usize, cx);
                 break;
             }
         }
@@ -744,6 +848,7 @@ impl Desk {
             Page(p) => {
                 if p == "Edit" {
                     self.screen.advance = None;
+                    self.advance_on_end = false;
                     self.reset_editor(w, cx);
                 }
                 self.page = p;
@@ -787,6 +892,7 @@ impl Desk {
             }
             Select(i) => {
                 self.screen.advance = None;
+                self.advance_on_end = false;
                 self.selection.show = i;
                 self.selection.cue = 0;
                 self.page = "Show";
@@ -798,7 +904,7 @@ impl Desk {
                     self.selection.cue = n;
                     self.reset_editor(w, cx);
                 } else {
-                    self.take(n)
+                    self.take(n, cx)
                 }
             }
             Move(delta) => {
@@ -814,7 +920,7 @@ impl Desk {
                             .min(last),
                     };
                 } else {
-                    self.step(delta);
+                    self.step(delta, cx);
                 }
                 if self.page == "Edit" {
                     self.reset_editor(w, cx);
@@ -827,11 +933,13 @@ impl Desk {
                 "Timer" => {
                     self.screen.timer = None;
                     self.screen.advance = None;
+                    self.advance_on_end = false;
                 }
                 "Audio" => self.player.stop(),
                 _ => {
                     self.stop_motion(cx);
                     self.screen = Screen::default();
+                    self.advance_on_end = false;
                     self.player.stop();
                 }
             },
@@ -912,6 +1020,34 @@ impl Desk {
                     .collect();
             }
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
+            TransitionEdit(media, field) => {
+                use transition::{DIRECTIONS, EASINGS, KINDS, cycle};
+                let i = media as usize;
+                self.editor.transition_changed[i] = true;
+                let t = &mut self.editor.transitions[i];
+                match field {
+                    "type" => {
+                        t.kind = cycle(&KINDS, t.kind);
+                        if t.kind == "crossfade" {
+                            t.offset = 0;
+                        }
+                        if t.kind != "none" && t.duration == 0 {
+                            t.duration = 500;
+                        }
+                    }
+                    "faster" => t.duration = t.duration.saturating_sub(100),
+                    "slower" => t.duration = (t.duration + 100).min(60000),
+                    "direction" => t.direction = cycle(&DIRECTIONS, t.direction),
+                    "offset" => {
+                        t.offset = if t.offset >= 100 {
+                            0
+                        } else {
+                            (t.offset + 10).min(100)
+                        }
+                    }
+                    _ => t.easing = cycle(&EASINGS, t.easing),
+                }
+            }
             Position(region) => {
                 self.editor.styled = true;
                 self.editor.style.bounds = match region {

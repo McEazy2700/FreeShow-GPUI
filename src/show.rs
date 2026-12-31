@@ -18,7 +18,7 @@ fn array(v: &V) -> &[V] {
 pub fn string(v: &V) -> &str {
     v.as_str().unwrap_or("")
 }
-fn css<'a>(style: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn css<'a>(style: &'a str, key: &str) -> Option<&'a str> {
     style
         .split(';')
         .filter_map(|s| s.split_once(':'))
@@ -52,6 +52,7 @@ pub fn group_color(group: &str) -> u32 {
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
+    pub rich: crate::rich::Rich,
     pub item: usize,
     pub text: String,
     pub fg: u32,
@@ -71,7 +72,7 @@ pub fn local_file(path: &Path) -> bool {
     !path.starts_with(['\\', '/']) || !path[1..].starts_with(['\\', '/'])
 }
 impl Layer {
-    fn read(item: usize, source: &V) -> Self {
+    pub(crate) fn read(item: usize, source: &V) -> Self {
         let box_style = string(&source["style"]);
         let first = &source["lines"][0];
         let style = string(&first["text"][0]["style"]);
@@ -101,7 +102,8 @@ impl Layer {
             bound("width", 1820., 1920.).max(1.),
             bound("height", 904., 1080.).max(1.),
         ];
-        Self {
+        let mut layer = Self {
+            rich: Default::default(),
             item,
             text: text_of(source),
             fg: color(attr("color").unwrap_or(""), 0xffffff),
@@ -123,7 +125,9 @@ impl Layer {
             image: source["src"].as_str().map(PathBuf::from).filter(|p| {
                 local_file(p) && matches!(ext(p).as_str(), "png" | "jpeg" | "jpg" | "gif" | "webp")
             }),
-        }
+        };
+        layer.rich = crate::rich::Rich::parse(&layer, source);
+        layer
     }
     pub fn blank(item: usize) -> Self {
         Self::read(item, &make_item(""))
@@ -141,6 +145,7 @@ pub struct Cue {
     pub bg: String,
     pub layers: Arc<Vec<Layer>>,
     pub image: Option<PathBuf>,
+    pub motion: Option<Arc<crate::actions::Motion>>,
     pub disabled: bool,
     pub delay: u64,
 }
@@ -181,6 +186,22 @@ impl Show {
     }
     pub fn layout(&self) -> &str {
         string(&self.data["settings"]["activeLayout"])
+    }
+    pub fn options(&self, c: &Cue) -> &V {
+        let slide = &self.data["layouts"][self.layout()]["slides"][c.index];
+        if c.child {
+            &slide["children"][&c.id]
+        } else {
+            slide
+        }
+    }
+    pub fn transitions(&self, c: &Cue) -> [crate::transition::Transition; 2] {
+        use crate::transition::Transition;
+        let options = self.options(c);
+        [
+            Transition::read(&options["transition"], false),
+            Transition::read(&options["mediaTransition"], true),
+        ]
     }
     pub fn order(&mut self) -> &mut Vec<V> {
         let layout = self.layout().to_owned();
@@ -232,6 +253,7 @@ impl Show {
             );
         }
         let mut image = None;
+        let mut motion = None;
         for (index, entry) in order.iter().enumerate() {
             let key = entry["id"].as_str().context("Invalid slide reference")?;
             let parent = &data["slides"][key];
@@ -285,18 +307,33 @@ impl Show {
                         .join("\n");
                     (Arc::new(layers), text)
                 };
-                if let Some(bg) = opts["background"].as_str() {
-                    image = data["media"][bg]["path"]
+                let disabled = opts["disabled"] == true || entry["disabled"] == true;
+                let prior = (image.clone(), motion.clone());
+                let mut transient = false;
+                if let Some(key) = opts["background"].as_str() {
+                    let media = &data["media"][key];
+                    image = media["path"]
                         .as_str()
+                        .or(media["id"].as_str())
                         .map(PathBuf::from)
                         .filter(|p| local_file(p));
+                    motion = image
+                        .as_deref()
+                        .and_then(|p| crate::actions::Motion::read(media, p));
+                    if motion.is_some() {
+                        image = None;
+                    }
+                    transient = media["loop"] == false || media["videoType"] == "foreground";
+                }
+                if crate::actions::has(opts, "clear_background", "clearBackground") {
+                    image = None;
+                    motion = None;
                 }
                 let bg = opts["color"]
                     .as_str()
                     .or(slide["settings"]["color"].as_str())
                     .or(data["gpuiBackground"].as_str())
                     .unwrap_or("#000000");
-                let disabled = opts["disabled"] == true || entry["disabled"] == true;
                 ensure!(cues.len() < 20000, "Too many slide references");
                 cues.push(Arc::new(Cue {
                     id: k.into(),
@@ -309,9 +346,16 @@ impl Show {
                     bg: bg.into(),
                     layers,
                     image: image.clone(),
+                    motion: motion.clone(),
                     disabled,
                     delay: opts["nextTimer"].as_u64().unwrap_or(0),
                 }));
+                if disabled {
+                    (image, motion) = prior;
+                } else if transient {
+                    image = None;
+                    motion = None;
+                }
             }
         }
         ensure!(!cues.is_empty(), "Empty layout");
@@ -356,48 +400,7 @@ impl Show {
         }
         let item = items.get_mut(layer.item).context("Missing text box")?;
         ensure!(item["lines"].is_array(), "Select a text box");
-        if text_of(item) != *text || styled {
-            let mut style = string(&item["lines"][0]["text"][0]["style"]).to_string();
-            if styled {
-                let keep = style
-                    .split(';')
-                    .filter(|f| {
-                        !matches!(
-                            f.split(':').next().unwrap_or("").trim(),
-                            "color" | "font-size" | "font-weight" | "font-style"
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(";");
-                style = format!(
-                    "font-size:{}px;color:#{:06x};font-weight:{};font-style:{};{}",
-                    layer.size,
-                    layer.fg,
-                    if layer.bold { "bold" } else { "normal" },
-                    if layer.italic { "italic" } else { "normal" },
-                    keep
-                );
-                item["align"] = json!(format!(
-                    "align-items:{};justify-content:center;text-align:{};",
-                    layer.vertical, layer.align
-                ));
-                let [x, y, w, h] = layer.bounds;
-                let old = string(&item["style"])
-                    .split(';')
-                    .filter(|f| {
-                        !matches!(
-                            f.split(':').next().unwrap_or("").trim(),
-                            "left" | "top" | "width" | "height"
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(";");
-                item["style"] = json!(format!(
-                    "left:{x}px;top:{y}px;width:{w}px;height:{h}px;{old}"
-                ));
-            }
-            item["lines"] = lines(text, &style);
-        }
+        crate::formatting::update(item, layer, styled);
         Ok(())
     }
     pub fn parse(raw: &str) -> Result<Self> {

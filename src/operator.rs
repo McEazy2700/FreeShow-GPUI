@@ -29,6 +29,13 @@ fn operator_windows() {
     let repeated = show.order()[1].clone();
     show.order().push(repeated);
     let id = show.cues[1].id.clone();
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/motion.mp4");
+    show.data["media"]["clip"] = json!({"path":clip,"loop":false,"muted":true});
+    show.order()[3]["background"] = json!("clip");
+    show.order()[3]["actions"] = json!({"nextAfterMedia":true,"clearOverlays":true});
+    show.order()[1]["transition"] =
+        json!({"type":"slide","duration":250,"custom":{"direction":"right_left"}});
+
     show.data["slides"][&id]["notes"] = json!("Private stage note");
     save(&path, &show.export().unwrap()).unwrap();
     let done = Arc::new(AtomicBool::new(false));
@@ -47,6 +54,13 @@ fn operator_windows() {
                 let advance = handle
                     .update(cx, |_, w, cx| {
                         if step == 0 && desk.read(cx).show().name() != "Rehearsal" {
+                            return false;
+                        }
+                        if step == 18 && desk.read(cx).screen.motion.is_none() {
+                            assert!(desk.read(cx).decoder.is_some(), "{}", desk.read(cx).status);
+                            return false;
+                        }
+                        if step == 19 && desk.read(cx).selection.cue != 4 {
                             return false;
                         }
                         eprintln!("Operator step {step}");
@@ -88,6 +102,8 @@ fn operator_windows() {
                                     d.handle(Page("Edit"), w, cx);
                                 }
                                 10 => {
+                                    assert_eq!(d.editor.transitions[0].kind, "slide");
+                                    d.handle(TransitionEdit(false, "direction"), w, cx);
                                     d.editor.body.update(cx, |f, cx| {
                                         f.set_value("Updated\nline two", w, cx)
                                     });
@@ -134,13 +150,31 @@ fn operator_windows() {
                                     assert_eq!(saved.cues[1].text, "Updated\nline two");
                                     assert_eq!(saved.cues[4].text, saved.cues[1].text);
                                     assert_eq!(saved.cues[1].notes, "Private stage note");
-                                    d.handle(ToggleOutput(true), w, cx);
+                                    assert_eq!(
+                                        saved.transitions(&saved.cues[1])[0].direction,
+                                        "bottom_top"
+                                    );
+                                    d.handle(Overlay(0), w, cx);
+                                    d.handle(Take(3), w, cx);
+                                    assert!(d.screen.overlay.is_empty());
                                 }
                                 18 => {
+                                    let out = d.outputs[0].unwrap().read(cx).unwrap();
+                                    assert!(out.scene.motion.is_some());
+                                }
+                                19 => {
+                                    assert_eq!(
+                                        d.screen.current.as_ref().unwrap().text,
+                                        "Updated\nline two"
+                                    );
+                                    assert!(d.decoder.is_none() && d.screen.motion.is_none());
+                                    d.handle(ToggleOutput(true), w, cx);
+                                }
+                                20 => {
                                     d.handle(ToggleOutput(false), w, cx);
                                     assert!(d.outputs.iter().all(Option::is_none));
                                 }
-                                19 => {
+                                21 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -150,7 +184,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 19 {
+                if step == 21 {
                     break;
                 }
                 if advance {

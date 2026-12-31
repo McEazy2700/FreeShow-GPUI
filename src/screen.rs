@@ -1,4 +1,5 @@
 use super::*;
+use crate::transition::{Pose, Take as Change};
 use std::time::Instant;
 
 // The preview and two output windows share a drawing. Appending a point
@@ -6,6 +7,10 @@ use std::time::Instant;
 type Stroke = (u32, Arc<Vec<(f32, f32)>>);
 #[derive(Clone, Default)]
 pub struct Screen {
+    stage_labels: Arc<std::sync::OnceLock<[Layer; 3]>>,
+    previous: Option<Arc<Cue>>,
+    change: Option<Change>,
+    was_hidden: [bool; 2],
     pub motion: Option<Arc<RenderImage>>,
     pub current: Option<Arc<Cue>>,
     pub next: Option<Arc<Cue>>,
@@ -19,7 +24,24 @@ pub struct Screen {
 }
 impl Screen {
     pub fn take(&mut self, s: &Show, index: usize) {
-        self.current = Some(s.cues[index].clone());
+        self.stage_labels = Default::default();
+        let next = &s.cues[index];
+        let same = self
+            .position
+            .as_ref()
+            .is_some_and(|(key, i)| key == &s.key && *i == index)
+            && self.current.as_ref().is_some_and(|c| c.id == next.id);
+        self.previous = self.current.take().filter(|_| !same);
+        self.was_hidden = [self.hide_text, self.hide_bg];
+        self.change = self.previous.as_ref().map(|_| {
+            let [text, media] = s.transitions(next);
+            Change {
+                start: Instant::now(),
+                text,
+                media,
+            }
+        });
+        self.current = Some(next.clone());
         self.next = s.cues.iter().skip(index + 1).find(|c| !c.disabled).cloned();
         self.position = Some((s.key.clone(), index));
         self.hide_text = false;
@@ -40,14 +62,71 @@ impl Screen {
             })
             .unwrap_or_default()
     }
-    pub fn frame(&self, w: f32) -> Div {
-        let mut d = render_slide(
-            self.current.as_deref(),
-            w,
-            self.hide_text,
-            self.hide_bg,
-            self.motion.clone(),
-        );
+    pub fn animate(&self, w: &Window) {
+        if self.change.is_some_and(Change::active) {
+            w.request_animation_frame();
+        }
+    }
+    fn compose(&self, w: f32, fonts: &WindowTextSystem) -> Div {
+        let Some((change, old, new)) = self
+            .change
+            .filter(|c| c.active())
+            .and_then(|c| Some((c, self.previous.as_deref()?, self.current.as_deref()?)))
+        else {
+            return render_slide(
+                self.current.as_deref(),
+                w,
+                self.hide_text,
+                self.hide_bg,
+                self.motion.clone(),
+                fonts,
+            );
+        };
+        let ms = change.elapsed();
+        let mut view = frame_base(w);
+        if !self.hide_bg {
+            if let Some(frame) = self.motion.as_ref() {
+                view = view.child(motion_background(frame.clone()));
+            } else if old.bg == new.bg && old.image == new.image && !self.was_hidden[1] {
+                view = view.child(background(new, w));
+            } else {
+                let (out, incoming) = change.media.poses(ms);
+                if let Some(mut pose) = out
+                    && !self.was_hidden[1]
+                {
+                    // Draw a dissolve over the opaque outgoing background, avoiding a dip to black.
+                    if matches!(change.media.kind, "fade" | "crossfade") && change.media.offset == 0
+                    {
+                        pose.opacity = 1.;
+                    }
+                    view = view.child(place(w, pose, |size| background(old, size)));
+                }
+                if let Some(pose) = incoming {
+                    view = view.child(place(w, pose, |size| background(new, size)));
+                }
+            }
+        }
+        let (out, incoming) = change.text.poses(ms);
+        if let Some(pose) = out {
+            view = view.child(place(w, pose, |size| {
+                items(
+                    old,
+                    size,
+                    self.hide_text || self.was_hidden[0],
+                    self.hide_bg || self.was_hidden[1],
+                    fonts,
+                )
+            }));
+        }
+        if let Some(pose) = incoming {
+            view = view.child(place(w, pose, |size| {
+                items(new, size, self.hide_text, self.hide_bg, fonts)
+            }));
+        }
+        view
+    }
+    pub fn frame(&self, w: f32, fonts: &WindowTextSystem) -> Div {
+        let mut d = self.compose(w, fonts);
         if !self.overlay.is_empty() {
             d = d.child(
                 div()
@@ -105,7 +184,44 @@ impl Screen {
         }
         d
     }
-    pub fn stage(&self, w: f32) -> Div {
+    fn labels(&self) -> &[Layer; 3] {
+        self.stage_labels.get_or_init(|| {
+            let build = |text: String, fg: u32, height: f32, size: f32| {
+                let mut l = Layer::blank(0);
+                l.text = text;
+                l.bold = false;
+                l.fg = fg;
+                l.size = size;
+                l.bounds = [0., 0., 1820., height];
+                l.rich = crate::rich::Rich::plain(&l);
+                l
+            };
+            let current = self.current.as_deref();
+            let next = self.next.as_deref();
+            [
+                build(
+                    current.map(|c| c.text.clone()).unwrap_or_default(),
+                    0xfefefe,
+                    452.,
+                    101.,
+                ),
+                build(
+                    current.map(|c| c.notes.clone()).unwrap_or_default(),
+                    0xffdc88,
+                    116.,
+                    42.,
+                ),
+                build(
+                    next.map(|c| format!("{}   {}", c.group, c.text))
+                        .unwrap_or_default(),
+                    0xbbbdcb,
+                    280.,
+                    58.,
+                ),
+            ]
+        })
+    }
+    pub fn stage(&self, w: f32, fonts: &WindowTextSystem) -> Div {
         let mut d = col()
             .w(px(w))
             .h(px(w * 9. / 16.))
@@ -133,60 +249,32 @@ impl Screen {
                 )
                 .child(header),
         );
-        if let Some(c) = &self.current {
-            let font = fit(&c.text, w, 0.24, 0.053);
-            d = d
-                .child(
-                    div()
-                        .text_size(px(font))
-                        .line_height(px(font * 1.12))
-                        .child(c.text.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(w * 0.021))
-                        .line_height(px(w * 0.026))
-                        .text_color(rgb(0xffdc88))
-                        .truncate()
-                        .child(c.notes.clone()),
-                );
-        }
-        if let Some(c) = &self.next {
-            let font = fit(&c.text, w, 0.15, 0.03);
+        for (i, l) in self.labels().iter().enumerate() {
+            if (i < 2 && self.current.is_none()) || (i == 2 && self.next.is_none()) {
+                continue;
+            }
+            let (size, label) = l.rich.label(l, fonts);
+            let scaled = (size * w / 1920.).max(1.);
             d = d.child(
                 div()
-                    .border_t_1()
-                    .border_color(rgb(0x51515a))
-                    .text_size(px(font))
-                    .line_height(px(font * 1.15))
-                    .text_color(rgb(0xbbbdcb))
-                    .child(format!("{}   {}", c.group, c.text)),
+                    .w_full()
+                    .text_size(px(scaled))
+                    .line_height(px(scaled * 1.15))
+                    .when(i == 2, |d| d.border_t_1().border_color(rgb(0x51515a)))
+                    .child(label),
             );
         }
         d
     }
 }
-fn fit(text: &str, w: f32, h: f32, max: f32) -> f32 {
-    let mut n = 0;
-    let mut longest = 1.;
-    for line in text.lines() {
-        n += 1;
-        let len: f32 = line
-            .chars()
-            .map(|c| {
-                if c.is_ascii() {
-                    if c.is_uppercase() { 0.73 } else { 0.56 }
-                } else {
-                    1.0
-                }
-            })
-            .sum();
-        longest = f32::max(longest, len);
-    }
-    (w * max.min(0.89 / longest).min(h / (n.max(1) as f32 * 1.18))).max(1.)
-}
-pub fn slide(c: Option<&Cue>, w: f32, hide_text: bool, hide_bg: bool) -> Div {
-    render_slide(c, w, hide_text, hide_bg, None)
+pub fn slide(
+    c: Option<&Cue>,
+    w: f32,
+    hide_text: bool,
+    hide_bg: bool,
+    fonts: &WindowTextSystem,
+) -> Div {
+    render_slide(c, w, hide_text, hide_bg, None, fonts)
 }
 fn render_slide(
     c: Option<&Cue>,
@@ -194,8 +282,23 @@ fn render_slide(
     hide_text: bool,
     hide_bg: bool,
     motion: Option<Arc<RenderImage>>,
+    fonts: &WindowTextSystem,
 ) -> Div {
-    let mut view = col()
+    let mut view = frame_base(w);
+    if !hide_bg {
+        if let Some(frame) = motion {
+            view = view.child(motion_background(frame));
+        } else if let Some(c) = c {
+            view = view.child(background(c, w));
+        }
+    }
+    if let Some(c) = c {
+        view = view.child(items(c, w, hide_text, hide_bg, fonts));
+    }
+    view
+}
+fn frame_base(w: f32) -> Div {
+    col()
         .relative()
         .items_center()
         .justify_center()
@@ -203,40 +306,54 @@ fn render_slide(
         .flex_none()
         .w(px(w))
         .h(px(w * 9. / 16.))
-        .bg(rgb(0));
-    let motion_active = motion.is_some();
-    if let Some(frame) = motion
-        && !hide_bg
-    {
-        view = view.child(
-            img(frame)
-                .absolute()
-                .inset_0()
-                .size_full()
-                .object_fit(ObjectFit::Cover),
-        );
+        .bg(rgb(0))
+}
+fn place(w: f32, pose: Pose, render: impl FnOnce(f32) -> Div) -> Div {
+    let offset = (1. - pose.scale) * 0.5;
+    render(w * pose.scale)
+        .left(px(w * (pose.left + offset)))
+        .top(px(w * 9. / 16. * (pose.top + offset)))
+        .opacity(pose.opacity)
+}
+fn plane(w: f32) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .w(px(w))
+        .h(px(w * 9. / 16.))
+        .overflow_hidden()
+}
+fn motion_background(frame: Arc<RenderImage>) -> impl IntoElement {
+    img(frame)
+        .absolute()
+        .inset_0()
+        .size_full()
+        .object_fit(ObjectFit::Cover)
+}
+fn background(c: &Cue, w: f32) -> Div {
+    let mut view = plane(w).bg(rgb(color(&c.bg, 0)));
+    let image = c.image.as_ref().map(|p| img(p.clone())).or_else(|| {
+        (c.bg == "night").then(|| {
+            img(ImageSource::Resource(Resource::Embedded(
+                "night.jpg".into(),
+            )))
+        })
+    });
+    if let Some(im) = image {
+        view = view
+            .child(
+                im.absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(div().absolute().inset_0().bg(rgba(0x00000032)));
     }
-    let Some(c) = c else { return view };
-    if !hide_bg && !motion_active {
-        view = view.bg(rgb(color(&c.bg, 0)));
-        let image = c.image.as_ref().map(|p| img(p.clone())).or_else(|| {
-            (c.bg == "night").then(|| {
-                img(ImageSource::Resource(Resource::Embedded(
-                    "night.jpg".into(),
-                )))
-            })
-        });
-        if let Some(im) = image {
-            view = view
-                .child(
-                    im.absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                )
-                .child(div().absolute().inset_0().bg(rgba(0x00000032)));
-        }
-    }
+    view
+}
+fn items(c: &Cue, w: f32, hide_text: bool, hide_bg: bool, fonts: &WindowTextSystem) -> Div {
+    let mut view = plane(w);
     let scale = w / 1920.;
     for layer in c.layers.iter() {
         let [x, y, width, height] = layer.bounds.map(|v| v * scale);
@@ -258,12 +375,8 @@ fn render_slide(
         if hide_text || layer.text.is_empty() {
             continue;
         }
-        let font = fit(
-            &layer.text,
-            width,
-            height / width,
-            layer.size * scale / width,
-        );
+        let (size, rich) = layer.rich.label(layer, fonts);
+        let font = (size * scale).max(0.5);
         let container = match layer.vertical.as_str() {
             "flex-start" | "start" => container.justify_start(),
             "flex-end" | "end" => container.justify_end(),
@@ -279,10 +392,7 @@ fn render_slide(
             .text_color(rgb(layer.fg))
             .text_size(px(font))
             .line_height(px(font * 1.16))
-            .when_some(layer.family.clone(), |d, f| d.font_family(f))
-            .when(layer.bold, |d| d.font_weight(FontWeight::BOLD))
-            .when(layer.italic, |d| d.italic())
-            .child(layer.text.clone());
+            .child(rich);
         view = view.child(container.child(label));
     }
     view
@@ -294,6 +404,9 @@ pub struct Output {
 }
 impl Render for Output {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if !self.stage {
+            self.scene.animate(window);
+        }
         let view = window.viewport_size();
         let w = f32::from(view.width).min(f32::from(view.height) * 16. / 9.);
         col()
@@ -313,16 +426,16 @@ impl Render for Output {
                 }
             })
             .child(if self.stage {
-                self.scene.stage(w)
+                self.scene.stage(w, window.text_system())
             } else {
-                self.scene.frame(w)
+                self.scene.frame(w, window.text_system())
             })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Screen, Show, fit};
+    use super::{Screen, Show};
     use serde_json::json;
     #[test]
     fn stage_skips_disabled_and_arms_each_timer_only_on_take() {
@@ -338,10 +451,19 @@ mod tests {
         assert!(live.advance.is_none() && live.next.is_none());
     }
     #[test]
-    fn fits_long_and_multiline_text() {
-        let short = fit("One", 1920., 0.5, 0.05);
-        assert!(fit(&"Text ".repeat(30), 1920., 0.5, 0.05) < short);
-        assert!(fit(&"Title\n".repeat(20), 1920., 0.5, 0.05) < short);
-        assert!(fit("", 1920., 0.5, 0.05).is_finite());
+    fn stage_text_and_notes_are_recomputed_on_take() {
+        let mut s = Show::new("Example", &[("A", "Intro"), ("B", "Next")]);
+        s.data["slides"][&s.cues[0].id]["notes"] = json!("Note");
+        s.compile().unwrap();
+        let mut live = Screen::default();
+        live.take(&s, 0);
+        let held = live.clone();
+        assert_eq!(held.labels()[1].text, "Note");
+        assert_eq!(held.labels()[2].text, "B   Next");
+        live.take(&s, 1);
+        assert_eq!(live.labels()[0].text, "Next");
+        assert_eq!(live.labels()[1].text, "");
+        assert_eq!(live.labels()[2].text, "");
+        assert_eq!(held.labels()[0].text, "Intro");
     }
 }

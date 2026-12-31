@@ -90,7 +90,7 @@ impl Desk {
         let cmd = if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
             match k {
                 "n" => New,
-                "o" => ToggleOutput(false),
+                "o" => ToggleOutput(e.keystroke.modifiers.shift),
                 "i" => Open("Shows"),
                 "s" if self.page == "Edit" => Apply,
                 "s" => Save(true),
@@ -328,7 +328,7 @@ impl Desk {
                                     .cursor_pointer()
                                     .hover(|b| b.bg(rgb(LIGHT)))
                                     .when(cue.disabled, |v| v.opacity(0.4))
-                                    .child(slide(Some(cue), tw, false, false))
+                                    .child(slide(Some(cue), tw, false, false, &d.fonts))
                                     .child(caption)
                                     .on_drag(DragSlide(n, cue.group.clone()), |info, _, _, cx| {
                                         cx.new(|_| info.clone())
@@ -423,7 +423,7 @@ impl Desk {
             .h_full()
             .flex_none()
             .bg(rgb(LIGHT))
-            .child(self.screen.frame(side))
+            .child(self.screen.frame(side, &self.fonts))
             .child(nav)
             .child(
                 button(cx, "", "×   Clear all", Clear("All"))
@@ -480,6 +480,44 @@ impl Desk {
                     ))
                     .child(title("Auto-advance (seconds)"))
                     .child(input(&e.seconds))
+                    .children(e.transitions.iter().enumerate().map(|(i, t)| {
+                        let cmd = |k| TransitionEdit(i == 1, k);
+                        col()
+                            .gap_1()
+                            .flex_none()
+                            .child(title(if i == 1 {
+                                "Media transition"
+                            } else {
+                                "Text transition"
+                            }))
+                            .child(
+                                row()
+                                    .child(button(cx, "", t.kind, cmd("type")).bg(rgb(DARK)))
+                                    .child(button(cx, "", t.easing, cmd("ease"))),
+                            )
+                            .when(t.kind != "none", |d| {
+                                d.child(
+                                    row()
+                                        .child(button(cx, "remove", "", cmd("faster")))
+                                        .child(format!("{} ms", t.duration))
+                                        .child(button(cx, "add", "", cmd("slower"))),
+                                )
+                                .child(button(
+                                    cx,
+                                    "",
+                                    format!("In offset  {}%", t.offset),
+                                    cmd("offset"),
+                                ))
+                            })
+                            .when(t.kind == "slide", |d| {
+                                d.child(button(
+                                    cx,
+                                    "",
+                                    t.direction.replace('_', " → "),
+                                    cmd("direction"),
+                                ))
+                            })
+                    }))
                     .child(title("Author"))
                     .child(input(&e.author))
                     .child(button(cx, "media", "Background", Drawer("Media"))),
@@ -610,7 +648,17 @@ impl Desk {
         let e = &self.editor;
         let mut preview = e.cue.clone();
         let mut layer = e.style.clone();
-        layer.text = value(&e.body, cx);
+        let body = value(&e.body, cx);
+        if layer.text != body || e.styled {
+            layer.text = body;
+            let mut item = self.show().data["slides"][&preview.id]["items"][layer.item].clone();
+            if item["lines"].is_array() {
+                crate::formatting::update(&mut item, &layer, e.styled);
+                layer = Layer::read(layer.item, &item);
+            } else {
+                layer.rich = crate::rich::Rich::plain(&layer);
+            }
+        }
         let layers = Arc::make_mut(&mut preview.layers);
         if let Some(old) = layers.iter_mut().find(|l| l.item == layer.item) {
             *old = layer;
@@ -652,6 +700,7 @@ impl Desk {
                     (width - 38.).min(480.),
                     false,
                     false,
+                    &self.fonts,
                 )))
                 .child(box_buttons)
                 .child(input(&e.body).h(px(114.)))
@@ -672,7 +721,10 @@ impl Desk {
         main.items_center()
             .justify_center()
             .gap_3()
-            .child(self.screen.stage(width.min((height - 86.) * 16. / 9.)))
+            .child(
+                self.screen
+                    .stage(width.min((height - 86.) * 16. / 9.), &self.fonts),
+            )
             .child(
                 button(
                     cx,
@@ -694,7 +746,7 @@ impl Desk {
         let mov = bounds.clone();
         let area = self
             .screen
-            .frame(cw)
+            .frame(cw, &self.fonts)
             .id("draw")
             .cursor_crosshair()
             .child(
@@ -1012,6 +1064,7 @@ impl Desk {
 }
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.screen.animate(w);
         let view = w.viewport_size();
         let width = f32::from(view.width);
         let side = (width * 0.193).clamp(200., 310.).floor();
