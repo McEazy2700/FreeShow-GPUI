@@ -54,6 +54,7 @@ fn packet(data: V) -> Message {
 fn authenticate(listener: TcpListener) -> WebSocket<TcpStream> {
     let (stream, peer) = listener.accept().unwrap();
     assert!(peer.ip().is_loopback());
+    stream.set_nodelay(true).unwrap();
     stream.set_read_timeout(Some(TIMEOUT)).unwrap();
     stream.set_write_timeout(Some(TIMEOUT)).unwrap();
     let mut ws = tungstenite::accept(stream).unwrap();
@@ -108,7 +109,7 @@ fn wait(client: &Client, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
     let start = Instant::now();
     while start.elapsed() < TIMEOUT + Duration::from_secs(3) {
         if let Some(snapshot) = client.poll()
-            && condition(&snapshot)
+            && (condition(&snapshot) || snapshot.is_err())
         {
             return snapshot;
         }
@@ -169,5 +170,39 @@ fn authentication_failure_never_displays_peer_text() {
     let err = wait(&c, |s| s.is_err()).unwrap_err();
     assert!(err.contains("authentication failed"));
     assert!(!err.contains("private peer"));
+    server.join().unwrap();
+}
+
+#[test]
+fn silent_connection_accepts_commands_after_multiple_idle_periods() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || mock(listener));
+    let client =
+        Client::connect(&address.to_string(), Zeroizing::new("mock password".into())).unwrap();
+    wait(&client, |s| {
+        s.as_ref()
+            .is_ok_and(|s| s.scene == "House" && !s.items.is_empty())
+    })
+    .unwrap();
+    // Let all initial responses drain. The client must be able to wake up
+    // independently of the next status heartbeat or any remote traffic.
+    thread::sleep(Duration::from_millis(180));
+    client.permit(true);
+    let stale = client.shared.permission.load(Ordering::Acquire);
+    client.permit(false);
+    client.permit(true);
+    client
+        .tx
+        .try_send((stale, Command::Program("House".into())))
+        .unwrap();
+    client.send(Command::Program("Front".into())).unwrap();
+    let result = wait(&client, |s| {
+        s.as_ref()
+            .is_ok_and(|s| s.scene == "Front" && !s.items.is_empty())
+    })
+    .unwrap();
+    assert_eq!(result.items[0].title, "Synthetic Source");
+    drop(client);
     server.join().unwrap();
 }

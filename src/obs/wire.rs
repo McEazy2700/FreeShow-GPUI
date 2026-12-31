@@ -9,7 +9,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     time::{Duration, Instant},
 };
@@ -120,11 +120,42 @@ impl Drop for Client {
         self.shared.close();
     }
 }
+// A connected OBS server can be silent indefinitely. Poll the actual
+// transport without SO_RCVTIMEO: Winsock receive timeouts can leave the
+// connection in an indeterminate state and cloned sockets are for shutdown only.
+fn nonblocking(ws: &Socket) -> Result<()> {
+    let tcp = match ws.get_ref() {
+        MaybeTlsStream::Plain(stream) => stream,
+        MaybeTlsStream::Rustls(stream) => &stream.sock,
+        _ => anyhow::bail!("Unsupported OBS transport"),
+    };
+    tcp.set_read_timeout(None)?;
+    tcp.set_write_timeout(None)?;
+    tcp.set_nonblocking(true)?;
+    Ok(())
+}
+// tungstenite buffers a frame after WouldBlock. Flush that same frame;
+// resending it could duplicate a scene or recording command.
+fn flush(ws: &mut Socket) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        match ws.flush() {
+            Ok(()) => return Ok(()),
+            Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock && start.elapsed() < TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            _ => anyhow::bail!("Could not flush OBS connection"),
+        }
+    }
+}
 fn send(ws: &mut Socket, packet: V) -> Result<()> {
     let text = serde_json::to_string(&packet)?;
     ensure!(text.len() <= 16384, "OBS request too large");
-    ws.send(Message::Text(text.into()))
-        .map_err(|_| anyhow::anyhow!("Could not send to OBS"))
+    match ws.send(Message::Text(text.into())) {
+        Ok(()) => Ok(()),
+        Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => flush(ws),
+        _ => anyhow::bail!("Could not send to OBS"),
+    }
 }
 fn read(ws: &mut Socket) -> Result<Option<V>> {
     match ws.read() {
@@ -132,7 +163,7 @@ fn read(ws: &mut Socket) -> Result<Option<V>> {
             serde_json::from_str(text.as_str()).map_err(|_| anyhow::anyhow!("Invalid OBS JSON"))?,
         )),
         Ok(Message::Ping(_)) => {
-            ws.flush().map_err(|_| anyhow::anyhow!("OBS ping failed"))?;
+            flush(ws)?;
             Ok(None)
         }
         Ok(Message::Pong(_)) => Ok(None),
@@ -140,10 +171,9 @@ fn read(ws: &mut Socket) -> Result<Option<V>> {
             anyhow::bail!("OBS authentication failed. Check the password.")
         }
         Ok(Message::Close(_)) => anyhow::bail!("OBS closed the connection"),
-        Err(Error::Io(err))
-            if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-        {
-            Ok(None)
+        Err(Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(None),
+        Err(Error::Io(err)) if err.kind() == ErrorKind::TimedOut => {
+            anyhow::bail!("OBS handshake timed out")
         }
         _ => anyhow::bail!("OBS connection interrupted or invalid frame"),
     }
@@ -196,21 +226,21 @@ fn run(
         identified(&handshake(&mut ws)?),
         "OBS did not accept RPC version 1"
     );
-    if let Ok(socket) = shared.socket.lock()
-        && let Some(s) = &*socket
-    {
-        s.set_read_timeout(Some(Duration::from_millis(40)))?;
-    }
+    nonblocking(&ws)?;
     let mut engine = Engine::default();
     engine.refresh();
     let mut metrics = Instant::now();
     let mut update = Instant::now();
     let mut dirty = true;
+    let mut wake = None;
     while !shared.stopped.load(Ordering::Acquire) {
-        let generation = shared.permission.load(Ordering::Acquire);
-        if let Ok((token, cmd)) = rx.try_recv()
+        // Match permission to the command just dequeued. A previous read of
+        // the generation may predate the operator opening the OBS page.
+        let mut generation = None;
+        if let Some((token, cmd)) = wake.take().or_else(|| rx.try_recv().ok())
             && shared.allows(token)
         {
+            generation = Some(token);
             engine.state.note.clear();
             if let Err(e) = engine.command(cmd) {
                 engine.state.note = e.to_string();
@@ -221,10 +251,14 @@ fn run(
             engine.metrics();
             metrics = Instant::now();
         }
-        while let Some(packet) = engine.next(shared.allows(generation))? {
+        while let Some(packet) =
+            engine.next(generation.is_some_and(|token| shared.allows(token)))?
+        {
             send(&mut ws, packet)?;
         }
-        if let Some(v) = read(&mut ws)? {
+        let packet = read(&mut ws)?;
+        let idle = packet.is_none();
+        if let Some(v) = packet {
             engine.receive(&v);
             dirty = true;
         }
@@ -232,6 +266,13 @@ fn run(
             shared.publish(Ok(engine.state.clone()));
             dirty = false;
             update = Instant::now();
+        }
+        if idle {
+            match rx.recv_timeout(Duration::from_millis(16)) {
+                Ok(command) => wake = Some(command),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
         }
     }
     Ok(())
