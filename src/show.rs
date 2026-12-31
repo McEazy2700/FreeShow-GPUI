@@ -359,6 +359,13 @@ impl Show {
                         .iter()
                         .enumerate()
                         .filter(|(_, it)| {
+                            let style = string(&it["style"]);
+                            it["hidden"] != true
+                                && it["disabled"] != true
+                                && css(style, "display") != Some("none")
+                                && css(style, "visibility") != Some("hidden")
+                        })
+                        .filter(|(_, it)| {
                             it["lines"].is_array()
                                 || it["src"].is_string()
                                 || it["style"].is_string()
@@ -391,6 +398,7 @@ impl Show {
                             !layer.text.is_empty()
                                 || !slide["items"][layer.item]["gpuiShape"].is_string()
                         })
+                        .filter(|layer| layer.panel.as_ref().is_none_or(|p| p.opacity > 0.))
                         .filter_map(crate::table::plain)
                         .collect::<Vec<_>>()
                         .join("\n");
@@ -720,6 +728,34 @@ mod tests {
         format.text = "Override".into();
         assert!(s.edit(&c, &format, "Modified", "Private", false).is_err());
         assert_eq!(s.export().unwrap(), before);
+    }
+
+    #[test]
+    fn hidden_items_are_retained_in_source_but_do_not_enter_projected_text() {
+        let mut show = Show::new("Service", &[("Intro", "WELCOME")]);
+        let key = show.cues[0].id.clone();
+        let items = show.data["slides"][&key]["items"].as_array_mut().unwrap();
+        for attr in ["disabled", "hidden", "display", "visibility", "opacity"] {
+            let mut private = make_item("SECRET");
+            if attr == "hidden" || attr == "disabled" {
+                private[attr] = true.into();
+            } else {
+                private["style"] = match attr {
+                    "display" => "display:none",
+                    "visibility" => "visibility:hidden",
+                    _ => "opacity:0",
+                }
+                .into();
+            }
+            items.insert(0, private)
+        }
+        show.compile().unwrap();
+        assert_eq!(show.cues[0].text, "WELCOME");
+        assert_eq!(show.cues[0].layers.last().unwrap().item, 5);
+        assert_eq!(
+            show.data["slides"][&key]["items"].as_array().unwrap().len(),
+            6
+        );
     }
 
     #[test]

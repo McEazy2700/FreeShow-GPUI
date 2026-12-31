@@ -222,11 +222,27 @@ impl Desk {
             cx,
         )
     }
+    pub fn export_powerpoint(&self, cx: &mut Context<Self>) -> Result<()> {
+        self.save_as(
+            Export::PowerPoint(self.project().shows[self.selection.show].clone()),
+            cx,
+        )
+    }
     pub fn export_lyrics(&self, cx: &mut Context<Self>) -> Result<()> {
         self.save_as(
             Export::Lyrics(self.project().shows[self.selection.show].clone()),
             cx,
         )
+    }
+    pub fn export_handout(&self, all: bool, cx: &mut Context<Self>) -> Result<()> {
+        let p = self.project();
+        let (name, shows) = if all {
+            (p.name.clone(), p.shows.clone())
+        } else {
+            let s = &p.shows[self.selection.show];
+            (s.name().to_string(), vec![s.clone()])
+        };
+        self.save_as(Export::Handout(name, shows), cx)
     }
     pub fn export_packed(&self, cx: &mut Context<Self>) -> Result<()> {
         self.save_as(Export::Packed(self.project().clone()), cx)
@@ -270,22 +286,30 @@ enum Export {
     Native(Project),
     Exchange(Project),
     Packed(Project),
+    Handout(String, Vec<Arc<Show>>),
     Show(Arc<Show>),
     Lyrics(Arc<Show>),
     SongBeamer(Arc<Show>),
+    PowerPoint(Arc<Show>),
 }
 impl Export {
     fn name(&self) -> (&str, &'static str) {
         match self {
+            Self::Handout(name, _) => (name, "pdf"),
             Self::Native(p) => (&p.name, "fsproject"),
             Self::Exchange(p) | Self::Packed(p) => (&p.name, "project"),
             Self::Show(s) => (s.name(), "show"),
             Self::Lyrics(s) => (s.name(), "xml"),
             Self::SongBeamer(s) => (s.name(), "sng"),
+            Self::PowerPoint(s) => (s.name(), "pptx"),
         }
     }
     fn write(&self, path: &Path) -> Result<String> {
         match self {
+            Self::Handout(_, shows) => {
+                save(path, &crate::handout::render(shows)?)?;
+                return Ok(format!("Saved text handout • {}", path.display()));
+            }
             Self::Packed(p) => {
                 let count = p.write_packed(path)?;
                 return Ok(format!("Saved {} with {count} media files", path.display()));
@@ -293,6 +317,7 @@ impl Export {
             Self::Exchange(p) => save(path, &p.interchange()?)?,
             Self::Native(p) => save_json(path, p)?,
             Self::Show(s) => save_json(path, &(&s.key, &s.data))?,
+            Self::PowerPoint(s) => return crate::text::export_powerpoint(s, path),
             Self::SongBeamer(s) => {
                 save(path, &crate::catalog::importers::songbeamer::write(s)?)?;
                 return Ok(format!(

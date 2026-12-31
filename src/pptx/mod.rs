@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod art;
+pub(crate) mod export;
 mod format;
 mod package;
 use format::{DefaultBox, Palette, fill, ph_kind, placeholder};

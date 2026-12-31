@@ -8,6 +8,7 @@ use std::{collections::HashMap, io::Read, path::Path};
 mod pdf;
 #[path = "pptx/mod.rs"]
 mod pptx;
+pub(crate) use pptx::export::write as export_powerpoint;
 #[path = "importers/song.rs"]
 pub(crate) mod song_import;
 

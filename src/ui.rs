@@ -1718,11 +1718,14 @@ impl Render for Desk {
                         ("Export show…", Save(false)),
                         ("Export OpenLyrics…", ExportLyrics),
                         ("Export SongBeamer…", ExportSongBeamer),
+                        ("Export PowerPoint…", ExportPowerPoint),
                         ("Open project…", Open("Project")),
                         ("Previous projects", Archive),
                         ("Save project as…", Save(true)),
                         ("Export FreeShow project…", ExportProject),
                         ("Export project with media…", ExportPacked),
+                        ("Show text handout (PDF)…", Handout(false)),
+                        ("Project text handout (PDF)…", Handout(true)),
                         ("Quit", Quit),
                     ],
                 ),
@@ -1785,15 +1788,16 @@ impl Render for Desk {
                         .absolute()
                         .top(px(26.))
                         .left(px(x))
-                        .w(px(230.))
+                        .w(px(250.))
+                        .id(self.menu)
+                        .max_h(px((f32::from(view.height) - 34.).max(50.)))
+                        .overflow_y_scroll()
                         .bg(crate::theme::chrome(LIGHT))
                         .shadow_lg()
                         .occlude()
-                        .children(
-                            items
-                                .into_iter()
-                                .map(|(t, c)| button(cx, "", tr(t), c).justify_start()),
-                        ),
+                        .children(items.into_iter().map(|(t, c)| {
+                            button(cx, "", tr(t), c).justify_start().flex_shrink_0()
+                        })),
                 );
         }
         root

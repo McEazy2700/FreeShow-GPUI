@@ -19,6 +19,7 @@ mod dynamic;
 mod effects;
 mod formats;
 mod formatting;
+mod handout;
 mod indicators;
 mod inline;
 mod library;
@@ -297,7 +298,9 @@ enum Cmd {
     ExportProject,
     ExportLyrics,
     ExportSongBeamer,
+    ExportPowerPoint,
     ExportPacked,
+    Handout(bool),
     Apply,
     Chords(chords::Action),
     ChordShow(i8),
@@ -1212,7 +1215,9 @@ impl Desk {
                     | ExportProject
                     | ExportLyrics
                     | ExportSongBeamer
+                    | ExportPowerPoint
                     | ExportPacked
+                    | Handout(_)
                     | Quit
                     | Attach(_)
                     | Image(_)
@@ -1455,8 +1460,10 @@ impl Desk {
             Save(project) => self.export(project, false, cx)?,
             ExportProject => self.export(true, true, cx)?,
             ExportPacked => self.export_packed(cx)?,
+            Handout(all) => self.export_handout(all, cx)?,
             ExportLyrics => self.export_lyrics(cx)?,
             ExportSongBeamer => self.export_songbeamer(cx)?,
+            ExportPowerPoint => self.export_powerpoint(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
             Scene(action) => self.scene_action(action, w, cx)?,
             Quick(action) => self.quick_action(action, w, cx)?,
