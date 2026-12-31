@@ -1,0 +1,285 @@
+use super::*;
+fn line() -> Div {
+    row().flex_none().flex_wrap().gap_2()
+}
+fn key(cx: &Context<Desk>, label: &'static str, action: Action) -> Stateful<Div> {
+    row()
+        .id(SharedString::from(format!("mic-{action:?}-{label}")))
+        .flex_none()
+        .h(px(30.))
+        .px_2()
+        .bg(crate::theme::chrome(0x353b4a))
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(|d| d.bg(crate::theme::chrome(0x535a6b)))
+        .child(label)
+        .on_click(cx.listener(move |desk, _, w, cx| {
+            w.focus(&desk.focus);
+            let result = if matches!(action, Action::Choose) {
+                desk.choose_recording(cx)
+            } else {
+                desk.microphone
+                    .act(action, desk.locked, desk.page == "Microphone")
+            };
+            if let Err(e) = result {
+                desk.microphone.message = e.to_string();
+            }
+            cx.notify();
+        }))
+}
+fn title(text: &'static str) -> Div {
+    div()
+        .flex_none()
+        .font_weight(FontWeight::BOLD)
+        .text_color(crate::theme::chrome(0xff54b0))
+        .child(text)
+}
+fn meter(label: &'static str, peak: u32) -> Div {
+    let db = 20. * ((peak.max(1) as f32) / 32768.).log10();
+    let fraction = ((db + 60.) / 60.).clamp(0., 1.);
+    let color = if db >= -1. {
+        0xff586e
+    } else if db >= -9. {
+        0xf5bc5d
+    } else {
+        0x56d4ad
+    };
+    row()
+        .flex_none()
+        .gap_2()
+        .child(div().w(px(42.)).child(label))
+        .child(
+            div()
+                .flex_1()
+                .max_w(px(520.))
+                .h(px(10.))
+                .bg(rgb(0x171821))
+                .rounded_sm()
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(fraction))
+                        .bg(rgb(color))
+                        .rounded_sm(),
+                ),
+        )
+        .child(if peak == 0 {
+            "−∞ dBFS".to_owned()
+        } else {
+            format!("{db:.1} dBFS")
+        })
+}
+const MONITOR: &str = "Use headphones only. Loudspeakers can cause sudden feedback and hearing damage. Verify the selected device and turn the volume down before starting.";
+const CONTINUE: &str = "The microphone stays active across pages. Use Stop in the header to close the input and finish any recording. Mute writes silence. Pause excludes time from the file.";
+impl Desk {
+    pub(crate) fn microphone_badge(&self, head: Div, cx: &Context<Self>) -> Div {
+        let m = &self.microphone;
+        let Some(s) = &m.session else { return head };
+        let state = s.control.state.load(Acquire);
+        let label = if s.control.stop.load(Acquire) {
+            "Mic stopping…"
+        } else if state & PAUSE != 0 {
+            "Mic paused • Stop"
+        } else if state & MUTE != 0 {
+            "Mic muted • Stop"
+        } else if m.path.is_some() {
+            "MIC REC • Stop"
+        } else if s.control.monitor.load(Acquire) {
+            "Mic monitor • Stop"
+        } else {
+            "Mic on • Stop"
+        };
+        head.child(
+            key(cx, label, Action::Stop)
+                .h_full()
+                .ml_2()
+                .bg(rgb(0x9c2542))
+                .font_weight(FontWeight::BOLD),
+        )
+    }
+    pub(crate) fn microphone_panel(&self, main: Div, cx: &Context<Self>) -> Div {
+        let m = &self.microphone;
+        let mut panel = col()
+            .size_full()
+            .id("microphone-panel")
+            .overflow_y_scroll()
+            .gap_3()
+            .p_4()
+            .child(line().child(title("Microphone")).child(ui::button(
+                cx,
+                "back",
+                "Back",
+                Cmd::Page("Show"),
+            )))
+            .when(!m.message.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(0xffcb78))
+                        .child(m.message.clone()),
+                )
+            });
+        if let Some(session) = &m.session {
+            let c = &session.control;
+            let state = c.state.load(Acquire);
+            let rate = c.rate.load(Acquire);
+            let channels = c.channels.load(Acquire);
+            let time = elapsed(c.total.load(Acquire), rate);
+            let status = if c.stop.load(Acquire) {
+                "Stopping…"
+            } else if !c.running.load(Acquire) {
+                "Opening microphone…"
+            } else if state & PAUSE != 0 {
+                "Paused"
+            } else if state & MUTE != 0 {
+                "Muted"
+            } else if m.path.is_some() {
+                "Recording"
+            } else {
+                "Listening"
+            };
+            let controls = line()
+                .child(key(cx, "Stop", Action::Stop).bg(rgb(0x9c2542)))
+                .child(key(
+                    cx,
+                    if state & PAUSE != 0 {
+                        "Resume"
+                    } else {
+                        "Pause"
+                    },
+                    Action::Pause,
+                ))
+                .child(key(
+                    cx,
+                    if state & MUTE != 0 { "Unmute" } else { "Mute" },
+                    Action::Mute,
+                ));
+            panel = panel
+                .child(
+                    line()
+                        .child(title(status))
+                        .child(time)
+                        .child(format!("{rate} Hz • {channels} ch")),
+                )
+                .child(controls);
+            if let Some(input) = m.devices.inputs.get(m.input) {
+                panel = panel.child(input.name.clone());
+            }
+            if let Some(path) = &m.path {
+                panel = panel.child(path.display().to_string());
+            }
+            if c.monitor.load(Acquire) {
+                if let Some(out) = m.headphones.and_then(|i| m.devices.outputs.get(i)) {
+                    panel = panel.child(
+                        line()
+                            .child(key(cx, "Monitor off", Action::Disable))
+                            .child(format!("Headphones • {}", out.name)),
+                    );
+                }
+            } else if c.monitor_failed.load(Acquire) {
+                panel = panel.child("Headphones disconnected. Monitoring stopped.");
+            }
+            panel = panel
+                .child(
+                    line()
+                        .child("Input gain")
+                        .child(key(cx, "−10%", Action::Gain(-10)))
+                        .child(format!("{}%", m.gain))
+                        .child(key(cx, "+10%", Action::Gain(10))),
+                )
+                .child(meter(if channels > 1 { "Left" } else { "Mono" }, m.peak[0]));
+            if channels > 1 {
+                panel = panel.child(meter("Right", m.peak[1]));
+            }
+            let lost = c.lost.load(Acquire);
+            let clipped = c.clipped.load(Acquire);
+            let skips = c.monitor_skips.load(Acquire);
+            panel=panel.child(div().text_color(rgb(if lost>0 || clipped>0{0xffaf74}else{0xc1c5d2}))
+                .child(format!("{clipped} clipped samples • {lost} recording frames lost • {skips} monitor frames skipped")))
+                .child(CONTINUE);
+        } else if self.locked {
+            panel = panel.child("Unlock to start a microphone.");
+        } else if m.scan.is_some() {
+            panel = panel.child("Scanning audio devices…");
+        } else if m.dialog.is_some() {
+            panel = panel.child("Choose a new local WAV filename…");
+        } else if let Some(review) = &m.review {
+            panel = panel
+                .child(title("Review input"))
+                .child(review.input.name.clone());
+            if let Some(path) = &review.path {
+                panel = panel
+                    .child(title("Record to WAV"))
+                    .child(path.display().to_string());
+            } else {
+                panel = panel.child("Recording off");
+            }
+            if let Some(out) = &review.output {
+                panel = panel
+                    .child(title("Headphone monitoring"))
+                    .child(out.name.clone())
+                    .child(div().text_color(rgb(0xffcb78)).child(MONITOR));
+            } else {
+                panel = panel.child("Monitoring off");
+            }
+            let label = match (review.path.is_some(), review.output.is_some()) {
+                (true, true) => "Record and monitor",
+                (true, false) => "Start recording",
+                (false, true) => "Start monitoring",
+                (false, false) => "Start meters",
+            };
+            panel = panel.child(CONTINUE).child(
+                line()
+                    .child(key(cx, "Cancel", Action::Cancel))
+                    .child(key(cx, label, Action::Start).bg(rgb(0x9c2542))),
+            );
+        } else {
+            panel = panel.child(line().child(key(cx, "Scan audio devices", Action::Scan)));
+            if let Some(input) = m.devices.inputs.get(m.input) {
+                panel = panel
+                    .child(title("Audio input"))
+                    .child(
+                        line()
+                            .child(input.name.clone())
+                            .when(m.devices.inputs.len() > 1, |d| {
+                                d.child(key(cx, "Next input", Action::Input))
+                            }),
+                    )
+                    .child(title("WAV recording"));
+                let mut files = line().child(key(cx, "Choose new WAV…", Action::Choose));
+                if let Some(path) = &m.path {
+                    files = files
+                        .child(key(cx, "Recording off", Action::Clear))
+                        .child(path.display().to_string());
+                } else {
+                    files = files.child("Off");
+                }
+                panel = panel.child(files).child(title("Headphone monitoring"));
+                let mut output = line();
+                if let Some(out) = m.headphones.and_then(|i| m.devices.outputs.get(i)) {
+                    output = output
+                        .child(key(cx, "Monitor off", Action::Off))
+                        .child(out.name.clone());
+                } else {
+                    output = output.child("Off");
+                }
+                if !m.devices.outputs.is_empty() {
+                    output = output.child(key(
+                        cx,
+                        if m.headphones.is_some() {
+                            "Next output"
+                        } else {
+                            "Choose headphones…"
+                        },
+                        Action::NextOutput,
+                    ));
+                }
+                panel = panel.child(output).child(line().child(
+                    key(cx, "Review and start…", Action::Review).bg(crate::theme::chrome(0xc60876)),
+                ));
+            }
+            panel=panel.child("Scan and select one input. FreeShow captures mono or the first two channels at the device sample rate. Optional monitoring requires headphones at the same rate.");
+        }
+        main.child(panel)
+    }
+}
