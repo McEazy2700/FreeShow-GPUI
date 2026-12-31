@@ -56,3 +56,22 @@ and 1600×900 private Xvfb environment as `scripts/desktop-test.sh`. Run
 It types into the draft, checks the audience rendering with OCR and color
 samples, erases the draft while the caption is live, and compares every
 pixel before sending and after stopping.
+
+### Timed subtitle playback regression
+
+Use the same isolated display for
+`/usr/bin/python3 src/captions/timed.py OUTPUT_DIR target/debug/freeshow-gpui`.
+In addition to the desktop test packages, install Python GObject bindings
+for Gio, dbus-daemon, FFmpeg with libvpx encoding, and GStreamer playback,
+Matroska and VP8 plugins. Run with an empty English test profile.
+
+The script generates two 13-second videos without audio tracks. A private
+D-Bus daemon hosts a test file chooser so GPUI receives only the two local
+sidecars after real button clicks. This exercises the application's normal
+picker response, file loading, review and playback code, without opening a
+system dialog or changing the desktop's portal. The test reads program
+pixels and OCRs the lower third. It verifies that SRT stays private before
+Start, survives a pause beyond the cue duration, follows forward and
+backward seeks, and stops on a replacement video. It then loads WebVTT,
+seeks to two later cues, resumes and checks that a cue extending past the
+end is removed both at end of playback and on replay.
