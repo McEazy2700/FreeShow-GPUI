@@ -52,6 +52,7 @@ pub(super) fn devices() -> Result<Vec<Device>> {
         all.push(Device {
             name: item.Name()?.to_string(),
             id: item.Id()?.to_string(),
+            monitor: None,
         });
     }
     Ok(all)

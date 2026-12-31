@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(windows, test))]
+mod monitor;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
@@ -22,8 +24,14 @@ mod platform;
 pub struct Device {
     name: String,
     id: String,
+    #[cfg(windows)]
+    monitor: Option<monitor::Target>,
 }
 impl Device {
+    #[cfg(windows)]
+    pub fn is_monitor(&self) -> bool {
+        self.monitor.is_some()
+    }
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -35,25 +43,40 @@ pub fn devices() -> Result<Vec<Device>> {
     platform::devices()
 }
 
+/// Explicitly separate from the camera scan. No device context or bitmap
+/// is created until the user confirms the selected display for preview.
+#[cfg(windows)]
+pub fn monitors() -> Result<Vec<Device>> {
+    monitor::devices()
+}
+
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const LOST: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
 struct Mailbox {
     latest: Option<Frame>,
+    dropped: u64,
+    fresh_since: Option<Instant>,
     fault: Option<String>,
 }
 impl Mailbox {
-    fn receive(&mut self, frame: Frame) -> Result<()> {
+    fn receive(&mut self, frame: Frame, started: Instant) -> Result<()> {
+        if self.fresh_since.is_some_and(|take| started < take) {
+            return Ok(());
+        }
+        self.fresh_since = None;
         ensure!(
             (1..=1920).contains(&frame.width) && (1..=1080).contains(&frame.height),
-            "Invalid camera dimensions"
+            "Invalid capture dimensions"
         );
         ensure!(
             frame.bgra.len() == (frame.width * frame.height * 4) as usize,
-            "Invalid camera pixels"
+            "Invalid capture pixels"
         );
-        self.latest = Some(frame);
+        if self.latest.replace(frame).is_some() {
+            self.dropped = self.dropped.saturating_add(1);
+        }
         Ok(())
     }
     fn poll(&mut self) -> Result<Option<Frame>> {
@@ -72,7 +95,7 @@ impl Lease {
         ensure!(
             BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok(),
-            "A camera session is still active. Wait briefly and try again."
+            "A capture session is still active. Wait briefly and try again."
         );
         Ok(Self)
     }
@@ -82,13 +105,22 @@ impl Drop for Lease {
         BUSY.store(false, Ordering::Release);
     }
 }
+enum Backend {
+    Camera(platform::Backend),
+    #[cfg(windows)]
+    Monitor(monitor::Backend),
+}
 struct Session {
-    backend: platform::Backend,
+    backend: Backend,
     _lease: Lease,
 }
 impl Session {
     fn poll(&mut self) -> Result<Option<Frame>> {
-        self.backend.poll()
+        match &mut self.backend {
+            Backend::Camera(camera) => camera.poll(),
+            #[cfg(windows)]
+            Backend::Monitor(monitor) => monitor.poll(),
+        }
     }
 }
 pub struct Camera {
@@ -102,8 +134,16 @@ impl Camera {
         let lease = Lease::acquire()?;
         let device = device.clone();
         Self::spawn(move || {
+            #[cfg(windows)]
+            let backend = if let Some(target) = device.monitor.as_ref() {
+                Backend::Monitor(monitor::Backend::open(target)?)
+            } else {
+                Backend::Camera(platform::Backend::open(&device)?)
+            };
+            #[cfg(not(windows))]
+            let backend = Backend::Camera(platform::Backend::open(&device)?);
             let mut session = Session {
-                backend: platform::Backend::open(&device)?,
+                backend,
                 _lease: lease,
             };
             Ok(move || session.poll())
@@ -135,12 +175,12 @@ impl Camera {
                         if let Some(frame) = poll()? {
                             out.lock()
                                 .map_err(|_| anyhow::anyhow!("Capture state unavailable"))?
-                                .receive(frame)?;
+                                .receive(frame, started)?;
                             last = Instant::now();
                         } else {
                             ensure!(
                                 last.elapsed() < LOST,
-                                "No camera frames. Check permissions and reconnect the device."
+                                "No video frames. Check permissions and reconnect the source."
                             );
                         }
                         wake = FRAME_INTERVAL.saturating_sub(started.elapsed());
@@ -153,14 +193,28 @@ impl Camera {
                     shared.fault = Some(format!("{e:#}"));
                 }
             })
-            .context("Cannot start camera worker")?;
+            .context("Cannot start video capture worker")?;
         Ok(Self {
             mailbox,
             _lifetime: tx,
             worker,
         })
     }
+    /// Called before a manual Take. Discard any frame queued while the
+    /// operator was still reviewing the private preview.
+    pub fn discard_preview(&self) -> Result<()> {
+        let mut mailbox = self
+            .mailbox
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Capture state unavailable"))?;
+        mailbox.poll()?;
+        mailbox.fresh_since = Some(Instant::now());
+        Ok(())
+    }
     pub fn poll(&self) -> Result<Option<Frame>> {
+        self.poll_with_drops().map(|(frame, _)| frame)
+    }
+    pub fn poll_with_drops(&self) -> Result<(Option<Frame>, u64)> {
         let mut mailbox = self
             .mailbox
             .lock()
@@ -168,8 +222,8 @@ impl Camera {
         let frame = mailbox.poll()?;
         // Keep the mailbox locked across the exit check, so a real device
         // error cannot race this fallback for a crashed platform worker.
-        ensure!(!self.worker.is_finished(), "Camera worker stopped");
-        Ok(frame)
+        ensure!(!self.worker.is_finished(), "Video capture worker stopped");
+        Ok((frame, mailbox.dropped))
     }
 }
 
@@ -194,16 +248,30 @@ mod tests {
     fn latest_only_and_rejects_bad_frames() {
         let mut box_ = Mailbox::default();
         for v in 0..100 {
-            box_.receive(pixels(v)).unwrap();
+            box_.receive(pixels(v), Instant::now()).unwrap();
         }
+        assert_eq!(box_.dropped, 99);
         assert_eq!(box_.poll().unwrap().unwrap().bgra, vec![99; 8]);
         assert!(box_.poll().unwrap().is_none());
         let mut oversized = pixels(0);
         oversized.width = u32::MAX;
-        assert!(box_.receive(oversized).is_err());
+        assert!(box_.receive(oversized, Instant::now()).is_err());
         let mut short = pixels(0);
         short.bgra.pop();
-        assert!(box_.receive(short).is_err());
+        assert!(box_.receive(short, Instant::now()).is_err());
+    }
+    #[test]
+    fn take_rejects_frames_already_being_captured() {
+        let started = Instant::now();
+        let take = started + Duration::from_millis(1);
+        let mut mailbox = Mailbox {
+            fresh_since: Some(take),
+            ..Default::default()
+        };
+        mailbox.receive(pixels(7), started).unwrap();
+        assert!(mailbox.poll().unwrap().is_none());
+        mailbox.receive(pixels(8), take).unwrap();
+        assert_eq!(mailbox.poll().unwrap().unwrap().bgra, vec![8; 8]);
     }
     #[test]
     fn dropping_camera_stops_the_device_worker() {
