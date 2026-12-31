@@ -1,0 +1,156 @@
+//! Optional, session-scoped FreeShow API. Only the local operator can enable
+//! the listener. A request comes from one live connection, never a document.
+use super::*;
+mod command;
+mod panel;
+mod snapshot;
+#[cfg(test)]
+mod tests;
+mod wire;
+use wire::Server;
+use zeroize::Zeroizing;
+
+pub(super) struct Panel {
+    port: Field,
+    password: Field,
+    server: Option<Server>,
+    generation: u64,
+    clients: usize,
+    notice: String,
+    pub(super) owns_lock: bool,
+    restore: Option<freeshow_controls::Action>,
+}
+impl Panel {
+    pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
+        Self {
+            port: field("5505", "WebSocket port", 1, w, cx),
+            password: cx.new(|cx| InputState::new(w, cx).masked(true).default_value(id())),
+            server: None,
+            generation: 0,
+            clients: 0,
+            notice: String::new(),
+            owns_lock: false,
+            restore: None,
+        }
+    }
+    fn stop(&mut self) {
+        self.server = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.clients = 0;
+        self.owns_lock = false;
+        self.restore = None;
+        self.notice = "API stopped".into();
+    }
+}
+impl Desk {
+    fn start_api(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        ensure!(self.api.server.is_none(), "API already running");
+        let port = value(&self.api.port, cx).trim().parse::<u16>()?;
+        ensure!(port >= 1024, "Use a port from 1024 to 65535");
+        let password = Zeroizing::new(value(&self.api.password, cx));
+        ensure!(
+            password.trim() == password.as_str()
+                && !password.to_ascii_lowercase().starts_with("bearer "),
+            "Use a password without spaces at the edges or a Bearer prefix"
+        );
+        let server = Server::start(port, &password)?;
+        self.api.server = Some(server);
+        self.api.notice = "Listening on this computer only".into();
+        self.api.generation = self.api.generation.wrapping_add(1);
+        let generation = self.api.generation;
+        cx.spawn_in(w, async move |this, cx| {
+            loop {
+                Timer::after(Duration::from_millis(16)).await;
+                if !this
+                    .update_in(cx, |d, w, cx| d.poll_api(generation, w, cx))
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn poll_api(&mut self, generation: u64, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if generation != self.api.generation {
+            return false;
+        }
+        let Some(server) = self.api.server.as_ref() else {
+            return false;
+        };
+        if !server.listening() {
+            self.api.stop();
+            self.api.notice = "Listener closed. Check the local port and restart.".into();
+            cx.notify();
+            return false;
+        }
+        let clients = server.clients();
+        if self.api.clients != clients {
+            self.api.clients = clients;
+            cx.notify();
+        }
+        let begin = Instant::now();
+        for _ in 0..4 {
+            let Some(call) = self.api.server.as_ref().and_then(|s| s.rx.try_recv().ok()) else {
+                break;
+            };
+            if Instant::now() >= call.deadline {
+                continue;
+            }
+            let result = self.api_request(&call.data, w, cx);
+            let answer = match result {
+                Ok(v) => v,
+                Err(e) => {
+                    // The local log may include backend diagnostics. Do not
+                    // expose filesystem paths, credentials or driver errors.
+                    self.api.notice = e.to_string().chars().take(180).collect();
+                    if self.page == "API" {
+                        cx.notify()
+                    }
+                    let message = if self.locked {
+                        "Output locked"
+                    } else if self.page == "Edit" {
+                        "Editor active"
+                    } else {
+                        "Unsupported action or invalid target"
+                    };
+                    Some(
+                        json!({"status":if self.locked||self.page=="Edit"{423}else{400},"error":message}),
+                    )
+                }
+            };
+            let _ = call.reply.try_send(answer);
+            if begin.elapsed() >= Duration::from_millis(3) {
+                break;
+            }
+        }
+        true
+    }
+
+    fn api_request(
+        &mut self,
+        data: &V,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<V>> {
+        if data["isVariable"] == true {
+            return Ok(Some(self.api_variables(data)?));
+        }
+        let action = command::text(data, "action")?;
+        if action.starts_with("get_") {
+            let mut envelope = json!({"action":action,"data":self.query_api(action,data)?});
+            // Never mirror arbitrary request fields, especially credentials.
+            for field in ["id", "showId", "slideId", "layoutId", "name"] {
+                if let Some(v) = data[field].as_str().filter(|s| s.len() <= 256) {
+                    envelope[field] = json!(v);
+                }
+            }
+            return Ok(Some(envelope));
+        }
+        let cmd = command::parse(data, self.project(), self.selection.show)?;
+        self.dispatch_api(cmd, w, cx)?;
+        Ok(None)
+    }
+}

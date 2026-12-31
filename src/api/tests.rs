@@ -1,0 +1,331 @@
+use super::{
+    command::{Command, group_target, parse},
+    snapshot::library,
+    wire::Server,
+};
+use crate::{Cmd, Desk, Project, Show, V, json};
+use freeshow_controls::Action;
+use gpui::{Context, Window};
+use std::{net::TcpStream, sync::Arc, time::Duration};
+use tungstenite::{
+    Message, WebSocket,
+    client::{IntoClientRequest, client},
+};
+
+const PASSWORD: &str = "unit-test-only-secret";
+const WAIT: Duration = Duration::from_secs(3);
+fn connection(server: &Server) -> TcpStream {
+    let stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    stream
+}
+fn read(socket: &mut WebSocket<TcpStream>) -> String {
+    socket.read().unwrap().into_text().unwrap().to_string()
+}
+fn assert_closed(socket: &mut WebSocket<TcpStream>) {
+    use std::io::ErrorKind;
+    use tungstenite::{Error, error::ProtocolError};
+    match socket.read() {
+        Ok(Message::Close(_))
+        | Err(
+            Error::AlreadyClosed
+            | Error::ConnectionClosed
+            | Error::Protocol(ProtocolError::ResetWithoutClosingHandshake),
+        ) => {}
+        Err(Error::Io(e))
+            if matches!(
+                e.kind(),
+                ErrorKind::ConnectionAborted
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::UnexpectedEof
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::NotConnected
+            ) => {}
+        other => panic!("Expected socket closure, got {other:?}"),
+    }
+}
+fn sample() -> Project {
+    let mut p = Project::empty();
+    p.shows = vec![
+        Arc::new(Show::new(
+            "First",
+            &[("Intro", "Welcome"), ("Verse", "One"), ("Verse", "Two")],
+        )),
+        Arc::new(Show::new("Last", &[("End", "Goodbye")])),
+    ];
+    p
+}
+#[test]
+fn native_json_bearer_auth_and_request_reply() {
+    let server = Server::start(0, PASSWORD).unwrap();
+    let mut req = format!("ws://127.0.0.1:{}/", server.port)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {PASSWORD}").parse().unwrap(),
+    );
+    let (mut socket, _) = client(req, connection(&server)).unwrap();
+    socket
+        .send(Message::text(
+            r#"{"action":"get_state","returnId":"untrusted"}"#,
+        ))
+        .unwrap();
+    let request = server.rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(request.data, json!({"action":"get_state"}));
+    let value = json!({"action":"get_state","data":{"locked":true}});
+    request.reply.send(Some(value.clone())).unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&read(&mut socket)).unwrap(),
+        value
+    );
+    drop(server);
+    assert_closed(&mut socket);
+}
+#[test]
+fn engine_io_open_connect_data_and_variable_exchange() {
+    let server = Server::start(0, PASSWORD).unwrap();
+    let url = format!(
+        "ws://localhost:{}/socket.io/?EIO=4&transport=websocket",
+        server.port
+    );
+    let (mut socket, _) = client(url.as_str(), connection(&server)).unwrap();
+    let hello = read(&mut socket);
+    let opening: V = serde_json::from_str(hello.strip_prefix('0').unwrap()).unwrap();
+    assert!(opening["sid"].is_string());
+    assert_eq!(opening["upgrades"], json!([]));
+    socket
+        .send(Message::text(format!("40{}", json!({"password":PASSWORD}))))
+        .unwrap();
+    assert!(read(&mut socket).starts_with("40{"));
+    for message in [
+        json!({"action":"next_slide"}),
+        json!({"isVariable":true,"keys":["show_name"]}),
+    ] {
+        let data = if message["action"].is_string() {
+            V::String(message.to_string())
+        } else {
+            message.clone()
+        };
+        socket
+            .send(Message::text(format!("42{}", json!(["data", data]))))
+            .unwrap();
+        let request = server.rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(request.data, message);
+        let variable = message["isVariable"] == true;
+        let reply = json!({"isVariable":true,"values":{"show_name":"Verse"}});
+        request
+            .reply
+            .send(variable.then_some(reply.clone()))
+            .unwrap();
+        if variable {
+            let answer = read(&mut socket);
+            assert_eq!(
+                serde_json::from_str::<V>(answer.strip_prefix("42").unwrap()).unwrap(),
+                json!(["data", reply])
+            );
+        }
+    }
+}
+#[test]
+fn client_auth_never_reaches_the_desk_and_unauthorized_requests_are_rejected() {
+    assert!(Server::start(0, "").is_err());
+    let server = Server::start(0, PASSWORD).unwrap();
+    let url = format!("ws://127.0.0.1:{}/", server.port);
+    let (mut socket, _) = client(url.as_str(), connection(&server)).unwrap();
+    socket
+        .send(Message::text(r#"{"action":"next_slide","auth":"invalid"}"#))
+        .unwrap();
+    let answer: V = serde_json::from_str(&read(&mut socket)).unwrap();
+    assert_eq!(answer["status"], 401);
+    assert!(server.rx.try_recv().is_err());
+    let (mut socket, _) = client(url.as_str(), connection(&server)).unwrap();
+    socket
+        .send(Message::text(
+            json!({"action":"get_output","token":PASSWORD,"authorization":"no"}).to_string(),
+        ))
+        .unwrap();
+    let request = server.rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(request.data, json!({"action":"get_output"}));
+    request.reply.send(None).unwrap();
+}
+#[test]
+fn web_origins_unrecognized_routes_and_large_frames_are_rejected() {
+    let server = Server::start(0, PASSWORD).unwrap();
+    let url = format!("ws://127.0.0.1:{}/", server.port);
+    let mut req = url.as_str().into_client_request().unwrap();
+    req.headers_mut()
+        .insert("Origin", "https://example.invalid".parse().unwrap());
+    assert!(client(req, connection(&server)).is_err());
+    let wrong = format!("{url}socket.io/?EIO=4&transport=polling");
+    assert!(client(wrong.as_str(), connection(&server)).is_err());
+    let (mut socket, _) = client(url.as_str(), connection(&server)).unwrap();
+    let _ = socket.send(Message::text("x".repeat(9 * 1024)));
+    assert_closed(&mut socket);
+    assert!(server.rx.try_recv().is_err());
+}
+#[test]
+fn one_based_indices_and_targeted_shows_are_resolved_before_dispatch() {
+    let p = sample();
+    let command = |v: V| parse(&v, &p, 0);
+    assert_eq!(
+        command(json!({"action":"index_select_project_item","index":2})).unwrap(),
+        Command::Control(Action::ProjectItem(1))
+    );
+    assert_eq!(
+        command(json!({"action":"name_select_slide","value":"Verse 2"})).unwrap(),
+        Command::Control(Action::GoTo(2))
+    );
+    let show = &p.shows[1];
+    let targeted =
+        json!({"action":"index_select_slide","index":1,"showId":show.key,"layoutId":show.layout()});
+    assert_eq!(
+        command(targeted).unwrap(),
+        Command::Control(Action::Cue {
+            show: show.key.clone(),
+            layout: show.layout().into(),
+            slide: show.cues[0].id.clone(),
+            index: 0
+        })
+    );
+    for index in [
+        json!(-1),
+        json!(0),
+        json!(1.2),
+        json!(4),
+        json!("2"),
+        V::Null,
+    ] {
+        assert!(command(json!({"action":"index_select_slide","index":index})).is_err());
+    }
+    assert!(command(json!({"action":"index_select_slide","index":1,"layoutId":"wrong"})).is_err());
+    assert!(command(json!({"action":"index_select_slide","index":1,"showId":"missing"})).is_err());
+}
+#[test]
+fn rejects_file_camera_external_and_destructive_commands() {
+    let p = sample();
+    for action in [
+        "play_media",
+        "start_camera",
+        "start_screen",
+        "play_audio",
+        "send_rest_command",
+        "start_output_recording",
+        "delete_project",
+        "set_show",
+        "delete_show",
+        "start_webrtc_stream",
+        "start_rtmp_stream",
+    ] {
+        assert!(parse(&json!({"action":action}), &p, 0).is_err(), "{action}");
+    }
+    for v in [
+        json!({"action":"lock_output","value":"true"}),
+        json!({"action":"clear_slide","callbackUrl":"bogus"}),
+        json!({"action":"video_seekto","seconds":-1}),
+        json!({"action":"change_volume","volume":101}),
+    ] {
+        assert!(parse(&v, &p, 0).is_err());
+    }
+}
+#[test]
+fn library_feedback_keeps_paths_and_sensitive_document_fields_local() {
+    let mut p = sample();
+    let show = Arc::make_mut(&mut p.shows[0]);
+    show.data["media"] = json!({"a":{"path":"/private/full-path.mp4"}});
+    show.data["private"] = json!({"token":"sensitive-token"});
+    let data = json!({"id":show.key});
+    for action in [
+        "get_projects",
+        "get_project",
+        "get_shows",
+        "get_show",
+        "get_show_layout",
+        "get_groups",
+        "get_plain_text",
+        "get_slide",
+    ] {
+        let args = if action == "get_project" || action == "get_projects" {
+            json!({})
+        } else {
+            data.clone()
+        };
+        let value = library(action, &args, &p, 0).unwrap().to_string();
+        assert!(!value.contains("full-path"));
+        assert!(!value.contains("sensitive-token"));
+    }
+    let entries = library("get_show_layout", &data, &p, 0).unwrap();
+    assert_eq!(entries[0]["index"], 0);
+    assert_eq!(entries[1]["id"], p.shows[0].cues[1].id);
+}
+impl Desk {
+    pub(crate) fn api_check(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(crate::operator::DATA.get().is_some());
+        assert!(self.api.server.is_none());
+        let original = self.screen.clone();
+        let old = self.selection.cue;
+        let lock = |value: bool| json!({"action":"lock_output","value":value});
+        self.handle(Cmd::Page("API"), w, cx);
+        self.api_request(&lock(true), w, cx).unwrap();
+        assert!(self.locked);
+        assert!(
+            self.api_request(&json!({"action":"next_slide"}), w, cx)
+                .is_err()
+        );
+        self.api_request(&lock(false), w, cx).unwrap();
+        self.handle(Cmd::Lock, w, cx);
+        assert!(self.api_request(&lock(false), w, cx).is_err());
+        self.handle(Cmd::Lock, w, cx);
+        self.handle(Cmd::Page("Edit"), w, cx);
+        assert!(
+            self.api_request(&json!({"action":"clear_all"}), w, cx)
+                .is_err()
+        );
+        self.handle(Cmd::Page("Show"), w, cx);
+        self.api_request(&json!({"action":"index_select_slide","index":2}), w, cx)
+            .unwrap();
+        let state = self
+            .api_request(&json!({"action":"get_state","auth":"not echoed"}), w, cx)
+            .unwrap()
+            .unwrap();
+        assert_eq!(state["data"]["index"], 1);
+        assert!(state.get("auth").is_none());
+        self.api_request(&json!({"action":"clear_slide"}), w, cx)
+            .unwrap();
+        self.api_request(&json!({"action":"clear_slide"}), w, cx)
+            .unwrap();
+        assert!(self.screen.hide_text);
+        self.api_request(&json!({"action":"restore_output"}), w, cx)
+            .unwrap();
+        assert!(!self.screen.hide_text);
+        self.screen = original;
+        self.selection.cue = old;
+        self.sync(cx);
+        assert!(self.api.server.is_none());
+    }
+}
+
+#[test]
+fn global_groups_wrap_and_skip_disabled_occurrences() {
+    let mut p = sample();
+    let s = Arc::make_mut(&mut p.shows[0]);
+    for c in s.cues.iter().skip(1) {
+        s.data["slides"][&c.id]["globalGroup"] = json!("verse");
+    }
+    assert!(matches!(
+        group_target(s, Some(1), "verse").unwrap(),
+        Action::Cue { index: 2, .. }
+    ));
+    assert!(matches!(
+        group_target(s, Some(2), "verse").unwrap(),
+        Action::Cue { index: 1, .. }
+    ));
+    s.order()[2]["disabled"] = json!(true);
+    s.compile().unwrap();
+    assert!(matches!(
+        group_target(s, Some(1), "verse").unwrap(),
+        Action::Cue { index: 1, .. }
+    ));
+    assert!(group_target(s, None, "missing").is_err());
+}
