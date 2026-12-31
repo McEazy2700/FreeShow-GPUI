@@ -287,6 +287,9 @@ impl Desk {
             if item.kind == Kind::Label {
                 tools = tools.child(Input::new(&draft.text));
             }
+            if matches!(item.kind, Kind::Current | Kind::Next) {
+                tools = tools.child(crate::chords::stage_controls(item.chords, cx));
+            }
             if item.kind == Kind::Timer {
                 let mut options = band().child(hint("Timer")).child(
                     button(cx, "Auto", ChooseTimer(None))

@@ -105,6 +105,8 @@ impl Rect {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
+    #[serde(default)]
+    pub chords: crate::chords::Style,
     pub kind: Kind,
     pub rect: Rect,
     pub size: u16,
@@ -136,6 +138,7 @@ impl Item {
             fg,
             align: "center".to_owned(),
             visible: true,
+            chords: crate::chords::Style::default(),
             timer: None,
             label: if kind == Kind::Label {
                 "Text".into()
@@ -236,6 +239,9 @@ impl Layout {
             );
             let align = format!("text-align: {};align-items: center;", item.align);
             let mut entry = json!({"type":kind,"slideOffset":offset,"enabled":item.visible,"style":style,"align":align});
+            if kind == "slide_text" {
+                entry["chords"] = item.chords.write();
+            }
             if kind == "timer"
                 && let Some(id) = &item.timer
             {
@@ -350,6 +356,7 @@ impl Layout {
             items.push(Item {
                 kind,
                 rect,
+                chords: crate::chords::Style::read(v),
                 visible: v["enabled"] != false,
                 timer: v["timer"]["id"]
                     .as_str()

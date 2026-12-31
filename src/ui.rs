@@ -559,6 +559,16 @@ impl Desk {
             );
         if self.page == "Edit" {
             let e = &self.editor;
+            if e.table.is_some() {
+                return right.child(
+                    col()
+                        .id("table-tools")
+                        .overflow_y_scroll()
+                        .p_3()
+                        .gap_2()
+                        .child(self.table_tools(cx)),
+                );
+            }
             return right.child(
                 col()
                     .id("format")
@@ -610,7 +620,7 @@ impl Desk {
                         self.cue()
                             .layers
                             .iter()
-                            .filter(|l| l.widget.is_some())
+                            .filter(|l| l.widget.is_some() && !table::is_layer(l))
                             .map(|l| {
                                 let label = if matches!(
                                     l.widget.as_deref(),
@@ -622,6 +632,15 @@ impl Desk {
                                 };
                                 button(cx, "delete", label, RemoveWidget(l.item))
                             }),
+                    )
+                    .child(title("Text box delay (seconds)"))
+                    .child(
+                        row()
+                            .gap_2()
+                            .child("In")
+                            .child(div().flex_1().child(input(&e.item_delays[0])))
+                            .child("Out")
+                            .child(div().flex_1().child(input(&e.item_delays[1]))),
                     )
                     .child(title("Reveal"))
                     .child(
@@ -799,6 +818,7 @@ impl Desk {
             "Draw" => self.draw_panel(main, width, height, cx),
             "Controls" => self.controls_panel(main, cx),
             "Playlists" => self.playlists_panel(main, cx),
+            "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Settings" => self.settings_panel(main, cx),
@@ -810,8 +830,10 @@ impl Desk {
         let e = &self.editor;
         let mut preview = e.cue.clone();
         let mut layer = e.style.clone();
-        let body = value(&e.body, cx);
-        if layer.text != body || e.styled {
+        let (body, _) = e.lyric_body(cx);
+        if let Some(draft) = &e.table {
+            draft.preview(&mut layer, &body);
+        } else if layer.text != body || e.styled {
             layer.text = body;
             let mut item = self.show().data["slides"][&preview.id]["items"][layer.item].clone();
             if item["lines"].is_array() {
@@ -842,8 +864,27 @@ impl Desk {
                             .when(l.item == e.style.item, |v| v.bg(rgb(LIGHT)))
                     }),
             )
+            .children(
+                e.cue
+                    .layers
+                    .iter()
+                    .filter(|l| table::is_layer(l))
+                    .enumerate()
+                    .map(|(n, l)| {
+                        button(
+                            cx,
+                            "",
+                            format!("Table {}", n + 1),
+                            Table(table::Action::Select(l.item)),
+                        )
+                        .when(l.item == e.style.item, |d| d.bg(rgb(LIGHT)))
+                    }),
+            )
             .child(button(cx, "add", "Text", AddBox))
-            .child(button(cx, "delete", "", RemoveBox));
+            .child(button(cx, "add", "Table", Table(table::Action::Add)))
+            .when(e.table.is_none(), |d| {
+                d.child(button(cx, "delete", "", RemoveBox))
+            });
         main.child(
             col()
                 .id("editor")
@@ -863,7 +904,11 @@ impl Desk {
                     cx,
                 )))
                 .child(box_buttons)
-                .child(input(&e.body).h(px(114.)))
+                .when_else(
+                    e.table.is_some(),
+                    |d| d.child(self.table_body(cx)),
+                    |d| d.child(self.chord_editor(width, cx)),
+                )
                 .child(title("Speaker notes"))
                 .child(input(&e.notes).h(px(67.))),
         )
@@ -1240,6 +1285,7 @@ impl Desk {
             }
             "Functions" => {
                 controls = controls
+                    .child(button(cx, "display", "OBS", Page("OBS")))
                     .child(button(cx, "display", "Camera", Page("Camera")))
                     .child(button(cx, "timer", "Timeline", Page("Timeline")))
                     .child(icon("timer", 20., PINK))
@@ -1311,6 +1357,7 @@ impl Render for Desk {
             );
         }
         head = self.camera_alert(head, cx);
+        head = self.obs_badge(head, cx);
         if !self.status.is_empty() {
             head = head.child(
                 button(cx, "", self.status.clone(), Dismiss)

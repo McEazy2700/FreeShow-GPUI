@@ -33,6 +33,7 @@ fn patch_line(line: &mut V, text: &str) {
         .sum::<usize>();
     let end = before.len() - suffix;
     let inserted = &text[prefix..text.len() - suffix];
+    crate::chords::reanchor(line, &before, prefix, end, inserted);
     let mut offset = 0;
     let mut replaced = false;
     let mut result = vec![];

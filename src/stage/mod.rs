@@ -36,6 +36,7 @@ pub enum Action {
     Move(i32),
     Copy,
     Color(u32),
+    ChordOption(crate::chords::Setting),
     ChooseTimer(Option<String>),
     Background(u32),
     Bold,
@@ -185,6 +186,7 @@ impl Draft {
                         self.choose(next, w, cx);
                     }
                     Hide => item.visible ^= true,
+                    ChordOption(option) => item.chords.change(option),
                     ChooseTimer(id) => item.timer = id,
                     Bold => item.bold ^= true,
                     Size(by) => item.size = item.size.saturating_add_signed(by).clamp(12, 400),

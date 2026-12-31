@@ -52,6 +52,8 @@ pub fn group_color(group: &str) -> u32 {
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
+    pub timing: Option<Arc<crate::timing::Timing>>,
+    pub chords: Option<Arc<crate::chords::Sheet>>,
     pub widget: Option<Arc<crate::widget::Widget>>,
     pub editable: bool,
     pub panel: Option<Arc<crate::decoration::Panel>>,
@@ -109,9 +111,13 @@ impl Layer {
             bound("height", 904., 1080.).max(1.),
         ];
         let mut layer = Self {
+            timing: source["actions"]
+                .is_object()
+                .then(|| Arc::new(crate::timing::Timing::read(&source["actions"]))),
+            chords: crate::chords::Sheet::read(source),
             widget: crate::widget::Widget::read(source),
             editable: source["lines"].is_array()
-                && !matches!(string(&source["type"]), "clock" | "qr_code"),
+                && !matches!(string(&source["type"]), "clock" | "qr_code" | "table"),
             panel: crate::decoration::Panel::read(box_style, bounds),
             fit: crate::decoration::Fit::read(source),
             click_reveal: source["clickReveal"] == true,
@@ -304,6 +310,9 @@ impl Show {
                     if i == 0 {
                         groups.push(cues.len());
                     }
+                    for item in array(&slide["items"]) {
+                        crate::table::validate(item)?;
+                    }
                     let layers: Vec<_> = array(&slide["items"])
                         .iter()
                         .enumerate()
@@ -311,7 +320,7 @@ impl Show {
                             it["lines"].is_array()
                                 || it["src"].is_string()
                                 || it["style"].is_string()
-                                || matches!(string(&it["type"]), "clock" | "qr_code")
+                                || matches!(string(&it["type"]), "clock" | "qr_code" | "table")
                         })
                         .filter_map(|(j, it)| {
                             let l = Layer::read(j, it);
@@ -324,8 +333,7 @@ impl Show {
                         .collect();
                     let text = layers
                         .iter()
-                        .filter(|l| l.editable && l.image.is_none())
-                        .map(|l| l.text.as_str())
+                        .filter_map(crate::table::plain)
                         .collect::<Vec<_>>()
                         .join("\n");
                     (
@@ -421,11 +429,16 @@ impl Show {
         }
         let slide = &mut self.data["slides"][&c.id];
         slide["notes"] = json!(notes);
+        let slide_locked = slide["locked"] == true;
         let items = slide["items"].as_array_mut().context("Invalid items")?;
         if layer.item == items.len() {
             items.push(make_item(text));
         }
         let item = items.get_mut(layer.item).context("Missing text box")?;
+        if item["type"] == "table" {
+            ensure!(!slide_locked, "This slide is locked");
+            return Ok(());
+        }
         ensure!(item["lines"].is_array(), "Select a text box");
         crate::formatting::update(item, layer, styled);
         Ok(())

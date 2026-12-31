@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod actions;
 mod audio;
+mod chords;
 mod controller;
 mod controls;
 mod decoration;
@@ -9,6 +10,7 @@ mod dynamic;
 mod formatting;
 mod library;
 mod live;
+mod obs;
 #[cfg(test)]
 mod operator;
 mod planning;
@@ -24,9 +26,11 @@ mod sections;
 mod session;
 mod show;
 mod stage;
+mod table;
 mod templates;
 mod text;
 mod timeline;
+mod timing;
 mod transition;
 mod ui;
 mod video;
@@ -224,8 +228,11 @@ enum Cmd {
     ExportProject,
     ExportPacked,
     Apply,
+    Chords(chords::Action),
+    ChordShow(i8),
     BoxAt(usize),
     AddBox,
+    Table(table::Action),
     Widget(&'static str),
     RemoveWidget(usize),
     RemoveBox,
@@ -271,6 +278,10 @@ fn value(f: &Field, cx: &App) -> String {
     f.read(cx).value().to_string()
 }
 struct Editor {
+    table: Option<table::Draft>,
+    item_delays: [Field; 2],
+    original_delays: [String; 2],
+    chord_mode: bool,
     drag: Option<position::Drag>,
     title: Field,
     group: Field,
@@ -295,6 +306,7 @@ impl Editor {
             .iter()
             .filter(|l| l.editable && l.image.is_none())
             .nth(which)
+            .or_else(|| c.layers.iter().find(|l| table::is_layer(l)))
             .cloned()
             .unwrap_or_else(|| {
                 Layer::blank(
@@ -303,12 +315,34 @@ impl Editor {
                         .map_or(0, Vec::len),
                 )
             });
-        let body = field(&style.text, "Slide text", 5, w, cx);
+        Self::at_layer(s, c, style, w, cx)
+    }
+    fn at_layer(s: &Show, c: &Cue, style: Layer, w: &mut Window, cx: &mut Context<Desk>) -> Self {
+        let original_delays = style
+            .timing
+            .as_deref()
+            .copied()
+            .unwrap_or_default()
+            .delays
+            .map(|t| (t as f64 / 1000.).to_string());
+        let item_delays = original_delays
+            .each_ref()
+            .map(|s| field(s, "Seconds", 1, w, cx));
+        let table = table::Draft::new(&s.data["slides"][&c.id]["items"][style.item]);
+        let body = if let Some(t) = &table {
+            field(t.text(), "Cell", 2, w, cx)
+        } else {
+            field(&style.text, "Slide text", 5, w, cx)
+        };
         let listener = cx.subscribe(&body, |_, _, _: &gpui_component::input::InputEvent, cx| {
             cx.notify()
         });
         Self {
+            chord_mode: false,
             drag: None,
+            table,
+            item_delays,
+            original_delays,
             title: field(s.name(), "Show title", 1, w, cx),
             group: field(&c.group, "Group", 1, w, cx),
             body,
@@ -325,8 +359,16 @@ impl Editor {
     }
     fn changed(&self, show: &Show, cx: &App) -> bool {
         self.styled
+            || self
+                .item_delays
+                .iter()
+                .enumerate()
+                .any(|(i, f)| value(f, cx) != self.original_delays[i])
             || self.transition_changed.contains(&true)
-            || value(&self.body, cx) != self.style.text
+            || self.table.as_ref().map_or_else(
+                || self.body_changed(cx),
+                |draft| draft.changed(&value(&self.body, cx)),
+            )
             || value(&self.title, cx) != show.name()
             || value(&self.notes, cx) != self.cue.notes
             || value(&self.group, cx) != self.cue.group
@@ -336,7 +378,8 @@ impl Editor {
     fn commit(&self, s: &mut Show, cx: &App) -> Result<()> {
         let c = &self.cue;
         let mut layer = self.style.clone();
-        layer.text = value(&self.body, cx);
+        let (text, annotations) = self.lyric_body(cx);
+        layer.text = text;
         let title = value(&self.title, cx);
         ensure!(!title.trim().is_empty(), "Enter a title");
         let seconds = value(&self.seconds, cx)
@@ -350,6 +393,33 @@ impl Editor {
             &value(&self.notes, cx),
             self.styled,
         )?;
+        if let Some(sheet) = annotations {
+            chords::apply(&mut s.data["slides"][&c.id]["items"][layer.item], &sheet)?;
+        }
+        for (i, key) in ["showTimer", "hideTimer"].iter().enumerate() {
+            let input = value(&self.item_delays[i], cx);
+            if input != self.original_delays[i] {
+                let seconds = input.trim().parse::<f64>().unwrap_or(-1.);
+                ensure!(
+                    (0.0..=86400.).contains(&seconds),
+                    "Enter a delay from 0 to 86400 seconds"
+                );
+                let actions = &mut s.data["slides"][&c.id]["items"][layer.item]["actions"];
+                ensure!(
+                    actions.is_null() || actions.is_object(),
+                    "Malformed text box actions"
+                );
+                actions[*key] = json!(seconds);
+            }
+        }
+        if let Some(draft) = &self.table {
+            draft.commit(
+                &mut s.data["slides"][&c.id]["items"][layer.item],
+                &layer.text,
+                &layer,
+                self.styled,
+            )?;
+        }
         s.data["name"] = json!(title);
         s.data["meta"]["author"] = json!(value(&self.author, cx));
         let entry = &mut s.order()[c.index];
@@ -402,6 +472,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    obs: obs::Panel,
     audio: audio::Library,
     live: live::Live,
     timeline: timeline::Sequencer,
@@ -471,6 +542,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            obs: obs::Panel::new(w, cx),
             audio: audio::Library::new(w, cx),
             live: live::Live::default(),
             timeline: timeline::Sequencer::new(w, cx),
@@ -527,8 +599,9 @@ impl Desk {
                 Timer::after(Duration::from_millis(interval)).await;
                 if this
                     .update(cx, |d, cx| {
-                        let mut repaint = false;
+                        let mut repaint = d.screen.pulse();
                         d.tick_audio(cx);
+                        d.tick_obs(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval =
                             if d.decoder.is_some() || d.live.running() || d.player.1.running() {
@@ -703,6 +776,7 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.obs.permission(self.page == "OBS" && !self.locked);
         if let Some(remote) = &self.remote {
             remote.publish(&self.screen, self.locked || self.page == "Edit");
         }
@@ -844,6 +918,9 @@ impl Desk {
             && matches!(
                 cmd,
                 BoxAt(_)
+                    | Table(
+                        table::Action::Select(_) | table::Action::Add | table::Action::Remove(_)
+                    )
                     | Widget(_)
                     | RemoveWidget(_)
                     | AddBox
@@ -1120,6 +1197,8 @@ impl Desk {
             }
             Scripture(action) => self.scripture_command(action, w, cx)?,
             StyleTemplate(action) => self.template_action(action, w, cx)?,
+            Chords(a) => self.chord_action(a, w, cx)?,
+            Table(action) => self.table_command(action, w, cx)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
             TransitionEdit(media, field) => {
                 use transition::{DIRECTIONS, EASINGS, KINDS, cycle};
@@ -1236,7 +1315,16 @@ impl Desk {
                 let c = &s.cues[self.selection.cue].clone();
                 ensure!(s.data["locked"] != true, "This show is locked");
                 let mut selected = self.selection.cue;
+                let shifting = matches!(cmd, ChordShow(_));
                 let mut selected_box = 0;
+                let table_cursor = if matches!(cmd, Apply) {
+                    self.editor
+                        .table
+                        .as_ref()
+                        .map(|draft| (self.editor.style.item, draft.cursor()))
+                } else {
+                    None
+                };
                 let parent = string(&s.order()[c.index]["id"]).to_owned();
                 if !matches!(cmd, Layout(_) | AddLayout | Add | Group(_)) {
                     ensure!(
@@ -1304,6 +1392,19 @@ impl Desk {
                         let item = self.editor.style.item;
                         ensure!(item < items.len(), "No text box selected");
                         items.remove(item);
+                    }
+                    ChordShow(step) => {
+                        selected_box = c
+                            .layers
+                            .iter()
+                            .filter(|l| l.editable && l.image.is_none())
+                            .position(|l| l.item == self.editor.style.item)
+                            .unwrap_or(0);
+                        if self.editor.changed(&s, cx) {
+                            self.editor.commit(&mut s, cx)?;
+                        }
+                        let n = chords::transpose_show(&mut s, step)?;
+                        self.status = format!("Transposed {n} chords by {step:+} semitone");
                     }
                     Apply => {
                         selected_box = c
@@ -1443,8 +1544,13 @@ impl Desk {
                 self.selection.project.shows[self.selection.show] = Arc::new(s);
                 self.selection.cue = selected;
                 self.changed(w, cx);
-                if selected_box > 0 {
+                if let Some((item, (r, c))) = table_cursor {
+                    self.select_table(item, r, c, w, cx)?;
+                } else if selected_box > 0 {
                     self.editor = Editor::at(self.show(), self.cue(), selected_box, w, cx);
+                }
+                if shifting {
+                    self.begin_chords(w, cx);
                 }
             }
         }

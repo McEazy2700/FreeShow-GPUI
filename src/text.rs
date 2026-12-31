@@ -68,6 +68,8 @@ pub fn load(path: &Path) -> Result<Show> {
         "pdf" => pdf::read(path),
         "pptx" | "ppsx" => pptx::read(path),
         "show" => Show::parse(&read(path, 64)?),
+        "csv" => crate::table::delimited(&name, &read(path, 4)?, ','),
+        "tsv" => crate::table::delimited(&name, &read(path, 4)?, '\t'),
         "txt" => text_show(&name, &read(path, 4)?, false),
         "" | "xml" | "opensong" | "openlyrics" => xml_show(&name, &read(path, 8)?),
         "cho" | "chordpro" | "chopro" | "crd" | "pro" => chordpro(&name, &read(path, 4)?),
@@ -255,19 +257,14 @@ pub fn text_show(name: &str, content: &str, opensong: bool) -> Result<Show> {
 // Chord positions use UTF-16 code units, matching the original application's
 // string indices, including when a lyric contains a non-BMP character.
 fn inline_chords(raw: &str) -> Line {
-    let mut line = Line::default();
-    let mut rest = raw;
-    let mut position = 0;
-    while let Some((before, tail)) = rest.split_once('[') {
-        let Some((chord, remaining)) = tail.split_once(']') else {
-            break;
-        };
-        line.text.push_str(before);
-        position += before.encode_utf16().count();
-        line.chord(position, chord);
-        rest = remaining;
+    let (text, marks) = crate::chords::parse_line(raw);
+    let mut line = Line {
+        text,
+        ..Default::default()
+    };
+    for mark in marks {
+        line.chord(mark.pos, &mark.key);
     }
-    line.text.push_str(rest);
     line
 }
 
@@ -280,7 +277,8 @@ fn chordpro(name: &str, source: &str) -> Result<Show> {
     let mut chorus = None;
     let mut in_chorus_end = None;
     let mut notes = vec![];
-    for line in source.lines().map(str::trim) {
+    for raw in source.lines() {
+        let line = raw.trim();
         if line.starts_with('#') {
             continue;
         }
@@ -350,7 +348,7 @@ fn chordpro(name: &str, source: &str) -> Result<Show> {
             };
             meta[key] = json!(value);
         } else {
-            song.pending.lines.push(inline_chords(line));
+            song.pending.lines.push(inline_chords(raw));
         }
     }
     song.finish(&section, false)?;

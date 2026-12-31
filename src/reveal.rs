@@ -62,8 +62,7 @@ impl Reveal {
         }
         snapshot.text = layers
             .iter()
-            .filter(|l| l.editable && l.image.is_none())
-            .map(|l| l.text.as_str())
+            .filter_map(crate::table::plain)
             .collect::<Vec<_>>()
             .join("\n")
             .into();

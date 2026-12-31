@@ -189,7 +189,22 @@ impl Deck<'_> {
                     continue;
                 }
                 "graphicFrame" => {
-                    self.work.warn("charts, tables or SmartArt");
+                    if let Some(table) = desc(shape, "tbl") {
+                        let rect = child(shape, "xfrm")
+                            .and_then(|xf| tr.bounds(xf))
+                            .unwrap_or(self.canvas);
+                        let (item, count, merged) =
+                            crate::table::powerpoint(table, rect.css(), self.scale, |n| {
+                                fill(n, &page.colors)
+                            })?;
+                        self.work.spend(count)?;
+                        if merged {
+                            self.work.warn("merged table cells");
+                        }
+                        page.items.push(item);
+                    } else {
+                        self.work.warn("charts or SmartArt");
+                    }
                     continue;
                 }
                 "cxnSp" => {

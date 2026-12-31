@@ -123,6 +123,26 @@ impl Snapshot {
                 root = root.child(container.items_center().child(content));
                 continue;
             }
+            if item.chords.enabled {
+                let source = match item.kind {
+                    Kind::Current => s.current.as_deref(),
+                    Kind::Next => s.next.as_deref(),
+                    _ => None,
+                };
+                let frame = crate::chords::Frame {
+                    width: iw,
+                    height: ih,
+                    font_size: item.size as f32 * scale,
+                    color: item.fg,
+                    bold: item.bold,
+                    align: &item.align,
+                    style: item.chords,
+                };
+                if let Some(sheet) = source.and_then(|c| frame.cue(c, fonts)) {
+                    root = root.child(container.child(sheet));
+                    continue;
+                }
+            }
             let text = self.text(item, s);
             if text.is_empty() {
                 continue;

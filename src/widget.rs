@@ -12,6 +12,7 @@ use std::{f32::consts::TAU, sync::Arc};
 
 #[derive(Debug)]
 pub enum Widget {
+    Table(crate::table::Table),
     Code {
         size: u16,
         spans: Vec<(u16, u16, u16)>,
@@ -24,6 +25,10 @@ pub enum Widget {
 impl Widget {
     pub fn read(v: &Value) -> Option<Arc<Self>> {
         match string(&v["type"]) {
+            "table" => crate::table::Table::read(v)
+                .ok()
+                .map(Self::Table)
+                .map(Arc::new),
             "qr_code" => {
                 let data = &v["qr_code"];
                 let text = string(&data["text"]);
@@ -88,9 +93,12 @@ impl Widget {
         }
     }
     pub fn ticking(&self) -> bool {
-        !matches!(self, Self::Code { .. })
+        !matches!(self, Self::Code { .. } | Self::Table(_))
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
+        if let Self::Table(table) = self.as_ref() {
+            return table.render(layer, box_view, width);
+        }
         let now = Local::now();
         if let Self::Clock(fmt, days) = self.as_ref() {
             let text = label(fmt, *days, now);

@@ -152,6 +152,9 @@ fn ease(id: &str, t: f32) -> f32 {
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Take {
+    pub item_end: u32,
+    pub prior_ms: u32,
+    pub between: bool,
     pub start: Instant,
     pub text: Transition,
     pub media: Transition,
@@ -161,7 +164,7 @@ impl Take {
         self.start.elapsed().as_millis().min(u32::MAX as u128) as u32
     }
     pub fn active(self) -> bool {
-        self.elapsed() < self.text.total().max(self.media.total())
+        self.elapsed() < self.text.total().max(self.media.total()).max(self.item_end)
     }
 }
 #[cfg(test)]

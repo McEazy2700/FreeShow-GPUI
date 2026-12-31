@@ -37,14 +37,32 @@ impl Screen {
             && self.current.as_ref().is_some_and(|c| c.id == next.id);
         self.previous = self.current.take().filter(|_| !same);
         self.was_hidden = [self.hide_text, self.hide_bg];
-        self.change = self.previous.as_ref().map(|_| {
-            let [text, media] = s.transitions(next);
-            Change {
-                start: Instant::now(),
-                text,
-                media,
-            }
-        });
+        let between = self.previous.is_some();
+        self.change =
+            (!same && (between || next.layers.iter().any(|l| l.timing.is_some()))).then(|| {
+                let [mut text, media] = s.transitions(next);
+                if !between {
+                    text.kind = "none";
+                }
+                let end = |cue: &Cue, enter| {
+                    cue.layers
+                        .iter()
+                        .filter_map(|l| l.timing.as_ref())
+                        .map(|timing| timing.end(text, enter, between))
+                        .max()
+                        .unwrap_or(0)
+                };
+                let item_end =
+                    end(next, true).max(self.previous.as_deref().map_or(0, |old| end(old, false)));
+                Change {
+                    start: Instant::now(),
+                    text,
+                    media,
+                    item_end,
+                    between,
+                    prior_ms: self.change.map_or(u32::MAX, |c| c.elapsed()),
+                }
+            });
         self.reveal = crate::reveal::Reveal::start(next);
         self.current = Some(
             self.reveal
@@ -99,16 +117,45 @@ impl Screen {
             })
             .unwrap_or_default()
     }
+    fn in_motion(&self, change: Change) -> bool {
+        let ms = change.elapsed();
+        if ms < change.text.total().max(change.media.total()) {
+            return true;
+        }
+        [(&self.current, true), (&self.previous, false)]
+            .iter()
+            .any(|(cue, enter)| {
+                cue.as_ref().is_some_and(|c| {
+                    c.layers
+                        .iter()
+                        .filter_map(|l| l.timing.as_ref())
+                        .any(|t| t.changing(change.text, ms, *enter, change.between))
+                })
+            })
+    }
+    // The ordinary operator tick wakes delayed transitions. Idle waits should
+    // not redraw a full projector at the display refresh rate.
+    pub fn pulse(&mut self) -> bool {
+        let Some(change) = self.change else {
+            return false;
+        };
+        if !change.active() {
+            self.change = None;
+            self.previous = None;
+            return true;
+        }
+        change.item_end > 0 && self.in_motion(change)
+    }
     pub fn animate(&self, w: &Window) {
-        if self.change.is_some_and(Change::active) {
+        if self.change.is_some_and(|c| c.active() && self.in_motion(c)) {
             w.request_animation_frame();
         }
     }
     fn compose(&self, w: f32, fonts: &WindowTextSystem) -> Div {
-        let Some((change, old, new)) = self
+        let Some((change, new)) = self
             .change
             .filter(|c| c.active())
-            .and_then(|c| Some((c, self.previous.as_deref()?, self.current.as_deref()?)))
+            .and_then(|c| Some((c, self.current.as_deref()?)))
         else {
             return render_slide(
                 self.current.as_deref(),
@@ -119,6 +166,7 @@ impl Screen {
                 fonts,
             );
         };
+        let old = self.previous.as_deref().unwrap_or(new);
         let ms = change.elapsed();
         let mut view = frame_base(w);
         if !self.hide_bg {
@@ -143,23 +191,24 @@ impl Screen {
                 }
             }
         }
-        let (out, incoming) = change.text.poses(ms);
-        if let Some(pose) = out {
-            view = view.child(place(w, pose, |size| {
-                items(
-                    old,
-                    size,
-                    self.hide_text || self.was_hidden[0],
-                    self.hide_bg || self.was_hidden[1],
-                    fonts,
-                )
-            }));
+        if change.between {
+            view = view.child(items(
+                old,
+                w,
+                self.hide_text || self.was_hidden[0],
+                self.hide_bg || self.was_hidden[1],
+                fonts,
+                Some((change, ms, false)),
+            ));
         }
-        if let Some(pose) = incoming {
-            view = view.child(place(w, pose, |size| {
-                items(new, size, self.hide_text, self.hide_bg, fonts)
-            }));
-        }
+        view = view.child(items(
+            new,
+            w,
+            self.hide_text,
+            self.hide_bg,
+            fonts,
+            Some((change, ms, true)),
+        ));
         view
     }
     pub fn frame(&self, w: f32, fonts: &WindowTextSystem) -> Div {
@@ -307,6 +356,15 @@ impl Screen {
             if (i < 2 && self.current.is_none()) || (i == 2 && self.next.is_none()) {
                 continue;
             }
+            let source = match i {
+                0 => self.current.as_deref(),
+                2 => self.next.as_deref(),
+                _ => None,
+            };
+            if let Some(sheet) = crate::chords::standard(source, l, w, fonts) {
+                d = d.child(sheet.when(i == 2, |d| d.border_t_1().border_color(rgb(0x51515a))));
+                continue;
+            }
             let (size, label) = l.rich.label(l, fonts);
             let scaled = (size * w / 1920.).max(1.);
             d = d.child(
@@ -347,7 +405,7 @@ fn render_slide(
         }
     }
     if let Some(c) = c {
-        view = view.child(items(c, w, hide_text, hide_bg, fonts));
+        view = view.child(items(c, w, hide_text, hide_bg, fonts, None));
     }
     view
 }
@@ -406,12 +464,39 @@ fn background(c: &Cue, w: f32) -> Div {
     }
     view
 }
-fn items(c: &Cue, w: f32, hide_text: bool, hide_bg: bool, fonts: &WindowTextSystem) -> Div {
+fn items(
+    c: &Cue,
+    w: f32,
+    hide_text: bool,
+    hide_bg: bool,
+    fonts: &WindowTextSystem,
+    progress: Option<(Change, u32, bool)>,
+) -> Div {
     let mut view = plane(w);
-    let scale = w / 1920.;
+    let global = progress.map_or(Some(Pose::REST), |(change, ms, enter)| {
+        let (a, b) = change.text.poses(ms);
+        if enter { b } else { a }
+    });
     for layer in c.layers.iter() {
-        let [x, y, width, height] = layer.bounds.map(|v| v * scale);
+        let p = match (progress, &layer.timing) {
+            (Some((change, ms, enter)), Some(timing)) => {
+                if !enter && timing.delays[0] > change.prior_ms {
+                    continue;
+                }
+                timing.pose(change.text, ms, enter, change.between)
+            }
+            _ => global,
+        };
+        let Some(pose) = p else {
+            continue;
+        };
+        let scale = w * pose.scale / 1920.;
+        let [mut x, mut y, width, height] = layer.bounds.map(|v| v * scale);
+        let center = (1. - pose.scale) * 0.5;
+        x += w * (pose.left + center);
+        y += w * 9. / 16. * (pose.top + center);
         let container = col()
+            .opacity(pose.opacity)
             .absolute()
             .left(px(x))
             .top(px(y))

@@ -27,6 +27,10 @@ dirs = "6"
 hayro = "0.10"
 flate2 = "1"
 qrcodegen = "1.8"
+base64 = "0.22"
+sha2 = "0.10"
+zeroize = "1"
+tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 [build-dependencies]
 winresource = "0.1"
 
