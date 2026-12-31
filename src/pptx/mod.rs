@@ -247,13 +247,17 @@ impl Deck<'_> {
                     let kind = child(p, "prstGeom")
                         .and_then(|n| n.attribute("prst"))
                         .unwrap_or("rect");
-                    if !matches!(
-                        kind,
-                        "rect" | "ellipse" | "roundRect" | "triangle" | "diamond"
-                    ) {
-                        self.work.warn("complex shapes");
+                    if let Some(shape) = crate::shapes::powerpoint(kind, ink, &rect.css()) {
+                        page.items.push(shape);
+                    } else {
+                        if !matches!(
+                            kind,
+                            "rect" | "ellipse" | "roundRect" | "triangle" | "diamond"
+                        ) {
+                            self.work.warn("complex shapes");
+                        }
+                        page.image(self.art.shape(kind, ink, rect)?, rect);
                     }
-                    page.image(self.art.shape(kind, ink, rect)?, rect);
                 }
                 if child(p, "gradFill").is_some() || child(p, "custGeom").is_some() {
                     self.work.warn("gradients or custom geometry");

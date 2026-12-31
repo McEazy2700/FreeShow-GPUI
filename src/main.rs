@@ -45,6 +45,7 @@ mod scripture;
 mod search;
 mod sections;
 mod session;
+mod shapes;
 mod shortcuts;
 mod show;
 mod stage;
@@ -294,6 +295,9 @@ enum Cmd {
     ChordShow(i8),
     BoxAt(usize),
     AddBox,
+    AddShape,
+    Shape(shapes::Action),
+    ShapeOrder(bool),
     Table(table::Action),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
@@ -373,6 +377,7 @@ struct Editor {
     style: Layer,
     _listener: Subscription,
     styled: bool,
+    shape_tools: bool,
 }
 impl Editor {
     fn new(s: &Show, c: &Cue, w: &mut Window, cx: &mut Context<Desk>) -> Self {
@@ -435,6 +440,7 @@ impl Editor {
             transition_changed: [false; 2],
             seconds: field(&c.delay.to_string(), "Seconds", 1, w, cx),
             cue: c.clone(),
+            shape_tools: s.data["slides"][&c.id]["items"][style.item]["gpuiShape"].is_string(),
             style,
             styled: false,
         }
@@ -469,6 +475,10 @@ impl Editor {
             .parse::<u64>()
             .map_err(|_| anyhow::anyhow!("Use whole seconds"))?;
         ensure!(seconds <= 86400, "Maximum 86400 seconds");
+        ensure!(
+            s.data["slides"][&c.id]["items"][layer.item]["locked"] != true,
+            "This item is locked"
+        );
         if let Some(inline) = &self.inline {
             let items = &mut s.data["slides"][&c.id]["items"];
             if items.is_null() {
@@ -1134,6 +1144,8 @@ impl Desk {
                     | Widget(_)
                     | RemoveWidget(_)
                     | AddBox
+                    | AddShape
+                    | ShapeOrder(_)
                     | Quick(quickedit::Action::Open(_))
                     | Page(_)
                     | Plan(
@@ -1492,6 +1504,7 @@ impl Desk {
                     "Loaded chart data. Choose a type below the chart number to update it.".into();
             }
             Table(action) => self.table_command(action, w, cx)?,
+            Shape(a) => self.shape_command(a)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
             Animate(action) => self
                 .editor
@@ -1686,6 +1699,10 @@ impl Desk {
                         );
                         items.remove(k);
                     }
+                    AddShape => selected_box = shapes::append(&mut s, c)?,
+                    ShapeOrder(front) => {
+                        selected_box = shapes::order(&mut s, c, self.editor.style.item, front)?
+                    }
                     AddBox => {
                         selected_box = c
                             .layers
@@ -1707,6 +1724,7 @@ impl Desk {
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
                         let item = self.editor.style.item;
                         ensure!(item < items.len(), "No text box selected");
+                        ensure!(items[item]["locked"] != true, "This item is locked");
                         items.remove(item);
                     }
                     ChordShow(step) => {

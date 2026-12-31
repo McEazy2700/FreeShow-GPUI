@@ -419,7 +419,8 @@ fn operator_windows() {
                                         d.handle(Undo(false),w,cx);
                                         assert_eq!(d.cue().layers.last().unwrap().item,i);
                                     }
-                                    184 => {
+                                    184..=188 => d.exercise_shapes(step - 184, w, cx),
+                                189 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -429,7 +430,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 184 {
+                if step == 189 {
                     break;
                 }
                 if advance {

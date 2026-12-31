@@ -592,6 +592,14 @@ pub(crate) fn items(
         for (dx, dy, opacity) in crate::animation::samples(pose, w / 1920.) {
             let x = x + dx;
             let y = y + dy;
+            let hidden = if layer.image.is_some() {
+                hide_bg
+            } else {
+                hide_text
+            };
+            if !hidden && let Some(panel) = &layer.panel {
+                view = panel.behind(view, [x, y, width, height], scale, opacity);
+            }
             let container = col()
                 .opacity(opacity)
                 .absolute()

@@ -584,6 +584,7 @@ impl Desk {
                     .child(row().child(div().min_w_0().flex_1().child(input(&e.family))).child(button(cx,"","Set",Format("family"))))
                     .child(row().child(div().min_w_0().flex_1().child(input(&e.points))).child(button(cx,"","Set",Format("points"))))
                     .child(div().text_size(px(11.)).child("Select words to style them, or leave the selection empty to style the whole box."))
+                    .child(self.shape_controls(cx))
                     .child(title("Position"))
                     .child(
                         div()
@@ -1037,10 +1038,18 @@ impl Desk {
                     .filter(|l| l.editable && l.image.is_none())
                     .enumerate()
                     .map(|(n, l)| {
-                        button(cx, "", format!("Text {}", n + 1), BoxAt(n))
-                            .when(l.item == e.style.item, |v| {
-                                v.bg(crate::theme::chrome(LIGHT))
-                            })
+                        button(
+                            cx,
+                            "",
+                            shapes::box_name(
+                                &self.show().data["slides"][&e.cue.id]["items"][l.item],
+                                n,
+                            ),
+                            BoxAt(n),
+                        )
+                        .when(l.item == e.style.item, |v| {
+                            v.bg(crate::theme::chrome(LIGHT))
+                        })
                     }),
             )
             .children(
@@ -1062,6 +1071,7 @@ impl Desk {
                     }),
             )
             .child(button(cx, "add", tr("Text"), AddBox))
+            .child(button(cx, "add", "Shape", AddShape))
             .child(button(cx, "add", tr("Table"), Table(table::Action::Add)))
             .when(e.table.is_none(), |d| {
                 d.child(button(cx, "delete", "", RemoveBox))

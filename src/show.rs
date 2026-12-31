@@ -370,6 +370,10 @@ impl Show {
                         .collect();
                     let text = layers
                         .iter()
+                        .filter(|layer| {
+                            !layer.text.is_empty()
+                                || !slide["items"][layer.item]["gpuiShape"].is_string()
+                        })
                         .filter_map(crate::table::plain)
                         .collect::<Vec<_>>()
                         .join("\n");
