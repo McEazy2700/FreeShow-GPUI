@@ -272,6 +272,15 @@ impl Planner {
     fn timers(&self) -> impl Iterator<Item = &TimerSpec> {
         self.library.timers.iter().chain(self.imported.iter())
     }
+    pub(crate) fn dynamic_timer(&self, id: &str) -> Option<(i64, bool)> {
+        let spec = self.spec(id)?;
+        let (seconds, left) = spec.value(
+            &self.running.get(id).copied().unwrap_or_default(),
+            self.tick(),
+            &self.library.events,
+        )?;
+        Some((seconds, spec.overflow && left < 0))
+    }
     pub fn timer_choices(&self) -> impl Iterator<Item = (&str, &str)> {
         self.timers().map(|t| (t.id.as_str(), t.name.as_str()))
     }

@@ -26,6 +26,18 @@ impl Desk {
             .position
             .as_ref()
             .and_then(|(key, _)| self.project().shows.iter().find(|s| s.key == *key));
+        let mut layout = layout;
+        if layout
+            .items
+            .iter()
+            .any(|item| item.kind == Kind::Label && item.label.contains('{'))
+        {
+            for item in &mut Arc::make_mut(&mut layout).items {
+                if item.visible && item.kind == Kind::Label && item.label.contains('{') {
+                    item.label = self.dynamic_text(&item.label);
+                }
+            }
+        }
         let mut clocks = std::collections::HashMap::new();
         for item in layout
             .items

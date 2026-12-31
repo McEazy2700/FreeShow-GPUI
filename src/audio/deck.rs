@@ -432,6 +432,19 @@ pub(crate) struct Mixer {
     pub(super) decks: [Option<Deck>; 2],
 }
 impl Mixer {
+    pub(crate) fn dynamic_deck(&self) -> Option<(Option<&Path>, String, u64, u64, u8)> {
+        let deck = self.decks.iter().flatten().next()?;
+        let n = deck.index();
+        let path = deck.list.songs.get(n)?;
+        let (pos, end) = deck.position();
+        Some((
+            Some(path.as_path()),
+            deck.list.title(n),
+            pos,
+            end.unwrap_or(0),
+            deck.volume(),
+        ))
+    }
     pub(crate) fn stop_all(&mut self) {
         self.decks = [None, None];
     }

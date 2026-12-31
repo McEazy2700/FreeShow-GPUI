@@ -1,6 +1,8 @@
 //! A stage draft is local to the operator until Save & use commits the layout.
 //! Switching layouts never changes the audience frame or advances the show.
 mod layout;
+#[path = "../migration/stage.rs"]
+mod migration;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -271,6 +273,12 @@ fn path() -> PathBuf {
     home().join("stages.json")
 }
 impl Designer {
+    pub(crate) fn dynamic_name(&self) -> &str {
+        self.book
+            .active
+            .and_then(|i| self.book.layouts.get(i))
+            .map_or("", |layout| layout.name.as_str())
+    }
     pub fn uses_timer(&self, id: Option<&str>) -> bool {
         self.book
             .active

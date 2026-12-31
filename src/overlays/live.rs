@@ -9,6 +9,7 @@ use std::time::Instant;
 struct Active {
     start: Instant,
     card: Card,
+    dynamic: Option<Arc<crate::Cue>>,
     expires: Option<Instant>,
     entrance: Option<Take>,
 }
@@ -23,11 +24,12 @@ impl Stack {
     }
     pub(crate) fn ticking(&self) -> bool {
         self.0.iter().any(|a| {
-            a.card
-                .cue
-                .layers
-                .iter()
-                .any(|l| l.widget.as_ref().is_some_and(|w| w.ticking()))
+            a.dynamic.is_some()
+                || a.card
+                    .cue
+                    .layers
+                    .iter()
+                    .any(|l| l.widget.as_ref().is_some_and(|w| w.ticking()))
         })
     }
     // Overlay transitions have their own origin. A later slide change must not
@@ -99,6 +101,7 @@ impl Stack {
                 prior_ms: 0,
             }),
             card: card.clone(),
+            dynamic: card.cue.text.contains('{').then(|| card.cue.clone()),
             expires: card.duration().and_then(|t| now.checked_add(t)),
         };
         if let Some(i) = active.iter().position(|a| a.card.key == card.key) {
@@ -180,6 +183,25 @@ impl Screen {
     }
 }
 impl Desk {
+    pub(crate) fn refresh_dynamic_overlays(&mut self) {
+        let mut stack = self.screen.overlay_layers.clone();
+        let mut changed = false;
+        for i in 0..stack.0.len() {
+            let item = &stack.0[i];
+            let Some(original) = &item.dynamic else {
+                continue;
+            };
+            let display = self.dynamic_overlay(original);
+            if display.text != item.card.cue.text {
+                Arc::make_mut(&mut stack.0)[i].card.cue = display;
+                changed = true;
+            }
+        }
+        if changed {
+            self.screen.overlay = stack.summary();
+            self.screen.overlay_layers = stack;
+        }
+    }
     pub(crate) fn overlay_cue(&mut self, n: usize) {
         let show = self.show();
         let Some(cue) = show.cues.get(n) else {

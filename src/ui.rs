@@ -881,6 +881,7 @@ impl Desk {
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
+            "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
             "Themes" => self.themes_panel(main, cx),
@@ -1034,6 +1035,10 @@ impl Desk {
                 Page("Shortcuts"),
             ))
             .child(button(cx, "audio", "Audio outputs", Page("Routing")))
+            .when(cfg!(all(windows, target_arch = "x86_64")), |s| {
+                s.child(button(cx, "play", "NDI® video output", Page("Broadcast")))
+                    .child(broadcast::credit(cx))
+            })
             .child(button(cx, "settings", "FreeShow API", Page("API")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(button(cx, "paint", "Themes", Page("Themes")))
@@ -1047,7 +1052,7 @@ impl Desk {
         main.child(list)
     }
     fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
-        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show")))
+        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").when(cfg!(all(windows,target_arch="x86_64")),|s|s.child(broadcast::credit(cx))).child(button(cx,"back","Back",Page("Show")))
     }
     pub(super) fn transport(
         &self,
@@ -1533,6 +1538,7 @@ impl Render for Desk {
         head = self.camera_alert(head, cx);
         head = self.obs_badge(head, cx);
         head = self.macro_badge(head, cx);
+        head = self.broadcast_badge(head, cx);
         head = self.api_badge(head, cx);
         if !self.status.is_empty() {
             head = head.child(

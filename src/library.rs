@@ -5,11 +5,13 @@ use std::path::Path;
 pub struct Player(
     pub Option<freeshow_media::Player>,
     pub(crate) crate::audio::Mixer,
+    pub(crate) Option<PathBuf>,
 );
 impl Player {
     pub fn stop(&mut self) {
         self.0 = None;
         self.1.stop_all();
+        self.2 = None;
     }
     pub fn play(&mut self, p: &Path, output: Option<freeshow_media::Endpoint>) -> Result<()> {
         ensure!(
@@ -21,6 +23,7 @@ impl Player {
             "Select a supported audio file"
         );
         self.0 = Some(freeshow_media::Player::open_on(p, false, output)?);
+        self.2 = Some(p.to_owned());
         Ok(())
     }
 }

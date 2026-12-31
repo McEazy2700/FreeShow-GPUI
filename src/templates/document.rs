@@ -55,7 +55,7 @@ fn capture(item: &V) -> V {
 }
 
 impl Template {
-    fn parse(mut raw: V) -> Result<Self> {
+    pub(super) fn parse(mut raw: V) -> Result<Self> {
         ensure!(raw.is_object(), "Expected FreeShow template JSON");
         if raw.get("template").is_none() {
             raw = json!({"template":raw});

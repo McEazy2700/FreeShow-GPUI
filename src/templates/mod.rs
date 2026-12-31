@@ -5,6 +5,8 @@ use crate::ui::button;
 use anyhow::Context as _;
 use document::Template as Style;
 mod document;
+#[path = "../migration/templates.rs"]
+mod migration;
 
 #[derive(Clone, Debug)]
 pub(super) enum Action {

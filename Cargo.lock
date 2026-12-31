@@ -2152,6 +2152,7 @@ dependencies = [
  "image",
  "libc",
  "qrcodegen",
+ "raw-window-handle",
  "roxmltree 0.21.3",
  "rust-embed",
  "serde",

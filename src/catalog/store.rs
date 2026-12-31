@@ -20,7 +20,7 @@ const MAX_INDEX: u64 = 128 * 1024 * 1024;
 const MAX_SHOWS: usize = 50_000;
 const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
 
-fn regular(path: &Path) -> Result<fs::Metadata> {
+pub(super) fn regular(path: &Path) -> Result<fs::Metadata> {
     ensure!(local_file(path), "Choose a local library");
     let meta = path.symlink_metadata()?;
     ensure!(
@@ -39,13 +39,13 @@ fn link_like(meta: &fs::Metadata) -> bool {
     }
     meta.file_type().is_symlink()
 }
-fn folder(path: &Path) -> bool {
+pub(super) fn folder(path: &Path) -> bool {
     local_file(path)
         && path
             .symlink_metadata()
             .is_ok_and(|m| m.is_dir() && !link_like(&m))
 }
-fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let size = regular(path)?.len();
     ensure!(size <= limit, "File exceeds {} MiB", limit >> 20);
     let mut buf = Vec::with_capacity(size as usize);
@@ -59,7 +59,7 @@ fn decode<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Result<T> 
         raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw),
     )?)
 }
-fn configuration(path: &Path, name: &str) -> Result<V> {
+pub(super) fn configuration(path: &Path, name: &str) -> Result<V> {
     if !folder(path) {
         return Ok(json!({}));
     }
@@ -133,7 +133,7 @@ impl Entry {
             author,
             count: show.cues.len(),
             archived: false,
-            favorite: false,
+            favorite: crate::organization::favorite(show),
             private: s["private"] == true,
             locked: s["locked"] == true,
             search: search.to_lowercase(),
@@ -152,6 +152,8 @@ pub(super) struct Plan {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Book {
+    #[serde(default)]
+    pub migration: Option<super::migration::Report>,
     #[serde(skip)]
     pub dir: PathBuf,
     pub name: String,
@@ -203,7 +205,7 @@ fn plan_folder(v: &V, folders: &V) -> String {
     names.reverse();
     names.join(" / ")
 }
-fn layout(path: &Path) -> Result<(PathBuf, PathBuf)> {
+pub(super) fn layout(path: &Path) -> Result<(PathBuf, PathBuf)> {
     ensure!(
         folder(path),
         "Choose a local FreeShow or Shows folder, not a link"
@@ -354,6 +356,7 @@ impl Book {
             warnings.first().map_or("", String::as_str)
         );
         let book = Self {
+            migration: None,
             dir: root.join(id()),
             extras: json!({}),
             source: source.to_owned(),
@@ -600,6 +603,7 @@ impl Book {
             .prefix("staging-")
             .tempdir_in(root)?;
         let book = Self {
+            migration: None,
             dir: root.join(id()),
             source: PathBuf::from("Local library"),
             name: title.to_owned(),

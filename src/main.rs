@@ -4,6 +4,7 @@ mod animation;
 mod api;
 mod audio;
 mod bindings;
+mod broadcast;
 mod catalog;
 mod chords;
 mod clip;
@@ -212,6 +213,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 cx.notify();
                                 return false;
                             }
+                            d.broadcast.stop();
                             true
                         })
                         .unwrap_or(true);
@@ -532,6 +534,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    broadcast: broadcast::Panel,
     macros: macros::Deck,
     api: api::Panel,
     probe_frame: bool,
@@ -609,6 +612,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            broadcast: broadcast::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
@@ -686,6 +690,7 @@ impl Desk {
                         repaint |= d.screen.expire_overlays(Instant::now());
                         d.tick_audio(cx);
                         d.tick_obs(cx);
+                        d.tick_broadcast(cx);
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
@@ -875,10 +880,12 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.broadcast_guard();
         if self.drawer != "Player" {
             self.preview.close();
         }
         self.close_hidden_timecode(cx);
+        self.refresh_dynamic_overlays();
         self.macro_guard();
         if self.page != "Themes" {
             self.themes.end_preview();
@@ -1297,6 +1304,7 @@ impl Desk {
             Quit => {
                 self.check_quick_edit(cx)?;
                 self.writer.flush()?;
+                self.broadcast.stop();
                 w.remove_window();
             }
             Dismiss => {}

@@ -11,10 +11,14 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 | Audience and stage | `scripts/visual.py` saves screenshots of both windows, checks text with OCR, examines colors and frame changes, and verifies stage notes stay off the projector. | Physical projectors, different scaling across displays, reconnecting monitors, frame timing under sustained load |
 | File import | `scripts/import_visual.py` opens nine documents with the application executable. It reads audience text after each take, including repeated chorus order, PDF and PowerPoint pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
 | Document safety | Unit tests for simultaneous sessions, damaged primary files, unknown properties, project item order, media packing, failed imports, undo snapshots and atomic writes | Interrupted upgrades, storage exhaustion, long Windows paths, permissions and simultaneous editing |
+| Drawing | `scripts/ink.py` drags the actual pen. The audience must restore identical pixels on undo and redo and ignore a second stroke when locked. | Tablet pressure and touch devices |
+| Private video | `scripts/player.py` compares the audience before and during silent preview. It holds the preview, takes it live, checks image similarity and verifies the output stays paused. | Third-party hardware codecs, multi-hour playback and physical audio routes |
 | Graphics and media | Synthetic silent H.264 fixture, one-shot auto-advance, independent text and media transitions, long and multilingual text, hidden layers, images, a decodable QR code, custom clock, and panel colors and bounds | Hardware codecs, multiple audio interfaces, hours-long playback, typography with missing fonts and complex scripts |
 | Controls | Loopback UDP, command learning, persistence, output lock and prevention of echo. MIDI messages are tested in memory. A local simulated OBS WebSocket 5 peer checks authentication, command handling and status updates. | Physical MIDI ports, real OBS streaming and recording, reconnects and controller interoperability |
 | Stage design, calendar and scripture | Layout, timer, scheduling, edition persistence and reference parser tests. The desktop scenario also edits a stage, runs a timer and opens a local edition. | Cross-time-zone scheduling, multiple editions side by side, large installed catalogs and existing stage libraries |
 | Windows packaging | Release build and self-test, dependency and loader check, desktop scenario, packaged app startup, message loop responsiveness, normal close and SHA-256 | Testing the exact download on clean Windows 10/11 installations with different GPUs and audio devices |
+
+[Private video preview and paused take](video-preview.jpg) · [Audience drawing, undo and redo](drawing.jpg)
 
 ## Reproduction
 
@@ -48,3 +52,10 @@ On the Linux debug build with software graphics, the initial 100-key run verifie
 ## Remaining compatibility work
 
 The native client currently speaks a separate remote protocol. Check upstream API compatibility, provider and cloud sync, import and export formats, live capture, NDI, streaming integrations, translation coverage, accessibility, dynamic content, effects and per-item animation separately before relying on this port in a production event. The benchmarks in this repository do not establish end-to-end performance against the original application.
+
+
+## Release compiler comparison
+
+At commit 916845e, two Linux x64 executables used identical dependencies with a layout probe enabled for testing. The standard executable was 38,945,976 bytes. Changing the application crate alone to one code generation unit and size optimization reduced it to 37,305,528 bytes. Both passed the built-in self-test.
+
+A balanced run alternated the configurations on one logical CPU. Each sample measured the median of 21 compiles of a 5,000-reference arrangement. The median across 24 samples per configuration was 1,559.5 µs for the normal build and 1,814.5 µs for the size-optimized build. This workload favored the normal compiler settings. Timing in a shared VM is noisy. Windows emits a different executable.

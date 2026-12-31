@@ -1,6 +1,8 @@
 //! Snapshot FreeShow's Shows and Config folders without loading the entire
 //! library into a service. I/O, indexing and preview compilation run off the UI.
 mod bundle;
+#[path = "../migration/mod.rs"]
+pub(crate) mod migration;
 mod panel;
 mod store;
 #[cfg(test)]
@@ -22,6 +24,7 @@ use store::Book;
 const PAGE: usize = 24;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action {
+    Migration(migration::Action),
     Import,
     Create,
     Collection(usize),
@@ -44,6 +47,7 @@ pub(crate) enum Action {
 }
 #[derive(Default, Clone)]
 struct Filter {
+    folder: Option<usize>,
     service: bool,
     history: bool,
     favorites: bool,
@@ -62,7 +66,15 @@ impl Filter {
             b.plans
                 .iter()
                 .enumerate()
-                .filter(|(_, plan)| (self.history || !plan.archived) && matches(&plan.search))
+                .filter(|(_, plan)| {
+                    (self.history || !plan.archived)
+                        && self.folder.is_none_or(|i| {
+                            b.migration
+                                .as_ref()
+                                .is_some_and(|report| report.folder_of(&plan.key) == i)
+                        })
+                        && matches(&plan.search)
+                })
                 .map(|(i, _)| i)
                 .collect()
         } else {
@@ -82,6 +94,7 @@ impl Filter {
 }
 #[derive(Default)]
 pub(crate) struct Catalog {
+    migration: migration::Wizard,
     initialized: bool,
     busy: bool,
     sources: Vec<(PathBuf, String)>,
@@ -100,6 +113,8 @@ pub(crate) struct Catalog {
     title: Option<Field>,
 }
 enum ResultPage {
+    Review(migration::Prepared),
+    Install(migration::Kind, serde_json::Value),
     Collection(Vec<(PathBuf, String)>, Option<Book>),
     Updated(Book),
     Preview(usize, Selection),
@@ -193,7 +208,19 @@ impl Desk {
                 c.busy = false;
                 match result {
                     Err(e) => d.status = format!("Library • {e:#}"),
+                    Ok(ResultPage::Review(pending)) => d.migration_review(pending, w, cx),
+                    Ok(ResultPage::Install(kind, doc)) => {
+                        if let Err(e) = d.install_migrated(kind, doc, w, cx) {
+                            d.status = format!("Library • {e:#}");
+                        }
+                    }
                     Ok(ResultPage::Collection(sources, book)) => {
+                        c.migration = Default::default();
+                        d.status = format!(
+                            "Library loaded • {} shows, {} projects",
+                            book.as_ref().map_or(0, |b| b.entries.len()),
+                            book.as_ref().map_or(0, |b| b.plans.len())
+                        );
                         c.book = book.map(Arc::new);
                         c.sources = sources;
                         c.filter = Filter::default();
@@ -232,6 +259,7 @@ impl Desk {
         })
         .detach();
     }
+    #[cfg(test)]
     fn catalog_migrate(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
         self.catalog_worker(
             move || {
@@ -253,6 +281,7 @@ impl Desk {
         let book = || c.book.clone().context("Import a library folder first");
         let selected = || c.preview.clone().context("Select a library item first");
         match a {
+            Action::Migration(a) => self.migration_action(a, w, cx)?,
             Action::Refresh => {
                 let selected = c.book.as_ref().map(|b| b.dir.clone());
                 self.catalog_worker(move || load(selected.as_deref()), w, cx);
@@ -286,7 +315,7 @@ impl Desk {
                             Ok(Ok(Some(paths))) => {
                                 if let Some(path) = paths.into_iter().next() {
                                     if !desk.catalog.busy {
-                                        desk.catalog_migrate(path, w, cx);
+                                        desk.review_library(path, w, cx);
                                     }
                                 }
                             }

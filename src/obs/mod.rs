@@ -141,6 +141,32 @@ impl Panel {
             .ok_or_else(|| anyhow::anyhow!("Not connected"))?;
         client.send(cmd)
     }
+    pub(crate) fn dynamic_stream(&self, key: &str) -> Option<String> {
+        let s = self.state.as_ref()?;
+        let streaming = s.stream.active == Some(true);
+        let rec = s.recording.active == Some(true);
+        Some(match key {
+            "stream_status" => {
+                if streaming {
+                    "Live".into()
+                } else {
+                    String::new()
+                }
+            }
+            "stream_duration" => {
+                crate::dynamic::duration(if streaming { s.stream.ms / 1000 } else { 0 })
+            }
+            "stream_recording_duration" => {
+                crate::dynamic::duration(if rec { s.recording.ms / 1000 } else { 0 })
+            }
+            "stream_fps" if streaming => format!("{:.2}", s.fps),
+            "stream_bitrate" if streaming && s.stream.ms > 0 => {
+                (s.stream.bytes.saturating_mul(8) / s.stream.ms).to_string()
+            }
+            "stream_fps" | "stream_bitrate" => String::new(),
+            _ => return None,
+        })
+    }
     fn indicator(&self) -> Option<(bool, bool)> {
         self.state.as_ref().map(|s| {
             (

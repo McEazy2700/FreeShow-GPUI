@@ -6,6 +6,9 @@ const CARD: u32 = 0x242832;
 const MUTED: u32 = 0xbcbccc;
 impl Desk {
     pub(crate) fn catalog_panel(&self, main: Div, cx: &Context<Self>) -> Div {
+        if self.migration_visible() {
+            return self.migration_panel(main, cx);
+        }
         let c = &self.catalog;
         let cmd = |icon: &str, label: &'static str, a| button(cx, icon, label, Cmd::Catalog(a));
         let header = row()
@@ -16,6 +19,7 @@ impl Desk {
             .child(button(cx, "back", "Project", Cmd::Page("Show")))
             .child("Show library")
             .child(cmd("import", "Copy library folder", Action::Import))
+            .child(self.migration_buttons(cx))
             .child(cmd("refresh", "Reload", Action::Refresh))
             .when_some(c.title.as_ref(), |v, name| {
                 v.child(div().w(px(156.)).child(Input::new(name)))
@@ -228,6 +232,9 @@ impl Desk {
                         .when(c.filter.history, |v| v.bg(crate::theme::chrome(CARD))),
                 ),
         );
+        if c.filter.service {
+            area = area.child(self.migration_folders(cx));
+        }
         if !c.filter.service {
             let mut categories = row()
                 .id("catalog-filter")
