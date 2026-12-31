@@ -12,7 +12,7 @@ wm=$!
 trap 'kill "$wm" 2>/dev/null || true' EXIT
 sleep 2
 kill -0 "$wm" || { cat "$XDG_RUNTIME_DIR/wm.log"; exit 1; }
-timeout -k 5s 100s cargo test --locked operator_windows -- --ignored --nocapture --test-threads=1
+timeout -k 5s 120s cargo test --locked operator_windows -- --ignored --nocapture --test-threads=1
 /usr/bin/python3 scripts/startup.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/panes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/ink.py "$1" target/debug/freeshow-gpui

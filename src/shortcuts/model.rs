@@ -97,6 +97,8 @@ catalog! {
         CalendarDrawer: "Calendar drawer" ["ctrl-7"],
         FunctionsDrawer: "Functions drawer" ["ctrl-8"],
         TimersDrawer: "Timers drawer" [],
+        PlayerDrawer: "Player drawer" ["ctrl-9"],
+        LiveDrawer: "Live drawer" ["ctrl-0"],
     }
 }
 

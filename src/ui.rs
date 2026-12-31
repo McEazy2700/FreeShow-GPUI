@@ -1049,7 +1049,12 @@ impl Desk {
     fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show")))
     }
-    fn transport(&self, video: bool, s: freeshow_media::Status, cx: &Context<Self>) -> Div {
+    pub(super) fn transport(
+        &self,
+        video: bool,
+        s: freeshow_media::Status,
+        cx: &Context<Self>,
+    ) -> Div {
         use freeshow_media::Control as C;
         let control = |caption: &str, action: C| {
             button(cx, "", caption.to_owned(), Playback(video, action)).px_1()
@@ -1106,13 +1111,15 @@ impl Desk {
             ("overlays", "Overlays"),
             ("audio", "Audio"),
             ("scripture", "Scripture"),
+            ("video", "Player"),
+            ("display", "Live"),
             ("timer", "Timers"),
             ("templates", "Templates"),
             ("functions", "Functions"),
         ] {
             bar = bar.child(
                 button(cx, i, tr(t), Drawer(t))
-                    .px(px(if width < 1080. { 4. } else { 8. }))
+                    .px(px(if width < 1180. { 3. } else { 6. }))
                     .h_full()
                     .when(t == self.drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
             );
@@ -1139,6 +1146,16 @@ impl Desk {
             .px_2()
             .h(px(42.));
         match self.drawer {
+            "Player" => {
+                let (head, content) = self.player_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
+            }
+            "Live" => {
+                let (head, content) = self.live_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
+            }
             "Timers" => {
                 let (head, content) = self.timer_tray(cx);
                 controls = controls.child(head);
@@ -1484,6 +1501,7 @@ impl Render for Desk {
         }
         self.presented.update(&self.screen.motion, w);
         self.live.retire(w);
+        self.preview.retire(w);
         self.screen.animate(w);
         let view = w.viewport_size();
         let width = f32::from(view.width);

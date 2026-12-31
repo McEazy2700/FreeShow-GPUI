@@ -48,7 +48,7 @@ fn operator_windows() {
             loop {
                 Timer::after(Duration::from_millis(110)).await;
                 assert!(
-                    started.elapsed() < Duration::from_secs(75),
+                    started.elapsed() < Duration::from_secs(95),
                     "Window test stalled at {step}"
                 );
                 let advance = handle
@@ -66,6 +66,9 @@ fn operator_windows() {
                             return false;
                         }
                         if (114..=120).contains(&step) && !desk.read(cx).quick_ready() {
+                            return false;
+                        }
+                        if (122..=124).contains(&step) && !desk.read(cx).preview_ready(step) {
                             return false;
                         }
                         if step == 18 && desk.read(cx).screen.motion.is_none() {
@@ -287,7 +290,8 @@ fn operator_windows() {
                                     assert_eq!(d.show().cues.len(), before);
                                 }
                                 113..=120 => d.exercise_quick_edit(step - 113, w, cx),
-                                121 => {
+                                121..=126 => d.exercise_preview(step, w, cx),
+                                127 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -297,7 +301,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 121 {
+                if step == 127 {
                     break;
                 }
                 if advance {

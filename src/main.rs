@@ -9,6 +9,7 @@ mod chords;
 mod clip;
 mod controller;
 mod controls;
+mod cue_player;
 mod decoration;
 mod displays;
 mod drawing;
@@ -289,6 +290,7 @@ enum Cmd {
     Attach(bindings::Binding),
     Image(Option<usize>),
     Audio(usize),
+    CueVideo(cue_player::Action),
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
@@ -584,6 +586,7 @@ struct Desk {
     player: Player,
     writer: session::Writer,
     presented: video::Presented,
+    preview: cue_player::Preview,
     decoder: Option<video::Decoder>,
     linked_motion: Option<Arc<actions::Motion>>,
     advance_on_end: bool,
@@ -664,6 +667,7 @@ impl Desk {
             player: Player::default(),
             writer,
             presented: Default::default(),
+            preview: Default::default(),
             decoder: None,
             linked_motion: None,
             advance_on_end: false,
@@ -682,13 +686,17 @@ impl Desk {
                         repaint |= d.screen.expire_overlays(Instant::now());
                         d.tick_audio(cx);
                         d.tick_obs(cx);
+                        d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
-                        interval =
-                            if d.decoder.is_some() || d.live.running() || d.player.1.running() {
-                                20
-                            } else {
-                                120
-                            };
+                        interval = if d.preview.active()
+                            || d.decoder.is_some()
+                            || d.live.running()
+                            || d.player.1.running()
+                        {
+                            20
+                        } else {
+                            120
+                        };
                         if let Some(decoder) = &d.decoder {
                             match decoder.poll() {
                                 Ok(Some(frame)) => {
@@ -762,7 +770,7 @@ impl Desk {
                                 repaint = true;
                             }
                             repaint |= (d.drawer == "Audio" && d.player.0.is_some())
-                                || (d.drawer == "Media" && d.decoder.is_some())
+                                || (matches!(d.drawer, "Media" | "Player") && d.decoder.is_some())
                                 || d.screen.overlay_layers.ticking()
                                 || d.screen.timer.is_some()
                                 || d.screen.current.as_ref().is_some_and(|c| {
@@ -867,6 +875,9 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.drawer != "Player" {
+            self.preview.close();
+        }
         self.close_hidden_timecode(cx);
         self.macro_guard();
         if self.page != "Themes" {
@@ -1320,6 +1331,7 @@ impl Desk {
                     p.control(cmd)?;
                 }
             }
+            CueVideo(a) => self.preview_action(a, cx)?,
             Motion(i) => {
                 if self.wait_for_video {
                     self.advance_on_end = false;

@@ -308,6 +308,40 @@ impl Desk {
             })),
         )
     }
+
+    pub(super) fn live_tray(&self, cx: &Context<Self>) -> (Div, Div) {
+        let l = &self.live;
+        let mut controls = row().gap_2().child(ui::button(
+            cx,
+            "display",
+            "Sources and preview",
+            Page("Camera"),
+        ));
+        if l.mode == Mode::Idle && l.scan.is_none() {
+            controls = controls.child(button(cx, "Scan cameras", Button::Scan));
+            #[cfg(windows)]
+            {
+                controls = controls.child(button(cx, "Scan monitors", Button::ScanMonitors));
+            }
+            if l.devices.len() > 1 {
+                controls = controls.child(button(cx, "Next source", Button::Cycle));
+            }
+        } else if l.running() {
+            controls = controls.child(button(cx, "Stop capture", Button::Stop).bg(rgb(0x9c2542)));
+        }
+        let mut body = col().gap_1();
+        if let Some(src) = l.devices.get(l.selected) {
+            body = body.child(div().truncate().child(src.name().to_string()));
+        }
+        if l.on_air() {
+            body = body.child("Live background").child(l.resolution.clone());
+        } else {
+            body = body
+                .child("Select Sources and preview to review the source before taking it live.");
+        }
+        body = body.child(l.message.clone());
+        (controls, body)
+    }
     pub(crate) fn camera_panel(
         &self,
         main: Div,
