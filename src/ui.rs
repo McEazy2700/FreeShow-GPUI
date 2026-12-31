@@ -602,6 +602,66 @@ impl Desk {
                                     .when(e.style.line_reveal, |b| b.bg(rgb(PINK))),
                             ),
                     )
+                    .child(title("Slide media"))
+                    .child(
+                        row()
+                            .gap_1()
+                            .child(button(cx, "media", tr("Media"), Drawer("Media")))
+                            .child(button(cx, "audio", tr("Audio"), Drawer("Audio"))),
+                    )
+                    .when_some(e.cue.motion.as_ref(), |d, clip| {
+                        d.child(
+                            div().w_full().truncate().child(
+                                clip.path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string(),
+                            ),
+                        )
+                        .child(
+                            row()
+                                .gap_1()
+                                .child(button(
+                                    cx,
+                                    "",
+                                    if clip.muted { "Unmute" } else { "Mute" },
+                                    Attach(bindings::Binding::Muted),
+                                ))
+                                .child(button(
+                                    cx,
+                                    "",
+                                    if clip.repeat { "Loop on" } else { "Loop off" },
+                                    Attach(bindings::Binding::Loop),
+                                )),
+                        )
+                    })
+                    .when_some(crate::actions::Actions::read(s, &e.cue).audio, |d, path| {
+                        d.child(
+                            button(
+                                cx,
+                                "delete",
+                                path.file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string(),
+                                Attach(bindings::Binding::Audio(None)),
+                            )
+                            .justify_start(),
+                        )
+                    })
+                    .child(
+                        button(
+                            cx,
+                            "next",
+                            "Next after media",
+                            Attach(bindings::Binding::Advance),
+                        )
+                        .when(
+                            crate::actions::Actions::read(s, &e.cue).next_after_media,
+                            |d| d.bg(rgb(PINK)),
+                        ),
+                    )
                     .child(title("Auto-advance (seconds)"))
                     .child(input(&e.seconds))
                     .children(e.transitions.iter().enumerate().map(|(i, t)| {
@@ -643,8 +703,7 @@ impl Desk {
                             })
                     }))
                     .child(title("Author"))
-                    .child(input(&e.author))
-                    .child(button(cx, "media", tr("Background"), Drawer("Media"))),
+                    .child(input(&e.author)),
             );
         }
         let mut tabs = row().bg(rgb(PANEL)).flex_wrap().flex_none();
@@ -1115,29 +1174,59 @@ impl Desk {
                 controls = if let Some(v) = &self.decoder {
                     controls.child(self.transport(true, v.0.status(), cx))
                 } else {
-                    controls.child("Select a video to play it live. Starts muted.")
+                    controls.child("Play is live and starts muted. Attach a background or a one-shot clip below.")
                 };
                 body = body.child(row().gap_2().flex_wrap().children(
                     p.media.iter().enumerate().map(|(i, path)| {
                         if video::video(path) {
-                            return button(
-                                cx,
-                                "play",
-                                path.file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .to_string(),
-                                Motion(Some(i)),
-                            )
-                            .bg(rgb(DARK))
-                            .w(px(152.))
-                            .h(px(88.));
+                            return col()
+                                .flex_none()
+                                .w(px(172.))
+                                .h(px(94.))
+                                .gap_1()
+                                .bg(rgb(DARK))
+                                .child(
+                                    button(
+                                        cx,
+                                        "play",
+                                        path.file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .to_string(),
+                                        Motion(Some(i)),
+                                    )
+                                    .h(px(56.)),
+                                )
+                                .child(
+                                    row()
+                                        .justify_between()
+                                        .child(
+                                            button(
+                                                cx,
+                                                "",
+                                                "Background",
+                                                Attach(bindings::Binding::Video(i, true)),
+                                            )
+                                            .px_1(),
+                                        )
+                                        .child(
+                                            button(
+                                                cx,
+                                                "",
+                                                "Clip",
+                                                Attach(bindings::Binding::Video(i, false)),
+                                            )
+                                            .px_1(),
+                                        ),
+                                );
                         }
-                        button(cx, "", "", Image(Some(i))).h(px(88.)).child(
-                            img(path.clone())
-                                .w(px(150.))
-                                .h(px(84.))
-                                .object_fit(ObjectFit::Cover),
+                        col().child(
+                            button(cx, "", "", Image(Some(i))).h(px(94.)).child(
+                                img(path.clone())
+                                    .w(px(150.))
+                                    .h(px(84.))
+                                    .object_fit(ObjectFit::Cover),
+                            ),
                         )
                     }),
                 ));
@@ -1152,16 +1241,26 @@ impl Desk {
                 }
                 for (i, path) in p.audio.iter().enumerate() {
                     body = body.child(
-                        button(
-                            cx,
-                            "play",
-                            path.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .to_string(),
-                            Audio(i),
-                        )
-                        .justify_start(),
+                        row()
+                            .gap_2()
+                            .child(button(
+                                cx,
+                                "add",
+                                "Attach to slide",
+                                Attach(bindings::Binding::Audio(Some(i))),
+                            ))
+                            .child(
+                                button(
+                                    cx,
+                                    "play",
+                                    path.file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .to_string(),
+                                    Audio(i),
+                                )
+                                .justify_start(),
+                            ),
                     );
                 }
             }

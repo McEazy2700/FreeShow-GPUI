@@ -65,6 +65,12 @@ pub fn read(path: &Path, limit_mb: u64) -> Result<String> {
 pub fn load(path: &Path) -> Result<Show> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     match ext(path).as_str() {
+        _ if crate::video::video(path) => {
+            crate::project::media_show(&serde_json::json!({"type":"video","id":path}))
+        }
+        "mp3" | "wav" | "wma" | "m4a" | "aac" | "flac" | "ogg" => {
+            crate::project::media_show(&serde_json::json!({"type":"audio","id":path}))
+        }
         "pdf" => pdf::read(path),
         "pptx" | "ppsx" => pptx::read(path),
         "show" => Show::parse(&read(path, 64)?),

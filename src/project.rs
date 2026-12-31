@@ -12,7 +12,7 @@ pub(crate) mod archive;
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20000;
 
-fn media_show(entry: &V) -> Result<Show> {
+pub(crate) fn media_show(entry: &V) -> Result<Show> {
     let path = Path::new(string(&entry["id"]));
     let label = entry["name"]
         .as_str()

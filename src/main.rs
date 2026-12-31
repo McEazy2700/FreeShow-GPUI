@@ -2,6 +2,7 @@
 mod actions;
 mod api;
 mod audio;
+mod bindings;
 mod catalog;
 mod chords;
 mod controller;
@@ -43,6 +44,8 @@ mod ui;
 mod video;
 mod views;
 mod widget;
+#[cfg(target_os = "linux")]
+mod x11;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -157,6 +160,8 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
             },
             move |w, cx| {
                 frame_milestone("window");
+                #[cfg(target_os = "linux")]
+                x11::ensure_first_frame(w, cx);
                 w.set_window_title("FreeShow GPUI");
                 let view = cx.new(|cx| Desk::new(w, cx));
                 frame_milestone("desk initialized");
@@ -261,6 +266,7 @@ enum Cmd {
     Color(u32),
     Format(&'static str),
     Template(&'static str),
+    Attach(bindings::Binding),
     Image(Option<usize>),
     Audio(usize),
     Motion(Option<usize>),
@@ -545,6 +551,7 @@ struct Desk {
     decoder: Option<video::Decoder>,
     linked_motion: Option<Arc<actions::Motion>>,
     advance_on_end: bool,
+    wait_for_video: bool,
     remote: Option<remote::Remote>,
 }
 impl Desk {
@@ -627,6 +634,7 @@ impl Desk {
             decoder: None,
             linked_motion: None,
             advance_on_end: false,
+            wait_for_video: false,
             remote: None,
         };
         d.refresh_values(true);
@@ -662,14 +670,15 @@ impl Desk {
                                 }
                             }
                         }
-                        let mut ended = d.decoder.as_ref().is_some_and(|v| v.0.status().ended);
+                        let mut ended = d.wait_for_video
+                            && d.decoder.as_ref().is_some_and(|v| v.0.status().ended);
                         if let Some(player) = &d.player.0 {
                             if let Err(err) = player.poll() {
                                 d.status = err.to_string();
                                 d.player.0 = None;
                                 repaint = true;
                             } else if player.status().ended {
-                                ended = true;
+                                ended |= !d.wait_for_video;
                                 d.player.0 = None;
                                 repaint = true;
                             }
@@ -844,7 +853,10 @@ impl Desk {
             let a = actions::Actions::read(self.show(), c);
             let linked = c.motion.clone();
             let new_background = self.show().options(c)["background"].is_string();
+            self.wait_for_video = linked.is_some() || a.audio.is_none();
             self.advance_on_end = a.next_after_media;
+            let restart =
+                linked.is_some() && self.decoder.as_ref().is_some_and(|d| d.0.status().ended);
             if a.clear_audio {
                 self.player.stop();
             }
@@ -860,7 +872,8 @@ impl Desk {
             {
                 self.status = e.to_string();
             }
-            if a.clear_background
+            if restart
+                || a.clear_background
                 || self.linked_motion != linked
                 || (linked.is_none() && new_background)
             {
@@ -999,6 +1012,7 @@ impl Desk {
                     | ExportProject
                     | ExportPacked
                     | Quit
+                    | Attach(_)
                     | Image(_)
                     | Add
                     | Duplicate
@@ -1228,13 +1242,21 @@ impl Desk {
                 }
             }
             Motion(i) => {
+                if self.wait_for_video {
+                    self.advance_on_end = false;
+                }
                 self.stop_motion(cx);
                 if let Some(i) = i {
                     self.decoder = Some(video::Decoder::start(&self.project().media[i])?);
                     self.screen.hide_bg = false;
                 }
             }
-            Audio(i) => self.player.play(&self.selection.project.audio[i])?,
+            Audio(i) => {
+                if !self.wait_for_video {
+                    self.advance_on_end = false;
+                }
+                self.player.play(&self.selection.project.audio[i])?;
+            }
             ToggleRemote => {
                 if self.remote.take().is_none() {
                     self.remote = Some(remote::Remote::start()?);
@@ -1584,6 +1606,7 @@ impl Desk {
                             .position(|x| x.index == j && x.id == c.id)
                             .unwrap_or(0);
                     }
+                    Attach(binding) => bindings::assign(&mut s, c, self.project(), binding)?,
                     Image(i) => s.set_image(c, i.map(|k| self.project().media[k].as_path())),
                     Template(bg) => {
                         s.data["gpuiBackground"] = json!(bg);

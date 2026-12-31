@@ -6,6 +6,7 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| Clean launch | `scripts/startup.py` opens new English and Spanish profiles without input, measures the callback on the next frame, checks rendered pixels on the operator and sends the window manager close request. | Real GPU startup, driver changes, high DPI and other locales |
 | Operator and keyboard | The separate `operator_windows` process opens a temporary service, drives GPUI, checks linked edits, undo, redo, locking, disabled slides, views, autosave and clearing all layers. | Keyboard layouts, high DPI and screen reader behavior |
 | Audience and stage | `scripts/visual.py` saves screenshots of both windows, checks text with OCR, examines colors and frame changes, and verifies stage notes stay off the projector. | Physical projectors, different scaling across displays, reconnecting monitors, frame timing under sustained load |
 | File import | `scripts/import_visual.py` opens seven documents with the application executable. It reads audience text after each take, including repeated chorus order, PDF and PowerPoint pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
