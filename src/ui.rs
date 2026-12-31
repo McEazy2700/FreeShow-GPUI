@@ -223,11 +223,21 @@ impl Desk {
                             button(
                                 cx,
                                 if s.cues.len() > 3 { "music" } else { "project" },
-                                s.name().to_owned(),
+                                if context_menu::played(d.project(), s) {
+                                    format!("✓  {}", s.name())
+                                } else {
+                                    s.name().to_owned()
+                                },
                                 Select(i),
                             )
                             .w_full()
                             .h(px(30.))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |d, event, w, cx| {
+                                    d.open_context(context_menu::Target::Show(i), event, w, cx)
+                                }),
+                            )
                             .on_drag(DragShow(i, s.name().to_owned()), |info, _, _, cx| {
                                 cx.new(|_| info.clone())
                             })
@@ -415,6 +425,17 @@ impl Desk {
                                                 .child("✓"),
                                         )
                                     })
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |d, event, w, cx| {
+                                            d.open_context(
+                                                context_menu::Target::Slide(n),
+                                                event,
+                                                w,
+                                                cx,
+                                            )
+                                        }),
+                                    )
                                     .on_drag(DragSlide(n, cue.group.clone()), |info, _, _, cx| {
                                         cx.new(|_| info.clone())
                                     })
@@ -1614,6 +1635,7 @@ impl Render for Desk {
             .line_height(px(theme::size(18.)))
             .text_color(crate::theme::chrome(TEXT))
             .bg(crate::theme::chrome(PANEL))
+            .capture_key_down(cx.listener(Self::context_key))
             .capture_key_down(cx.listener(Self::inline_key))
             .on_key_down(cx.listener(Self::shortcut_key))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
@@ -1741,6 +1763,6 @@ impl Render for Desk {
                         })),
                 );
         }
-        root
+        self.render_context(root, width, view.height.into(), cx)
     }
 }

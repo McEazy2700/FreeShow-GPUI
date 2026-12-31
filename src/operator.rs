@@ -453,7 +453,8 @@ fn operator_windows() {
                                     }
                                     211..=215 => d.exercise_selection(step - 211, w, cx),
                                     216..=218 => d.exercise_performance(step - 216, w, cx),
-                                    219 => {
+                                    219..=225 => d.exercise_context(step - 219, w, cx),
+                                    226 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -463,7 +464,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 219 {
+                if step == 226 {
                     break;
                 }
                 if advance {

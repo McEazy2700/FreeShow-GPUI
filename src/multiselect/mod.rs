@@ -13,6 +13,12 @@ mod panel;
 #[cfg(test)]
 mod tests;
 
+// Reuse all lock, expansion and option-remapping checks when a context
+// command detaches a linked group from the other occurrences.
+pub(crate) fn duplicate_group(source: &Show, selection: &[bool]) -> Result<Show> {
+    Ok(edit::apply(source, selection, edit::Edit::Duplicate)?.show)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Action {
     Pick(usize, bool),

@@ -9,6 +9,7 @@ mod catalog;
 mod chart;
 mod chords;
 mod clip;
+mod context_menu;
 mod controller;
 mod controls;
 mod cue_player;
@@ -651,6 +652,7 @@ struct Desk {
     grid: UniformListScrollHandle,
     rows: views::Rows,
     marks: multiselect::Marks,
+    popup: Option<context_menu::Popup>,
     copied: Option<clip::Slide>,
     pane_drag: Option<panes::Drag>,
     prefs: views::Preferences,
@@ -754,6 +756,7 @@ impl Desk {
             menu: "",
             grid: UniformListScrollHandle::new(),
             marks: Default::default(),
+            popup: None,
             replacer: replace::Panel::new(w, cx),
             media_browser: media_browser::Browser::new(w, cx),
             finder: search::Finder::new(w, cx),
@@ -1018,6 +1021,7 @@ impl Desk {
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
         self.sync_marks();
+        self.sync_context();
         if self.page != "Replace" {
             self.replacer.clear();
         }

@@ -135,6 +135,9 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.popup.is_some() {
+            return;
+        }
         let k = &e.keystroke;
         let focused = self.focus.is_focused(w);
         if k.key == "escape"

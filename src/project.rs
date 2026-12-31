@@ -311,6 +311,15 @@ impl Project {
         if let Some(after) = prior["after"].as_array() {
             refs.extend(after.iter().cloned());
         }
+        // Played is local to this service run in FreeShow. Keep it in the
+        // native autosave and leave it out of shared .project exports.
+        for entry in &mut refs {
+            if entry["played"].is_boolean()
+                && let Some(fields) = entry.as_object_mut()
+            {
+                fields.remove("played");
+            }
+        }
         data["project"]["shows"] = V::Array(refs);
         data["project"]["name"] = json!(self.name);
         if !self.agenda.is_empty() || data["project"].get("notes").is_some() {
