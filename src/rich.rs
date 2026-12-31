@@ -1,5 +1,6 @@
 //! Keep inline font attributes in UTF-8 byte runs as expected by GPUI. Fitting
 //! uses the same text shaper as drawing and is cached at slide design resolution.
+mod typography;
 use crate::show::{Layer, css, string};
 use gpui::{
     FontStyle, FontWeight, Hsla, StrikethroughStyle, StyledText, TextRun, UnderlineStyle,
@@ -7,9 +8,11 @@ use gpui::{
 };
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
+use typography::{Metric, Typography};
 
 #[derive(Debug, Clone, Default)]
 pub struct Rich {
+    typography: Option<Arc<Typography>>,
     runs: Arc<Vec<TextRun>>,
     size: Arc<OnceLock<f32>>,
 }
@@ -67,9 +70,10 @@ impl Rich {
     ) -> (String, Self) {
         let mut output = String::new();
         let mut runs = vec![];
-        let mut styles = self.runs.iter();
+        let mut metrics = vec![];
+        let mut styles = self.runs.iter().enumerate();
         let mut style = styles.next();
-        let mut end = style.map_or(0, |s| s.len);
+        let mut end = style.map_or(0, |(_, s)| s.len);
         let mut pos = 0;
         for (range, value) in edits
             .iter()
@@ -79,13 +83,16 @@ impl Rich {
             while pos < range.start {
                 while pos >= end && style.is_some() {
                     style = styles.next();
-                    end += style.map_or(0, |s| s.len);
+                    end += style.map_or(0, |(_, s)| s.len);
                 }
-                let Some(s) = style else {
+                let Some((index, s)) = style else {
                     break;
                 };
                 let stop = range.start.min(end);
                 output.push_str(&source[pos..stop]);
+                if let Some(info) = &self.typography {
+                    metrics.push(info.metrics[index]);
+                }
                 runs.push(TextRun {
                     len: stop - pos,
                     ..s.clone()
@@ -94,12 +101,15 @@ impl Rich {
             }
             while pos >= end && style.is_some() {
                 style = styles.next();
-                end += style.map_or(0, |s| s.len);
+                end += style.map_or(0, |(_, s)| s.len);
             }
-            if let Some(s) = style
+            if let Some((index, s)) = style
                 && !value.is_empty()
             {
                 output.push_str(value);
+                if let Some(info) = &self.typography {
+                    metrics.push(info.metrics[index]);
+                }
                 runs.push(TextRun {
                     len: value.len(),
                     ..s.clone()
@@ -110,6 +120,7 @@ impl Rich {
         (
             output,
             Self {
+                typography: self.typography.as_ref().map(|_| Typography::new(metrics)),
                 runs: Arc::new(runs),
                 size: Default::default(),
             },
@@ -128,31 +139,48 @@ impl Rich {
             runs.push(piece);
         }
         Self {
+            typography: self
+                .typography
+                .as_ref()
+                .map(|info| Typography::new(info.metrics[..runs.len()].to_vec())),
             runs: Arc::new(runs),
             size: Default::default(),
         }
     }
     pub fn parse(layer: &Layer, item: &Value) -> Self {
         let mut runs = vec![];
+        let mut metrics = Vec::new();
+        let default = Metric::new(layer, "", "");
         for (i, line) in item["lines"].as_array().into_iter().flatten().enumerate() {
             if i > 0 {
+                metrics.push(default);
                 runs.push(run(layer, "", 1));
             }
             for span in line["text"].as_array().into_iter().flatten() {
                 let len = string(&span["value"]).len();
                 if len > 0 {
+                    metrics.push(Metric::new(
+                        layer,
+                        string(&span["style"]),
+                        string(&line["align"]),
+                    ));
                     runs.push(run(layer, string(&span["style"]), len));
                 }
             }
         }
         debug_assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), layer.text.len());
         Self {
+            typography: metrics
+                .iter()
+                .any(|m| *m != default)
+                .then(|| Typography::new(metrics)),
             runs: Arc::new(runs),
             size: Default::default(),
         }
     }
     pub fn plain(layer: &Layer) -> Self {
         Self {
+            typography: None,
             runs: Arc::new(vec![run(layer, "", layer.text.len())]),
             size: Default::default(),
         }

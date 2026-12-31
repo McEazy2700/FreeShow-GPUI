@@ -126,6 +126,7 @@ impl Project {
         let mut reference_budget = 250_000usize;
         let mut repeat_budget = 64 * 1024 * 1024usize;
         let mut repeat_sizes = HashMap::new();
+        let mut overlay_sizes = HashMap::new();
         for entry in refs {
             let key = string(&entry["id"]);
             let kind = string(&entry["type"]);
@@ -188,6 +189,15 @@ impl Project {
                     media_show(entry)?
                 }
                 "overlay" if data["overlays"][key]["items"].is_array() => {
+                    let size = match overlay_sizes.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            *e.insert(serde_json::to_vec(&data["overlays"][key])?.len())
+                        }
+                    };
+                    repeat_budget = repeat_budget
+                        .checked_sub(size)
+                        .context("Repeated overlay data exceeds 64 MiB")?;
                     overlay_show(entry, &data["overlays"][key])?
                 }
                 _ => {
@@ -222,6 +232,7 @@ impl Project {
             shows.retain(|id, _| !imported.contains(id));
         }
         // Only save metadata here. The editable show documents already live in p.shows.
+        p.read_overlays(&mut data)?;
         p.interchange_data = Some(Arc::new(
             json!({"manifest":data,"entries":entries,"after":pending,"hidden":hidden}),
         ));
@@ -306,6 +317,7 @@ impl Project {
             data["project"]["notes"] = json!(self.agenda);
         }
         data["shows"] = V::Object(shows);
+        self.write_overlays(&mut data)?;
         Ok(data)
     }
     pub fn interchange(&self) -> Result<Vec<u8>> {

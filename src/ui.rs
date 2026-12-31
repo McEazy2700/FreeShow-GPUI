@@ -85,59 +85,6 @@ impl Render for DragSlide {
 }
 
 impl Desk {
-    fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        let k = e.keystroke.key.as_str();
-        let cmd = if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
-            match k {
-                "f" => Search,
-                "n" => New,
-                "o" => ToggleOutput(e.keystroke.modifiers.shift),
-                "i" => Open("Shows"),
-                "s" if self.page == "Edit" => Apply,
-                "s" => Save(true),
-                "z" => Undo(false),
-                "y" => Undo(true),
-                "d" => Duplicate,
-                _ => return,
-            }
-        } else if k == "escape" {
-            if !self.menu.is_empty() {
-                Dismiss
-            } else if !self.drawer.is_empty() {
-                Drawer(self.drawer)
-            } else if self.page != "Show" {
-                Page("Show")
-            } else {
-                Clear("All")
-            }
-        } else if !self.focus.is_focused(w) {
-            return;
-        } else {
-            match k {
-                "f11" => Fullscreen,
-                "f5" => ToggleOutput(false),
-                "f1" => Clear("All"),
-                "right" | "space" | "pagedown" => Move(1),
-                "left" | "pageup" => Move(-1),
-                "home" => Move(-99),
-                "end" => Move(99),
-                "b" => Clear("Text"),
-                "l" => Lock,
-                "up" | "down" if self.page == "Show" => {
-                    let dir = if k == "up" { -1 } else { 1 };
-                    let Some(n) = self.rows.vertical(self.selection.cue, dir) else {
-                        return;
-                    };
-                    Take(n)
-                }
-                "up" => Move(-1),
-                "down" => Move(1),
-                "enter" => Take(self.selection.cue),
-                _ => return,
-            }
-        };
-        self.handle(cmd, w, cx)
-    }
     fn top(&self, side: f32, width: f32, cx: &Context<Self>) -> Div {
         let mut top = row()
             .h(px(54.))
@@ -821,6 +768,7 @@ impl Desk {
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
+            "Shortcuts" => self.shortcuts_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
             "Help" => self.help_panel(main, cx),
             _ => self.grid(width, cx),
@@ -922,48 +870,6 @@ impl Desk {
                 .child(button(cx, "save", "Apply changes", Apply).bg(rgb(LIGHT))),
         )
     }
-    fn draw_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        let cw = width.min((height - 60.).max(80.) * 16. / 9.);
-        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
-        let start = bounds.clone();
-        let mov = bounds.clone();
-        let area = self
-            .screen
-            .frame(cw, &self.fonts)
-            .id("draw")
-            .cursor_crosshair()
-            .child(
-                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |d, ev: &MouseDownEvent, _, cx| {
-                    d.stroke(ev.position, start.get(), true, cx)
-                }),
-            )
-            .on_mouse_move(cx.listener(move |d, ev: &MouseMoveEvent, _, cx| {
-                if ev.pressed_button == Some(MouseButton::Left) {
-                    d.stroke(ev.position, mov.get(), false, cx)
-                }
-            }));
-        main.items_center()
-            .justify_center()
-            .gap_2()
-            .child(area)
-            .child(
-                row()
-                    .gap_2()
-                    .children(PALETTE.map(|c| {
-                        button(cx, "", "", Pen(c))
-                            .size(px(24.))
-                            .bg(rgb(c))
-                            .when(c == self.pen, |b| b.border_2().border_color(rgb(PINK)))
-                    }))
-                    .child(button(cx, "delete", "Clear drawing", Erase)),
-            )
-    }
     fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         let list = col()
             .id("settings-scroll")
@@ -971,6 +877,12 @@ impl Desk {
             .overflow_y_scroll()
             .gap_2()
             .p_3()
+            .child(button(
+                cx,
+                "settings",
+                "Keyboard shortcuts",
+                Page("Shortcuts"),
+            ))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(title("Output displays"))
             .child(self.display_settings(cx))
@@ -981,27 +893,7 @@ impl Desk {
         main.child(list)
     }
     fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
-        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Left / Right    Previous / next slide     •     Space    Advance").child("Home / End    First / last slide     •     B    Toggle text").child("Ctrl+O    Output window     •     L    Lock     •     F1    Clear all").child("Ctrl+I    Import     •     Ctrl+N    New show     •     Ctrl+S    Save").child("Ctrl+Z / Ctrl+Y    Undo / redo     •     F11    Full screen").child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show")))
-    }
-    fn stroke(
-        &mut self,
-        pos: Point<Pixels>,
-        b: Bounds<Pixels>,
-        start: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.locked || !b.contains(&pos) {
-            return;
-        }
-        let strokes = Arc::make_mut(&mut self.screen.strokes);
-        if start {
-            strokes.push((self.pen, Arc::new(vec![])));
-        }
-        if let Some((_, points)) = strokes.last_mut() {
-            let p = pos - b.origin;
-            Arc::make_mut(points).push((p.x / b.size.width, p.y / b.size.height));
-            self.sync(cx);
-        }
+        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show")))
     }
     fn transport(&self, video: bool, s: freeshow_media::Status, cx: &Context<Self>) -> Div {
         use freeshow_media::Control as C;
@@ -1230,16 +1122,9 @@ impl Desk {
                 }
             }
             "Overlays" => {
-                controls = controls
-                    .child(div().w(px(360.)).child(input(&self.overlay)))
-                    .child(button(cx, "add", "Add message", AddOverlay))
-                    .child(button(cx, "close", "Clear", Clear("Overlays")));
-                body =
-                    body.child(row().gap_2().flex_wrap().children(
-                        p.overlays.iter().enumerate().map(|(i, t)| {
-                            button(cx, "overlays", t.clone(), Overlay(i)).bg(rgb(DARK))
-                        }),
-                    ));
+                let (head, content) = self.overlay_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
             }
             "Templates" => {
                 let (head, content) = self.template_tray(cx);
@@ -1380,7 +1265,7 @@ impl Render for Desk {
             .line_height(px(18.))
             .text_color(rgb(TEXT))
             .bg(rgb(PANEL))
-            .on_key_down(cx.listener(Self::keys))
+            .on_key_down(cx.listener(Self::shortcut_key))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
                 s.import(paths.paths().to_vec(), "Shows", w, cx)
             }))

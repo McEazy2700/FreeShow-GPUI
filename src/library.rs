@@ -91,6 +91,12 @@ impl Desk {
         let mut errors = vec![];
         for item in files {
             match item {
+                Ok(Loaded::Overlay(card)) => {
+                    self.status = card.notice();
+                    self.drawer = "Overlays";
+                    self.overlay_page = crate::overlays::page_for(p.overlays.len());
+                    p.overlays.push(card);
+                }
                 Ok(Loaded::Image(path)) => p.media.push(path),
                 Ok(Loaded::Audio(path)) => p.audio.push(path),
                 Ok(Loaded::Bible(verses)) => {
@@ -244,6 +250,7 @@ impl Export {
 }
 
 enum Loaded {
+    Overlay(crate::overlays::Card),
     Show(Show),
     Project(Project),
     Image(PathBuf),
@@ -284,6 +291,12 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
                 } else {
                     Project::read(&path)?
                 }));
+            }
+            if kind == "Overlays" || matches!(suffix.as_str(), "fsoverlay" | "fso" | "overlay") {
+                return Ok(Loaded::Overlay(crate::overlays::Card::import(
+                    &path,
+                    &home().join("imports"),
+                )?));
             }
             Ok(match kind {
                 "Media" => {

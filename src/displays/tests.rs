@@ -109,7 +109,7 @@ fn per_output_masks_cannot_change_or_reveal_other_outputs() {
     let mut master = Screen::default();
     master.timer = Some(std::time::Instant::now());
     master.overlay = "Announcement".into();
-    master.strokes = std::sync::Arc::new(vec![(0x123456, Default::default())]);
+    master.strokes = std::sync::Arc::new(vec![crate::drawing::Stroke::default()]);
     let mut hidden = Hidden::default();
     for layer in Layer::ALL {
         hidden.toggle(layer);

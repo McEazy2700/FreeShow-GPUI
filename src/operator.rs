@@ -72,7 +72,7 @@ fn operator_windows() {
                             3 | 5 | 7 => Some("right"),
                             4 | 6 => Some("l"),
                             8 => Some("left"),
-                            16 => Some("f1"),
+                            16 => Some("."),
                             _ => None,
                         };
                         if let Some(key) = key {
@@ -89,6 +89,7 @@ fn operator_windows() {
                                     d.camera_check(w, cx);
                                     d.playlists_check(w, cx);
                                     d.obs_check(w, cx);
+                                    d.shortcuts_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {
@@ -232,7 +233,9 @@ fn operator_windows() {
                                 }
                                 60..=63 => d.exercise_displays(step - 60, w, cx),
                                 64..=68 => d.exercise_chords(step - 64, w, cx),
-                                69 => {
+                                69..=74 => d.exercise_drawing(step - 69, w, cx),
+                                75..=79 => d.exercise_overlays(step - 75, w, cx),
+                                80 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -242,7 +245,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 69 {
+                if step == 80 {
                     break;
                 }
                 if advance {

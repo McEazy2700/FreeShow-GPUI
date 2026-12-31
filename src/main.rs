@@ -6,6 +6,7 @@ mod controller;
 mod controls;
 mod decoration;
 mod displays;
+mod drawing;
 mod dynamic;
 mod formatting;
 mod library;
@@ -13,6 +14,7 @@ mod live;
 mod obs;
 #[cfg(test)]
 mod operator;
+mod overlays;
 mod planning;
 mod position;
 mod project;
@@ -24,6 +26,7 @@ mod scripture;
 mod search;
 mod sections;
 mod session;
+mod shortcuts;
 mod show;
 mod stage;
 mod table;
@@ -246,6 +249,7 @@ enum Cmd {
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
+    OverlayTool(overlays::Action),
     AddOverlay,
     StartTimer,
     ToggleRemote,
@@ -257,7 +261,7 @@ enum Cmd {
     Locate(usize, usize),
     Scripture(scripture::Action),
     StyleTemplate(templates::Action),
-    Pen(u32),
+    Sketch(drawing::Action),
     Erase,
     Outputs(displays::Action),
     Dismiss,
@@ -472,6 +476,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    shortcuts: shortcuts::Preferences,
     obs: obs::Panel,
     audio: audio::Library,
     live: live::Live,
@@ -498,10 +503,12 @@ struct Desk {
     displays: displays::Manager,
     locked: bool,
     cycle: bool,
-    pen: u32,
+    drawing: drawing::Board,
     editor: Editor,
     finder: search::Finder,
     overlay: Field,
+    overlay_editor: Option<overlays::Editor>,
+    overlay_page: usize,
     code: Field,
     minutes: Field,
     project_title: Field,
@@ -542,6 +549,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            shortcuts: shortcuts::Preferences::new(w, cx),
             obs: obs::Panel::new(w, cx),
             audio: audio::Library::new(w, cx),
             live: live::Live::default(),
@@ -560,7 +568,7 @@ impl Desk {
             displays,
             locked: false,
             cycle: false,
-            pen: 0xff305c,
+            drawing: drawing::Board::new(w, cx),
             undo: vec![],
             redo: vec![],
             page: "Show",
@@ -571,6 +579,8 @@ impl Desk {
             finder: search::Finder::new(w, cx),
             code: field("", "QR text or link", 1, w, cx),
             overlay: field("", "Message", 1, w, cx),
+            overlay_editor: None,
+            overlay_page: 0,
             minutes: field("5", "Minutes", 1, w, cx),
             project_title: field(&project.name, "Project", 1, w, cx),
             date: field(&project.date, "YYYY-MM-DD", 1, w, cx),
@@ -600,6 +610,7 @@ impl Desk {
                 if this
                     .update(cx, |d, cx| {
                         let mut repaint = d.screen.pulse();
+                        repaint |= d.screen.expire_overlays(Instant::now());
                         d.tick_audio(cx);
                         d.tick_obs(cx);
                         let mut frame_ready = d.poll_live(cx);
@@ -677,6 +688,7 @@ impl Desk {
                             }
                             repaint |= (d.drawer == "Audio" && d.player.0.is_some())
                                 || (d.drawer == "Media" && d.decoder.is_some())
+                                || d.screen.overlay_layers.ticking()
                                 || d.screen.timer.is_some()
                                 || d.screen.current.as_ref().is_some_and(|c| {
                                     c.layers
@@ -776,6 +788,12 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.page != "Shortcuts" {
+            self.shortcuts.cancel();
+        }
+        if self.page != "Draw" || self.locked {
+            self.end_gesture();
+        }
         self.obs.permission(self.page == "OBS" && !self.locked);
         if let Some(remote) = &self.remote {
             remote.publish(&self.screen, self.locked || self.page == "Edit");
@@ -791,6 +809,10 @@ impl Desk {
         if let Some(c) = self.show().cues.get(n)
             && !c.disabled
         {
+            if self.take_overlay_entry(n) {
+                return;
+            }
+            let c = &self.show().cues[n];
             let a = actions::Actions::read(self.show(), c);
             let linked = c.motion.clone();
             let new_background = self.show().options(c)["background"].is_string();
@@ -799,7 +821,7 @@ impl Desk {
                 self.player.stop();
             }
             if a.clear_overlays {
-                self.screen.overlay.clear();
+                self.screen.clear_overlays(false);
             }
             if a.stop_timers {
                 self.planner.stop(&mut self.screen);
@@ -842,6 +864,7 @@ impl Desk {
             self.selection.cue = n;
             self.screen
                 .take(&self.selection.project.shows[self.selection.show], n);
+            self.overlay_cue(n);
             self.planner.slide(
                 &self.selection.project.shows[self.selection.show],
                 n,
@@ -955,6 +978,13 @@ impl Desk {
                     | ToggleEnd
                     | Template(_)
                     | Planning
+                    | OverlayTool(
+                        overlays::Action::Capture
+                            | overlays::Action::Duplicate(_)
+                            | overlays::Action::Link(_)
+                            | overlays::Action::Save
+                            | overlays::Action::Delete
+                    )
                     | AddOverlay
             )
             && self.editor.changed(self.show(), cx)
@@ -1093,7 +1123,7 @@ impl Desk {
                 "Text" => self.screen.hide_text = !self.screen.hide_text,
                 "Media" if self.live.on_air() => self.stop_motion(cx),
                 "Media" => self.screen.hide_bg = !self.screen.hide_bg,
-                "Overlays" => self.screen.overlay.clear(),
+                "Overlays" => self.screen.clear_overlays(false),
                 "Timer" => {
                     self.screen.named_timer = None;
                     self.screen.timer = None;
@@ -1120,8 +1150,9 @@ impl Desk {
                 self.reveal();
                 self.prefs.save()?;
             }
-            Pen(c) => self.pen = c,
-            Erase => self.screen.strokes = Default::default(),
+            Sketch(a) => self.drawing_action(a, w, cx)?,
+            Erase => self.clear_drawing(),
+            Undo(redo) if self.page == "Draw" => self.undo_drawing(redo)?,
             Quit => {
                 self.writer.flush()?;
                 w.remove_window();
@@ -1139,7 +1170,8 @@ impl Desk {
             Save(project) => self.export(project, false, cx)?,
             ExportProject => self.export(true, true, cx)?,
             ExportPacked => self.export_packed(cx)?,
-            Overlay(i) => self.screen.overlay = self.project().overlays[i].clone(),
+            Overlay(i) => self.toggle_overlay(i)?,
+            OverlayTool(action) => self.overlay_action(action, w, cx)?,
             Playback(video, cmd) => {
                 let player = if video {
                     self.decoder.as_ref().map(|v| &v.0)
@@ -1288,7 +1320,8 @@ impl Desk {
                     AddOverlay => {
                         let t = value(&self.overlay, cx);
                         ensure!(!t.trim().is_empty(), "Enter a message");
-                        project.overlays.push(t);
+                        project.overlays.push(overlays::Card::message(&t)?);
+                        self.overlay_page = overlays::page_for(project.overlays.len() - 1);
                         self.overlay = field("", "Message", 1, w, cx);
                     }
                     _ => unreachable!(),

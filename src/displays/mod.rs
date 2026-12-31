@@ -117,7 +117,7 @@ impl Hidden {
             copy.motion = None;
         }
         if self.message {
-            copy.overlay.clear();
+            copy.clear_overlays(true);
         }
         if self.timer {
             copy.timer = None;
@@ -125,6 +125,7 @@ impl Hidden {
         }
         if self.drawing {
             copy.strokes = Default::default();
+            copy.spot = None;
         }
         copy
     }

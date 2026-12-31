@@ -219,6 +219,10 @@ fn references(data: &V) -> BTreeSet<String> {
         }
     }
     let mut files = BTreeSet::new();
+    if data["overlay"]["items"].is_array() && data["project"].is_null() {
+        items(&mut files, &data["overlay"]);
+        return files;
+    }
     if data["template"]["items"].is_array() {
         items(&mut files, &data["template"]);
         add(&mut files, &data["template"]["settings"]["backgroundPath"]);
@@ -354,7 +358,16 @@ pub(crate) async fn pack(mut data: V, destination: &Path) -> Result<usize> {
                 "Media exceeds the project size limits"
             );
             budget -= size;
-            let name = asset_name(raw);
+            let name = if data["overlay"]["items"].is_array() && data["project"].is_null() {
+                let leaf = basename(raw);
+                ensure!(
+                    !leaf.is_empty() && !leaf.contains(':') && !leaf.chars().any(char::is_control),
+                    "Unsupported overlay media file name"
+                );
+                leaf.to_owned()
+            } else {
+                asset_name(raw)
+            };
             ensure!(
                 names.insert(name.clone()),
                 "Conflicting archive name {name}"

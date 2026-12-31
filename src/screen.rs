@@ -4,7 +4,7 @@ use std::time::Instant;
 
 // The preview and all output windows share a drawing. Appending a point
 // copies only the active stroke, never the completed point buffers.
-type Stroke = (u32, Arc<Vec<(f32, f32)>>);
+use crate::drawing::Stroke;
 #[derive(Clone, Default)]
 pub struct Screen {
     pub dynamic: Option<Arc<crate::dynamic::Source>>,
@@ -18,12 +18,14 @@ pub struct Screen {
     pub next: Option<Arc<Cue>>,
     pub position: Option<(String, usize)>,
     pub overlay: String,
+    pub overlay_layers: crate::overlays::Stack,
     pub hide_text: bool,
     pub hide_bg: bool,
     pub timer: Option<Instant>,
     pub named_timer: Option<crate::planning::LiveTimer>,
     pub advance: Option<Instant>,
     pub strokes: Arc<Vec<Stroke>>,
+    pub spot: Option<crate::drawing::Spot>,
 }
 impl Screen {
     pub fn take(&mut self, s: &Show, index: usize) {
@@ -147,7 +149,9 @@ impl Screen {
         change.item_end > 0 && self.in_motion(change)
     }
     pub fn animate(&self, w: &Window) {
-        if self.change.is_some_and(|c| c.active() && self.in_motion(c)) {
+        if self.overlay_layers.moving()
+            || self.change.is_some_and(|c| c.active() && self.in_motion(c))
+        {
             w.request_animation_frame();
         }
     }
@@ -164,6 +168,7 @@ impl Screen {
                 self.hide_bg,
                 self.motion.clone(),
                 fonts,
+                Some(&self.overlay_layers),
             );
         };
         let old = self.previous.as_deref().unwrap_or(new);
@@ -191,6 +196,7 @@ impl Screen {
                 }
             }
         }
+        view = self.overlay_layers.draw(view, true, w, fonts);
         if change.between {
             view = view.child(items(
                 old,
@@ -212,8 +218,21 @@ impl Screen {
         view
     }
     pub fn frame(&self, w: f32, fonts: &WindowTextSystem) -> Div {
+        if let Some((zoom, left, top)) = self.spot.as_ref().and_then(|s| s.zoom(w)) {
+            // Render once at display resolution, keeping the pointer's anchor fixed.
+            let mut expanded = self.clone();
+            expanded.spot = None;
+            return frame_base(w).child(
+                expanded
+                    .frame(zoom, fonts)
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top)),
+            );
+        }
         let mut d = self.compose(w, fonts);
-        if !self.overlay.is_empty() {
+        d = self.overlay_layers.draw(d, false, w, fonts);
+        if self.overlay_layers.empty() && !self.overlay.is_empty() {
             d = d.child(
                 div()
                     .absolute()
@@ -258,32 +277,11 @@ impl Screen {
                     ),
             );
         }
-        if !self.strokes.is_empty() {
-            let strokes = self.strokes.clone();
-            d = d.child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, win, _| {
-                        for (color, stroke) in strokes.iter() {
-                            let mut builder = PathBuilder::stroke(px(w * 0.004));
-                            for (i, &(x, y)) in stroke.iter().enumerate() {
-                                let p = bounds.origin
-                                    + point(bounds.size.width * x, bounds.size.height * y);
-                                if i == 0 {
-                                    builder.move_to(p)
-                                } else {
-                                    builder.line_to(p)
-                                }
-                            }
-                            if let Ok(path) = builder.build() {
-                                win.paint_path(path, rgb(*color));
-                            }
-                        }
-                    },
-                )
-                .absolute()
-                .size_full(),
-            );
+        if !self.strokes.is_empty() || self.spot.is_some() {
+            d = d.child(crate::drawing::paint(
+                self.strokes.clone(),
+                self.spot.clone(),
+            ));
         }
         d
     }
@@ -386,7 +384,7 @@ pub fn slide(
     hide_bg: bool,
     fonts: &WindowTextSystem,
 ) -> Div {
-    render_slide(c, w, hide_text, hide_bg, None, fonts)
+    render_slide(c, w, hide_text, hide_bg, None, fonts, None)
 }
 fn render_slide(
     c: Option<&Cue>,
@@ -395,6 +393,7 @@ fn render_slide(
     hide_bg: bool,
     motion: Option<Arc<RenderImage>>,
     fonts: &WindowTextSystem,
+    overlays: Option<&crate::overlays::Stack>,
 ) -> Div {
     let mut view = frame_base(w);
     if !hide_bg {
@@ -403,6 +402,9 @@ fn render_slide(
         } else if let Some(c) = c {
             view = view.child(background(c, w));
         }
+    }
+    if let Some(overlays) = overlays {
+        view = overlays.draw(view, true, w, fonts);
     }
     if let Some(c) = c {
         view = view.child(items(c, w, hide_text, hide_bg, fonts, None));
@@ -464,7 +466,7 @@ fn background(c: &Cue, w: f32) -> Div {
     }
     view
 }
-fn items(
+pub(crate) fn items(
     c: &Cue,
     w: f32,
     hide_text: bool,
@@ -527,6 +529,10 @@ fn items(
             if layer.panel.is_some() {
                 view = view.child(container);
             }
+            continue;
+        }
+        if let Some(label) = layer.rich.typeset(layer, fonts) {
+            view = view.child(container.child(label));
             continue;
         }
         let (size, rich) = layer.rich.label(layer, fonts);

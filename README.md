@@ -25,7 +25,8 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 | Left, Right, Space | Previous or next slide |
 | Home, End | First or last slide |
 | L, B | Lock output, hide or restore slide text |
-| F1 | Clear all |
+| Period | Clear all |
+| F1, F2, F3, F4, F5 | Background, text, overlays, audio, next slide |
 | Ctrl+F | Search titles, authors, slides and notes. Enter selects the first match. Enter again sends it live. |
 | Ctrl+N, Ctrl+I | Create or import shows |
 | Ctrl+Z, Ctrl+Y | Undo or redo applied project changes |
@@ -33,11 +34,14 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 ## Compatibility
 
-- **Shows** use the original `[id, show]` JSON convention. The reader handles active layouts, linked groups, child slides, disabled states, timers, speaker notes, basic styles, positioned boxes and local images. The source JSON is retained for export. Inline color, font, weight, italics, underline and strikethrough runs render natively. Edits preserve surrounding runs and retain line metadata where possible. Font size currently uses the first run in a box. The preview renders at 16:9 and approximates CSS and font metrics.
+- **Shows** use the original `[id, show]` JSON convention. The reader handles active layouts, linked groups, child slides, disabled states, timers, speaker notes, basic styles, positioned boxes and local images. The source JSON is retained for export. Inline color, font, weight, italics, underline and strikethrough runs render natively. Edits preserve surrounding runs and retain line metadata where possible. Inline sizes and per-line alignment are laid out at design resolution and painted at the output scale. Verify complex script shaping across styled spans. The preview renders at 16:9 and approximates CSS and font metrics.
 - **Transitions** support cuts, fades, crossfades, slide directions, scale and seven easing curves. Text and media have separate timing settings. For text boxes, In delays the appearance after a take and Out delays the exit after switching slides. Both are in seconds. Change these on the right in Edit. Layout actions support clearing layers, playing local media and advancing at the end of a clip.
 - **Projects** can be opened from FreeShow `.project` JSON or an archive with `data.json`. Supported packed media are extracted to the local imports directory. Limits are 64 MiB of project JSON, 128 MiB per packed asset and 1 GiB of extracted media per project. Unsupported project entries can be skipped. Export FreeShow project writes a JSON copy with shows and their media references. Choose **File → Export project with media** to include supported assets in a packed archive. Keep a copy of the original project until you have checked the exported archive. The built-in night background is specific to this port.
 - **Outputs** can route up to 15 audience windows and a stage window in Settings. Pick a display, size and presentation mode for each, then choose which layers to include. Test display reconnects before a live event.
 - **PDF** imports up to 48 MiB locally. The reader rasterizes pages into PNGs, with full-page and two-page layouts and split views for tall or very wide pages. Text on these slides is part of the image. Verify embedded fonts and uncommon drawing features.
+- **Shortcuts** can be changed in Settings → Keyboard shortcuts. New installations use the FreeShow function keys. Existing sessions retain the earlier preview defaults until changed. A layout can also bind a letter to a slide. Typing inside a text field suspends presenter commands.
+- **Overlays** support stacking, timed display, locking, editing, text messages and .fsoverlay import and export. Preview imported cards. Video, web and camera items within an overlay and custom overlay actions have limitations.
+- **Draw** offers pen, shapes, erasing, pointer and zoom tools. Ctrl+Z and Ctrl+Y undo or redo annotations while Draw is open. Ctrl+S saves to the local drawing library.
 - **Tables** can be imported from CSV, TSV, PowerPoint and existing shows. Edit individual cells or paste a rectangular range. Merged PowerPoint cells are flattened and mixed fonts within a cell are approximated.
 - **Chords** are stored separately from projected text. In Edit, use the chord editor to change symbols or transpose the current box or show. Stage can display and transpose chords independently. ChordPro export uses the active layout. Use .show for a full-fidelity copy of the source data.
 - **OBS Studio** connects to WebSocket 5 through Functions → OBS. Enable the server in OBS and use the loopback address and server password. A private LAN IP requires wss and a trusted certificate. The client does not save the password. Scene switching affects the live OBS program. Streaming and recording changes require a second click.
@@ -49,7 +53,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 - **Live cameras** use the Camera page under Functions. Scan for devices and start a preview. Take sends a new frame to the audience. Stop releases capture. Test with the actual camera and Windows privacy settings before a service.
 - **Calendar exchange** supports local .ics files, named time zones and common recurrence rules. Imported events cannot trigger live actions. URL synchronization, custom time zones and detached recurrence overrides are unsupported.
 - **Dynamic text** includes `{show_name}`, `{slide_number}`, `{layout_slides}`, `{slide_group}`, `{meta_author?Guest}`, `{time_hours}:{time_minutes}`, named timer values and imported project variables. The editor retains the placeholders. Some original dynamic fields are unsupported.
-- **Remaining differences** include advanced rich text and dynamic content, advanced per-item animation, spin and blur transitions, timecode synchronization, NDI, original remote clients, cloud sync, external providers, localization and full library migration. Drawing, scheduling, templates, scripture and automation have limited controls. Hardware MIDI devices have not been tested. Check imported shows manually before use.
+- **Remaining differences** include advanced rich text and dynamic content, advanced per-item animation, spin and blur transitions, timecode synchronization, NDI, original remote clients, cloud sync, external providers, localization and full library migration. Scheduling, templates, scripture and automation have limited controls. Hardware MIDI devices have not been tested. Check imported shows manually before use.
 
 ## Desktop tests
 

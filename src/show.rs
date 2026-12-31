@@ -518,7 +518,8 @@ pub struct Project {
     pub audio: Vec<PathBuf>,
     pub date: String,
     pub agenda: String,
-    pub overlays: Vec<String>,
+    #[serde(default)]
+    pub overlays: Vec<crate::overlays::Card>,
     pub cols: usize,
 }
 impl Project {

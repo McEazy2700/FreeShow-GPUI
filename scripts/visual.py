@@ -69,6 +69,8 @@ def item(text, color="#ffffff", size=94, box=(64,70,1792,940), align="center"):
 def fixture():
     rich = item("ALPHA  ", "#ff4455", 110)
     rich["lines"][0]["text"].append(dict(value="BETA",style="color:#22ff44;font-style:italic;font-size:110px;"))
+    typography=item("LARGE ", "#ff425a", 165)
+    typography["lines"][0]["text"].append(dict(value="Small",style="font-size:74px;color:#54fc70;font-weight:bold;"))
     return {
         "intro":[item("CONFERENCE\nWelcome")],
         "mixed":[rich],
@@ -90,6 +92,7 @@ def fixture():
         "dynamic":[item("{show_name}\nPAGE {slide_number} OF {layout_slides}\n{meta_speaker?PENDING}",size=104)],
         "reveal":[item("OUTLINE",box=(30,100,1860,220)),
                   dict(item("MORNING\nEVENING",box=(30,350,1860,620)),lineReveal=True)],
+        "typography":[typography],
         "schedule":[dict(type="table",style="left:160px;top:240px;width:1600px;height:600px;font-size:90px;color:#ffffff;",
                          table=dict(headers=True,borderColor="#569acc",borderWidth=5,rows=[
                              dict(cells=[dict(text="TOPIC"),dict(text="ROOM")]),
@@ -179,6 +182,13 @@ def run(binary,private):
             white=sum(min(p)>200 for p in pixels)
             if name=="mixed":
                 check(red>100 and green>100,"Missing styled text runs")
+            elif name=="typography":
+                def rows_of(predicate):
+                    return {i//img.width for i,(r,g,b) in enumerate(pixels) if predicate(r,g,b)}
+                larger=rows_of(lambda r,g,b:r>200 and g<100)
+                smaller=rows_of(lambda r,g,b:g>210 and r<135)
+                check(smaller and len(larger)>1.6*len(smaller) and abs(max(larger)-max(smaller))<5,
+                      "Expected two font sizes sharing a baseline")
             elif name=="blank":
                 check(max(map(max,pixels))<60,"Clear background left output visible")
             elif name=="video":
@@ -243,9 +253,14 @@ def run(binary,private):
         check(grab(audience,"search-held").tobytes()==previous.tobytes(),"Searching took the selection live")
         send("Return")
         wait_for(lambda:grab(audience,"search-taken").tobytes()==intro.tobytes())
-        send("F1")
-        time.sleep(.5)
-        check(max(b for a,b in grab(audience,"clear").getextrema())==0,"F1 did not clear audience")
+        start=time.monotonic()
+        send("period")
+        while max(b for a,b in grab(audience,"clear").getextrema())!=0:
+            if time.monotonic()-start>3:
+                raise AssertionError("Period did not clear audience within three seconds")
+            time.sleep(.05)
+        clear_ms=round(1000*(time.monotonic()-start))
+        print(f"Observed black frame after {clear_ms} ms including key injection and capture")
         send("Alt_L+F4")
         check(process.wait(timeout=10)==0,"Closing presenter failed")
     finally:
@@ -296,7 +311,7 @@ def run(binary,private):
     clock.crop((clock.width//2,clock.height//4,clock.width,3*clock.height//4)).save(buf,format="PNG")
     label=subprocess.run(["tesseract","stdin","stdout","--psm","7"],input=buf.getvalue(),capture_output=True,check=True).stdout.decode().upper()
     check("CLOCK" in label and any(ch.isdigit() for ch in label),"Custom clock text missing: "+label)
-    (OUT/"results.json").write_text(json.dumps({"cases":list(tests),"failures":failures},indent=2))
+    (OUT/"results.json").write_text(json.dumps({"cases":list(tests),"failures":failures,"observed_clear_ms":clear_ms},indent=2))
     print(json.dumps(failures))
     return len(failures)
 
