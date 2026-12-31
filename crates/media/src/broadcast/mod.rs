@@ -1,5 +1,5 @@
-//! One opt-in video sender. No inputs, settings persistence, probing at
-//! startup, or runtime loading until the audience window is confirmed.
+//! Opt-in audience sender and private network video input. No startup
+//! discovery, saved connections, SDK redistribution or automatic sharing.
 use anyhow::{Result, ensure};
 use std::{
     sync::{
@@ -15,6 +15,7 @@ mod abi;
 mod capture;
 #[cfg(windows)]
 mod loader;
+pub mod receive;
 #[cfg(test)]
 mod tests;
 

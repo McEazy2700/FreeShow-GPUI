@@ -6,6 +6,8 @@ use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
     path::{Component, PathBuf},
+    ptr::NonNull,
+    sync::Mutex,
 };
 use windows::{
     Win32::{
@@ -66,23 +68,41 @@ impl Drop for Module {
     }
 }
 
-pub(super) struct Sender {
-    instance: abi::Handle,
-    destroy: abi::Destroy,
-    shutdown: abi::Shutdown,
-    count: abi::Count,
-    send: abi::SendFrame,
+// NDIlib_destroy is process-wide. The sender, finder and receiver can
+// overlap on different workers. Serialize initialization and final release.
+static RUNTIME: Mutex<Option<Loaded>> = Mutex::new(None);
+struct Loaded {
     _module: Module,
+    api: NonNull<abi::Api>,
+    shutdown: abi::Shutdown,
+    users: usize,
 }
-impl Sender {
-    pub fn new(request: &Request) -> Result<Self> {
-        ensure!(
-            cfg!(target_arch = "x86_64"),
-            "NDI output requires Windows x64"
-        );
+// The handle is a process-wide Windows DLL, not a COM object. Its table is
+// immutable until FreeLibrary. Individual SDK instances stay on their workers.
+unsafe impl Send for Loaded {}
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        unsafe {
+            (self.shutdown)();
+        }
+    }
+}
+pub(super) struct Runtime(NonNull<abi::Api>);
+impl Runtime {
+    pub fn api(&self) -> &abi::Api {
+        // A live Runtime holds one slot in Loaded::users.
+        unsafe { self.0.as_ref() }
+    }
+    pub fn acquire() -> Result<Self> {
+        let mut shared = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(runtime) = shared.as_mut() {
+            runtime.users += 1;
+            return Ok(Self(runtime.api));
+        }
+        ensure!(cfg!(target_arch = "x86_64"), "NDI requires Windows x64");
         let path = path()?;
         let file = HSTRING::from(path.as_os_str());
-        // All six pointers are resolved from one known version of the C ABI.
+        // All pointers are resolved from one known version of the C ABI.
         // Keep the module loaded through destruction of the last sender.
         unsafe {
             let library = Module(
@@ -97,36 +117,61 @@ impl Sender {
                 .context("Incompatible NDI runtime")?;
             type Load = unsafe extern "C" fn() -> *const abi::Api;
             let load: Load = std::mem::transmute(proc);
-            let api = load().as_ref().context("Missing NDI sender interface")?;
-            let (Some(init), Some(shutdown), Some(create), Some(destroy), Some(count), Some(send)) = (
-                api.init,
-                api.shutdown,
-                api.create,
-                api.destroy,
-                api.count,
-                api.send,
-            ) else {
-                anyhow::bail!("Incomplete NDI sender interface")
+            let table = NonNull::new(load().cast_mut()).context("Missing NDI interface")?;
+            let api = table.as_ref();
+            let (Some(init), Some(shutdown)) = (api.init, api.shutdown) else {
+                anyhow::bail!("Incomplete NDI runtime")
             };
             ensure!(init(), "Cannot initialize the NDI runtime on this computer");
-            let instance = match abi::options(request, |settings| create(settings)) {
-                Ok(v) if !v.is_null() => v,
-                _ => {
-                    shutdown();
-                    anyhow::bail!(
-                        "Cannot create this NDI source. Check its name and network settings."
-                    )
-                }
-            };
-            Ok(Self {
-                instance,
-                destroy,
-                shutdown,
-                count,
-                send,
+            *shared = Some(Loaded {
                 _module: library,
-            })
+                api: table,
+                shutdown,
+                users: 1,
+            });
+            Ok(Self(table))
         }
+    }
+}
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        let mut shared = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(runtime) = shared.as_mut() {
+            runtime.users -= 1;
+            if runtime.users == 0 {
+                drop(shared.take());
+            }
+        }
+    }
+}
+pub(super) struct Sender {
+    instance: abi::Handle,
+    destroy: abi::Destroy,
+    count: abi::Count,
+    send: abi::SendFrame,
+    _runtime: Runtime,
+}
+impl Sender {
+    pub fn new(request: &Request) -> Result<Self> {
+        let runtime = Runtime::acquire()?;
+        let api = runtime.api();
+        let (Some(create), Some(destroy), Some(count), Some(send)) =
+            (api.create, api.destroy, api.count, api.send)
+        else {
+            anyhow::bail!("Incomplete NDI sender interface");
+        };
+        let instance = abi::options(request, |options| unsafe { create(options) })?;
+        ensure!(
+            !instance.is_null(),
+            "Cannot create this NDI source. Check its name and network settings."
+        );
+        Ok(Self {
+            instance,
+            destroy,
+            count,
+            send,
+            _runtime: runtime,
+        })
     }
     pub fn receivers(&self) -> u32 {
         unsafe { (self.count)(self.instance, 0).max(0) as u32 }
@@ -143,7 +188,6 @@ impl Drop for Sender {
     fn drop(&mut self) {
         unsafe {
             (self.destroy)(self.instance);
-            (self.shutdown)();
         }
     }
 }
