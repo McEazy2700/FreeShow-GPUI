@@ -6,6 +6,7 @@ mod audio;
 mod bindings;
 mod catalog;
 mod chords;
+mod clip;
 mod controller;
 mod controls;
 mod decoration;
@@ -241,6 +242,9 @@ enum Cmd {
     Group(String),
     Repeat(usize),
     Add,
+    CopySlide,
+    CutSlide,
+    PasteSlide,
     Duplicate,
     Delete,
     ToggleDisabled,
@@ -540,6 +544,7 @@ struct Desk {
     focus: FocusHandle,
     grid: UniformListScrollHandle,
     rows: views::Rows,
+    copied: Option<clip::Slide>,
     pane_drag: Option<panes::Drag>,
     prefs: views::Preferences,
     themes: theme::Manager,
@@ -601,6 +606,7 @@ impl Desk {
             planner: planning::Planner::new(w, cx),
             controls: controls::Panel::new(w, cx),
             prefs,
+            copied: None,
             pane_drag: None,
             rows,
             fonts: w.text_system().clone(),
@@ -1035,6 +1041,9 @@ impl Desk {
                     | Image(_)
                     | Add
                     | Duplicate
+                    | CopySlide
+                    | CutSlide
+                    | PasteSlide
                     | ToggleDisabled
                     | ToggleEnd
                     | Template(_)
@@ -1291,6 +1300,12 @@ impl Desk {
                 }
             }
             OpenController => controller::open(cx)?,
+            CopySlide => {
+                let slide = clip::Slide::from_cue(self.show(), self.cue());
+                cx.write_to_clipboard(slide.item());
+                self.copied = Some(slide);
+                self.status = "Slide copied".into();
+            }
             CopyRemote => {
                 if let Some(r) = &self.remote {
                     cx.write_to_clipboard(ClipboardItem::new_string(r.url.clone()));
@@ -1561,6 +1576,13 @@ impl Desk {
                         let entry = s.order()[n].clone();
                         s.order().push(entry);
                     }
+                    PasteSlide => {
+                        let item = cx
+                            .read_from_clipboard()
+                            .ok_or_else(|| anyhow::anyhow!("Clipboard is empty"))?;
+                        selected = clip::Slide::paste(&mut s, c, self.copied.as_ref(), item)?;
+                        self.status = "Slide pasted".into();
+                    }
                     Duplicate => {
                         let new_key = id();
                         let mut copy = s.data["slides"][&c.id].clone();
@@ -1588,7 +1610,14 @@ impl Desk {
                         };
                         opts[key] = json!(opts[key] != true);
                     }
-                    Delete => {
+                    CutSlide | Delete => {
+                        if matches!(cmd, CutSlide) {
+                            clip::Slide::can_cut(&s, c)?;
+                            ensure!(s.order().len() > 1, "Keep one group in the layout");
+                            let slide = clip::Slide::from_cue(&s, c);
+                            cx.write_to_clipboard(slide.item());
+                            self.copied = Some(slide);
+                        }
                         if c.child {
                             let parent = string(&s.order()[c.index]["id"]).to_owned();
                             if let Some(v) = s.data["slides"][parent]["children"].as_array_mut() {

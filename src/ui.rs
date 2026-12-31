@@ -1577,6 +1577,9 @@ impl Render for Desk {
                         ("Redo", Undo(true)),
                         ("Edit slide", Page("Edit")),
                         ("Add slide", Add),
+                        ("Copy slide", CopySlide),
+                        ("Cut slide", CutSlide),
+                        ("Paste slide", PasteSlide),
                         ("Duplicate slide", Duplicate),
                         (
                             if self.cue().disabled {

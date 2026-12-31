@@ -29,6 +29,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 | F1, F2, F3, F4, F5 | Background, text, overlays, audio, next slide |
 | Ctrl+F | Search titles, authors, slides and notes. Enter selects the first match. Enter again sends it live. |
 | Ctrl+N, Ctrl+I | Create or import shows |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut or paste a slide when the operator has focus. Text fields keep their own clipboard commands. |
 | Ctrl+Z, Ctrl+Y | Undo or redo applied project changes |
 | Ctrl+O, F11 | Toggle audience output or full screen |
 

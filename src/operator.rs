@@ -258,6 +258,31 @@ fn operator_windows() {
                                 96..=100 => d.exercise_themes(step - 96, w, cx),
                                 101..=109 => d.exercise_organization(step - 101, w, cx),
                                 110 => {
+                                    d.handle(New, w, cx);
+                                    d.editor.body.update(cx, |field, cx| {
+                                        field.set_value("Review deck", w, cx)
+                                    });
+                                    d.editor.notes.update(cx, |field, cx| {
+                                        field.set_value("For the operator", w, cx)
+                                    });
+                                    d.handle(CopySlide, w, cx);
+                                }
+                                111 => {
+                                    let before = d.show().cues.len();
+                                    d.handle(PasteSlide, w, cx);
+                                    assert_eq!(d.show().cues.len(), before + 1, "{}", d.status);
+                                    assert_eq!(d.cue().text, "Review deck");
+                                    assert_eq!(d.cue().notes, "For the operator");
+                                    assert_ne!(d.show().cues[0].id, d.cue().id);
+                                }
+                                112 => {
+                                    let before = d.show().cues.len();
+                                    d.handle(CutSlide, w, cx);
+                                    assert_eq!(d.show().cues.len(), before - 1, "{}", d.status);
+                                    d.handle(Undo(false), w, cx);
+                                    assert_eq!(d.show().cues.len(), before);
+                                }
+                                113 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -267,7 +292,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 110 {
+                if step == 113 {
                     break;
                 }
                 if advance {
