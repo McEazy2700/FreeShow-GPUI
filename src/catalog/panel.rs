@@ -19,6 +19,12 @@ impl Desk {
             .child(button(cx, "back", "Project", Cmd::Page("Show")))
             .child("Show library")
             .child(cmd("import", "Copy library folder", Action::Import))
+            .child(button(
+                cx,
+                "import",
+                "Import songbooks…",
+                Cmd::Open("Songbooks"),
+            ))
             .child(self.migration_buttons(cx))
             .child(cmd("refresh", "Reload", Action::Refresh))
             .when_some(c.title.as_ref(), |v, name| {
@@ -55,7 +61,8 @@ impl Desk {
         let Some(b) = &c.book else {
             return main.child(header).child(area
             .child("Choose the FreeShow data folder containing Shows and Config, or the Shows folder itself.")
-            .child("Shows and related settings are copied into a separate library. Local media stays linked to its current files."));
+            .child("Shows and related settings are copied into a separate library. Local media stays linked to its current files.")
+            .child("Songbooks • EasyWorship (SongWords.db with Songs.db), OpenLP, SoftProjector, VideoPsalm, SongBeamer or labeled lyric text."));
         };
         area = area.child(
             div()

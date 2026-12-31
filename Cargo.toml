@@ -36,6 +36,7 @@ tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 httparse = "1"
 form_urlencoded = "1"
 cpal = "0.15"
+rusqlite = { version = "0.37", features = ["bundled","limits","hooks"] }
 [build-dependencies]
 winresource = "0.1"
 

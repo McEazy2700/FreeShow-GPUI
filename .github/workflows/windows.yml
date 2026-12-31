@@ -176,9 +176,17 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: FreeShow-GPUI-windows-x64
+      - uses: actions/download-artifact@v7
+        with:
+          name: Windows-operator
+          path: screenshots
       - name: Publish preview
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c FreeShow-GPUI.exe.sha256
-          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."
+          # Only these three synthetic presentations belong in the public release.
+          for view in operator audience stage; do
+            test -s "screenshots/windows-$view.png"
+          done
+          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE screenshots/windows-{operator,audience,stage}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."

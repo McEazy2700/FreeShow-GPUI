@@ -14,6 +14,9 @@ mod lyrics;
 mod rtf;
 mod wire;
 pub(crate) use lyrics::openlyrics;
+pub(crate) fn song_rtf(data: &[u8]) -> Result<String> {
+    Ok(rtf::decode(data, 1., &mut Budget::default(), true)?.plain)
+}
 #[cfg(test)]
 mod tests;
 

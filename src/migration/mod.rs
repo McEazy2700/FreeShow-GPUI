@@ -32,14 +32,14 @@ pub(crate) enum Action {
 }
 #[derive(Default)]
 pub(super) struct Wizard {
-    pending: Option<Prepared>,
+    pub(super) pending: Option<Prepared>,
     name: Option<Field>,
     report: bool,
     page: usize,
 }
 pub(super) struct Prepared {
-    _stage: tempfile::TempDir,
-    book: Book,
+    pub(super) _stage: tempfile::TempDir,
+    pub(super) book: Book,
 }
 fn source_root(path: &Path) -> PathBuf {
     if path

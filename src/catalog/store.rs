@@ -102,7 +102,7 @@ pub(super) struct Entry {
     file: String,
 }
 impl Entry {
-    fn from_show(show: &Show, file: String) -> Self {
+    pub(super) fn from_show(show: &Show, file: String) -> Self {
         let s = &show.data;
         let author = clean(
             ["author", "artist", "composer"]

@@ -8,6 +8,8 @@ use std::{collections::HashMap, io::Read, path::Path};
 mod pdf;
 #[path = "pptx/mod.rs"]
 mod pptx;
+#[path = "importers/song.rs"]
+pub(crate) mod song_import;
 
 pub(crate) fn group_name(code: &str) -> String {
     let code = code.trim().trim_start_matches('[').trim_end_matches(']');
@@ -71,6 +73,7 @@ pub fn load(path: &Path) -> Result<Show> {
         "mp3" | "wav" | "wma" | "m4a" | "aac" | "flac" | "ogg" => {
             crate::project::media_show(&serde_json::json!({"type":"audio","id":path}))
         }
+        "sng" => crate::catalog::importers::songbeamer::read(path),
         "pdf" => pdf::read(path),
         "pptx" | "ppsx" => pptx::read(path),
         "show" => Show::parse(&read(path, 64)?),
@@ -83,7 +86,9 @@ pub fn load(path: &Path) -> Result<Show> {
             Some(s) => Ok(s),
             None => chordpro(&name, &read(path, 4)?),
         },
-        "cho" | "chordpro" | "chopro" | "crd" => chordpro(&name, &read(path, 4)?),
+        "cho" | "chordpro" | "chopro" | "crd" | "chord" | "onsong" => {
+            chordpro(&name, &read(path, 4)?)
+        }
         "png" | "jpg" | "jpeg" | "webp" | "gif" => Show::load(path),
         _ => anyhow::bail!(
             "Choose a FreeShow, ProPresenter, PDF, PowerPoint, CSV, text, OpenSong, OpenLyrics, ChordPro or media file"

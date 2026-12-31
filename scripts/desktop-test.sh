@@ -16,6 +16,8 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/startup.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/panes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/ink.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/effects.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/words.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/player.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui

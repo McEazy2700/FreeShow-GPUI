@@ -160,6 +160,9 @@ fn number(data: &[u8], i: &mut usize) -> Result<Option<i32>> {
     Ok(Some(std::str::from_utf8(&data[start..*i])?.parse()?))
 }
 pub(super) fn read(data: &[u8], scale: f64, budget: &mut Budget) -> Result<Text> {
+    decode(data, scale, budget, false)
+}
+pub(super) fn decode(data: &[u8], scale: f64, budget: &mut Budget, easy: bool) -> Result<Text> {
     ensure!(data.len() <= 2 * 1024 * 1024, "Text item exceeds 2 MiB");
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     if !data.starts_with(b"{\\rtf") {
@@ -216,6 +219,10 @@ pub(super) fn read(data: &[u8], scale: f64, budget: &mut Budget) -> Result<Text>
                         let size = usize::try_from(n)?;
                         ensure!(size <= data.len() - i, "Truncated binary RTF payload");
                         i += size;
+                        continue;
+                    }
+                    if easy && word.eq_ignore_ascii_case(b"sdslidemarker") {
+                        out.plain.push('\u{e000}');
                         continue;
                     }
                     if state.skip {

@@ -57,6 +57,15 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if kind == "Songbooks"
+            || (kind == "Shows"
+                && paths.iter().any(|p| {
+                    matches!(ext(p).as_str(), "db" | "sqlite" | "sqlite3" | "sps" | "vpc")
+                }))
+        {
+            self.import_songbooks(paths, w, cx);
+            return;
+        }
         self.status = "Importing…".into();
         cx.notify();
         let task = cx
@@ -207,6 +216,12 @@ impl Desk {
         };
         self.save_as(document, cx)
     }
+    pub fn export_songbeamer(&self, cx: &mut Context<Self>) -> Result<()> {
+        self.save_as(
+            Export::SongBeamer(self.project().shows[self.selection.show].clone()),
+            cx,
+        )
+    }
     pub fn export_lyrics(&self, cx: &mut Context<Self>) -> Result<()> {
         self.save_as(
             Export::Lyrics(self.project().shows[self.selection.show].clone()),
@@ -257,6 +272,7 @@ enum Export {
     Packed(Project),
     Show(Arc<Show>),
     Lyrics(Arc<Show>),
+    SongBeamer(Arc<Show>),
 }
 impl Export {
     fn name(&self) -> (&str, &'static str) {
@@ -265,6 +281,7 @@ impl Export {
             Self::Exchange(p) | Self::Packed(p) => (&p.name, "project"),
             Self::Show(s) => (s.name(), "show"),
             Self::Lyrics(s) => (s.name(), "xml"),
+            Self::SongBeamer(s) => (s.name(), "sng"),
         }
     }
     fn write(&self, path: &Path) -> Result<String> {
@@ -276,6 +293,13 @@ impl Export {
             Self::Exchange(p) => save(path, &p.interchange()?)?,
             Self::Native(p) => save_json(path, p)?,
             Self::Show(s) => save_json(path, &(&s.key, &s.data))?,
+            Self::SongBeamer(s) => {
+                save(path, &crate::catalog::importers::songbeamer::write(s)?)?;
+                return Ok(format!(
+                    "Exported enabled SongBeamer lyrics and chord annotations • {}",
+                    path.display()
+                ));
+            }
             Self::Lyrics(s) => {
                 save(path, &crate::formats::openlyrics(s)?)?;
                 return Ok(format!(

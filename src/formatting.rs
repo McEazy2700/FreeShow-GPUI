@@ -65,7 +65,7 @@ fn patch_line(line: &mut V, text: &str) {
     line["text"] = V::Array(result);
 }
 
-fn css_set(v: &mut V, key: &str, value: &str) {
+pub(crate) fn css_set(v: &mut V, key: &str, value: &str) {
     let mut result = format!("{key}:{value};");
     for entry in string(v).split(';').filter(|s| !s.is_empty()) {
         if entry.split(':').next().map(str::trim) != Some(key) {

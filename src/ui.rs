@@ -580,6 +580,10 @@ impl Desk {
                     .child(row().gap_1().children(
                         PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.))),
                     ))
+                    .child(row().gap_1().child(button(cx,"","Underline",Format("underline")).px_1()).child(button(cx,"","Strike",Format("strike")).px_1()))
+                    .child(row().child(div().min_w_0().flex_1().child(input(&e.family))).child(button(cx,"","Set",Format("family"))))
+                    .child(row().child(div().min_w_0().flex_1().child(input(&e.points))).child(button(cx,"","Set",Format("points"))))
+                    .child(div().text_size(px(11.)).child("Select words to style them, or leave the selection empty to style the whole box."))
                     .child(title("Position"))
                     .child(
                         div()
@@ -945,7 +949,9 @@ impl Desk {
             draft.preview(&mut layer, &body);
         } else if layer.text != body || e.styled {
             layer.text = body;
-            let mut item = self.show().data["slides"][&preview.id]["items"][layer.item].clone();
+            let mut item = e.inline.clone().unwrap_or_else(|| {
+                self.show().data["slides"][&preview.id]["items"][layer.item].clone()
+            });
             if item["lines"].is_array() {
                 crate::formatting::update(&mut item, &layer, e.styled);
                 layer = Layer::read(layer.item, &item);
@@ -1587,6 +1593,7 @@ impl Render for Desk {
             .line_height(px(theme::size(18.)))
             .text_color(crate::theme::chrome(TEXT))
             .bg(crate::theme::chrome(PANEL))
+            .capture_key_down(cx.listener(Self::inline_key))
             .on_key_down(cx.listener(Self::shortcut_key))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
                 s.import(paths.paths().to_vec(), "Shows", w, cx)
@@ -1628,6 +1635,7 @@ impl Render for Desk {
                         ("Import shows folder…", Open("Folder")),
                         ("Export show…", Save(false)),
                         ("Export OpenLyrics…", ExportLyrics),
+                        ("Export SongBeamer…", ExportSongBeamer),
                         ("Open project…", Open("Project")),
                         ("Previous projects", Archive),
                         ("Save project as…", Save(true)),

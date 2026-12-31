@@ -18,6 +18,7 @@ mod dynamic;
 mod effects;
 mod formats;
 mod formatting;
+mod inline;
 mod library;
 mod live;
 mod locale;
@@ -279,6 +280,7 @@ enum Cmd {
     Save(bool),
     ExportProject,
     ExportLyrics,
+    ExportSongBeamer,
     ExportPacked,
     Apply,
     Chords(chords::Action),
@@ -350,6 +352,9 @@ struct Editor {
     title: Field,
     group: Field,
     body: Field,
+    inline: Option<V>,
+    family: Field,
+    points: Field,
     notes: Field,
     author: Field,
     seconds: Field,
@@ -411,6 +416,9 @@ impl Editor {
             title: field(s.name(), "Show title", 1, w, cx),
             group: field(&c.group, "Group", 1, w, cx),
             body,
+            inline: None,
+            family: field("", "Font family", 1, w, cx),
+            points: field("", "Size in px", 1, w, cx),
             _listener: listener,
             notes: field(&c.notes, "Speaker notes", 2, w, cx),
             author: field(string(&s.data["meta"]["author"]), "Author", 1, w, cx),
@@ -452,6 +460,21 @@ impl Editor {
             .parse::<u64>()
             .map_err(|_| anyhow::anyhow!("Use whole seconds"))?;
         ensure!(seconds <= 86400, "Maximum 86400 seconds");
+        if let Some(inline) = &self.inline {
+            let items = &mut s.data["slides"][&c.id]["items"];
+            if items.is_null() {
+                *items = json!([]);
+            }
+            let entries = items
+                .as_array_mut()
+                .ok_or_else(|| anyhow::anyhow!("Missing text box"))?;
+            ensure!(layer.item <= entries.len(), "Text box no longer exists");
+            if layer.item == entries.len() {
+                entries.push(inline.clone());
+            } else {
+                entries[layer.item] = inline.clone();
+            }
+        }
         s.edit(
             c,
             &layer,
@@ -708,6 +731,7 @@ impl Desk {
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
+                            || d.variables.drawing()
                             || d.decoder.is_some()
                             || d.live.running()
                             || d.player.1.running()
@@ -782,6 +806,7 @@ impl Desk {
                             d.step(1, cx);
                             repaint = true;
                         }
+                        repaint |= d.tick_draws();
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             repaint |= d.poll_displays(cx);
@@ -1114,6 +1139,7 @@ impl Desk {
                     | Save(_)
                     | ExportProject
                     | ExportLyrics
+                    | ExportSongBeamer
                     | ExportPacked
                     | Quit
                     | Attach(_)
@@ -1350,6 +1376,7 @@ impl Desk {
             ExportProject => self.export(true, true, cx)?,
             ExportPacked => self.export_packed(cx)?,
             ExportLyrics => self.export_lyrics(cx)?,
+            ExportSongBeamer => self.export_songbeamer(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
             Scene(action) => self.scene_action(action, w, cx)?,
             Quick(action) => self.quick_action(action, w, cx)?,
@@ -1477,6 +1504,7 @@ impl Desk {
                     _ => [50., 88., 1820., 904.],
                 };
             }
+            Color(_) | Format(_) if self.apply_inline(&cmd, w, cx)? => {}
             Color(c) => {
                 self.editor.style.fg = c;
                 self.editor.styled = true;

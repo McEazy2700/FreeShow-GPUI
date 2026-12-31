@@ -1,6 +1,7 @@
 //! Camera or monitor preview and the presentation use distinct render images. A manual
 //! take switches at a fresh frame boundary so an old preview is never aired.
 //! Capture state belongs to the operator window. Nothing is persisted.
+mod ndi;
 use super::*;
 use freeshow_media::{
     Frame as PixelsFrame,
@@ -32,6 +33,7 @@ enum Button {
 
 #[derive(Default)]
 pub(super) struct Live {
+    ndi: ndi::Input,
     scan: Option<Receiver<Result<Vec<Device>>>>,
     devices: Vec<Device>,
     selected: usize,
@@ -53,6 +55,7 @@ impl Live {
     }
     pub(super) fn stop(&mut self) {
         self.mode = Mode::Idle;
+        self.ndi = ndi::Input::default();
         self.dropped = 0;
         self.camera = None;
         self.preview = None;
@@ -64,7 +67,7 @@ impl Live {
     }
     fn scan(&mut self, scan: fn() -> Result<Vec<Device>>, monitor: bool) -> Result<()> {
         ensure!(
-            self.scan.is_none() && self.mode == Mode::Idle,
+            self.scan.is_none() && self.mode == Mode::Idle && !self.ndi.visible(),
             "Stop preview before scanning"
         );
         let (tx, rx) = mpsc::sync_channel(1);
@@ -176,6 +179,8 @@ impl Desk {
                 );
                 if let Some(session) = &live.camera {
                     session.discard_preview()?;
+                } else if live.ndi.visible() {
+                    live.ndi.discard_preview()?;
                 }
                 live.mode = Mode::Pending;
                 live.message = "Waiting for the next frame…".into();
@@ -192,6 +197,7 @@ impl Desk {
     // Return true only when the audience video layer changed. An operator-only
     // preview does not repaint or publish anything to any other window.
     pub(super) fn poll_live(&mut self, cx: &mut Context<Self>) -> bool {
+        self.poll_ndi_scan(cx);
         if self.live.scanned() {
             cx.notify();
         }
@@ -200,10 +206,14 @@ impl Desk {
             cx.notify();
             return false;
         }
-        let Some(cam) = &self.live.camera else {
+        let poll = if let Some(cam) = &self.live.camera {
+            cam.poll_with_drops()
+        } else if let Some(stream) = &mut self.live.ndi.stream {
+            stream.poll()
+        } else {
             return false;
         };
-        let result = cam.poll_with_drops().and_then(|(f, dropped)| {
+        let result = poll.and_then(|(f, dropped)| {
             self.live.dropped = dropped;
             match f {
                 None => Ok(None),
@@ -223,9 +233,15 @@ impl Desk {
                 if air {
                     self.screen.motion = None;
                 }
+                let network = self.live.ndi.active();
                 self.live.stop();
                 self.live.message = e.to_string();
-                let source = if self.live.monitor {
+                let source = if network {
+                    if self.page == "Camera" {
+                        self.live.ndi.lost();
+                    }
+                    "NDI input"
+                } else if self.live.monitor {
                     "Screen capture"
                 } else {
                     "Camera"
@@ -291,6 +307,8 @@ impl Desk {
             button(
                 cx,
                 match (self.live.monitor, self.live.on_air()) {
+                    (_, true) if self.live.ndi.active() => "LIVE NDI • Stop",
+                    (_, false) if self.live.ndi.active() => "NDI preview • Stop",
                     (true, true) => "LIVE SCREEN • Stop",
                     (true, false) => "Screen preview • Stop",
                     (false, true) => "LIVE CAMERA • Stop",
@@ -317,7 +335,7 @@ impl Desk {
             "Sources and preview",
             Page("Camera"),
         ));
-        if l.mode == Mode::Idle && l.scan.is_none() {
+        if l.mode == Mode::Idle && l.scan.is_none() && !l.ndi.visible() {
             controls = controls.child(button(cx, "Scan cameras", Button::Scan));
             #[cfg(windows)]
             {
@@ -330,7 +348,9 @@ impl Desk {
             controls = controls.child(button(cx, "Stop capture", Button::Stop).bg(rgb(0x9c2542)));
         }
         let mut body = col().gap_1();
-        if let Some(src) = l.devices.get(l.selected) {
+        if let Some(src) = l.ndi.selected() {
+            body = body.child(div().truncate().child(src.name().to_string()));
+        } else if let Some(src) = l.devices.get(l.selected) {
             body = body.child(div().truncate().child(src.name().to_string()));
         }
         if l.on_air() {
@@ -350,6 +370,9 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Div {
         let l = &self.live;
+        if l.ndi.visible() {
+            return self.ndi_panel(main, width, height, cx);
+        }
         let frame = if l.on_air() {
             &self.screen.motion
         } else {
@@ -412,6 +435,9 @@ impl Desk {
             ));
             #[cfg(windows)]
             let scans = scans.child(button(cx, "Scan monitors", Button::ScanMonitors));
+            let scans = scans.when(cfg!(all(windows, target_arch = "x86_64")), |row| {
+                row.child(ndi::open(cx))
+            });
             panel = panel.child(scans);
         }
         let mut source = row()

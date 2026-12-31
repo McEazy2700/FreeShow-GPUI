@@ -1,6 +1,8 @@
 //! Snapshot FreeShow's Shows and Config folders without loading the entire
 //! library into a service. I/O, indexing and preview compilation run off the UI.
 mod bundle;
+#[path = "../importers/mod.rs"]
+pub(crate) mod importers;
 #[path = "../migration/mod.rs"]
 pub(crate) mod migration;
 mod panel;
@@ -152,6 +154,10 @@ impl Desk {
         if self.catalog.initialized {
             return;
         }
+        self.catalog_init(w, cx);
+        self.catalog_worker(|| load(None), w, cx);
+    }
+    fn catalog_init(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.catalog.initialized = true;
         self.catalog.title = Some(field("", "New library name", 1, w, cx));
         let input = field("", "Find title, author, number or opening words", 1, w, cx);
@@ -164,7 +170,6 @@ impl Desk {
                 }),
             );
         self.catalog.search = Some(input);
-        self.catalog_worker(|| load(None), w, cx);
     }
     fn catalog_query(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let c = &mut self.catalog;

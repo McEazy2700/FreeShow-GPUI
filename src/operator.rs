@@ -107,7 +107,9 @@ fn operator_windows() {
                         if matches!(step, 54 | 57) && !desk.read(cx).scripture_ready() {
                             return false;
                         }
-                        if (86..=90).contains(&step) && !desk.read(cx).catalog_ready() {
+                        if ((86..=90).contains(&step) || (177..=180).contains(&step))
+                            && !desk.read(cx).catalog_ready()
+                        {
                             return false;
                         }
                         if (102..=109).contains(&step) && !desk.read(cx).organization_ready() {
@@ -136,6 +138,9 @@ fn operator_windows() {
                             4 | 6 => Some("l"),
                             8 => Some("left"),
                             16 => Some("."),
+                            170 => Some("end"),
+                            171..=173 => Some("shift-left"),
+                            174 => Some("ctrl-u"),
                             _ => None,
                         };
                         if let Some(key) = key {
@@ -143,221 +148,265 @@ fn operator_windows() {
                             return true;
                         }
                         desk.update(cx, |d, cx| {
-                            let live = |d: &Desk| d.screen.position.as_ref().map(|v| v.1);
-                            match step {
-                                0 => {
-                                    assert_eq!(d.show().cues.len(), 5);
-                                    d.controls_check(w, cx);
-                                    d.timeline_check(w, cx);
-                                    d.camera_check(w, cx);
-                                    d.playlists_check(w, cx);
-                                    d.obs_check(w, cx);
-                                    d.shortcuts_check(w, cx);
-                                    d.api_check(w, cx);
-                                    d.macros_check(w, cx);
-                                    d.handle(Take(0), w, cx);
-                                    d.dynamic_check();
-                                    d.variables_check(w, cx);
-                                }
-                                2 => {
-                                    assert!(d.outputs[0].is_some(), "{}", d.status);
-                                    d.handle(ToggleOutput(true), w, cx);
-                                }
-                                9 => {
-                                    assert_eq!(live(d), Some(1));
-                                    for (i, slot) in d.outputs.iter().enumerate() {
-                                        let output =
-                                            slot.expect("window missing").read(cx).unwrap();
-                                        assert_eq!(output.stage, i == 1);
-                                        let scene = &output.scene;
-                                        let current = scene.current.as_ref().unwrap();
-                                        assert_eq!(current.text, "Original");
-                                        assert_eq!(current.notes, "Private stage note");
-                                        assert_eq!(scene.next.as_ref().unwrap().text, "Thank you");
+                                let live = |d: &Desk| d.screen.position.as_ref().map(|v| v.1);
+                                match step {
+                                    0 => {
+                                        assert_eq!(d.show().cues.len(), 5);
+                                        d.controls_check(w, cx);
+                                        d.timeline_check(w, cx);
+                                        d.camera_check(w, cx);
+                                        d.playlists_check(w, cx);
+                                        d.obs_check(w, cx);
+                                        d.shortcuts_check(w, cx);
+                                        d.api_check(w, cx);
+                                        d.macros_check(w, cx);
+                                        d.handle(Take(0), w, cx);
+                                        d.dynamic_check();
+                                        d.variables_check(w, cx);
                                     }
-                                    d.handle(Page("Edit"), w, cx);
-                                }
-                                10 => {
-                                    assert_eq!(d.editor.transitions[0].kind, "slide");
-                                    d.handle(TransitionEdit(false, "direction"), w, cx);
-                                    d.editor.body.update(cx, |f, cx| {
-                                        f.set_value("Updated\nline two", w, cx)
-                                    });
-                                    d.handle(Apply, w, cx);
-                                    assert_eq!(d.show().cues[4].text, "Updated\nline two");
-                                    assert_eq!(d.screen.current.as_ref().unwrap().text, "Original");
-                                }
-                                11 => {
-                                    d.handle(Undo(false), w, cx);
-                                    assert_eq!(d.cue().text, "Original");
-                                }
-                                12 => {
-                                    d.handle(Undo(true), w, cx);
-                                    assert_eq!(d.cue().text, "Updated\nline two");
-                                    d.handle(Page("Show"), w, cx);
-                                }
-                                13 => {
-                                    d.handle(Take(4), w, cx);
-                                    assert_eq!(
-                                        d.screen.current.as_ref().unwrap().text,
-                                        "Updated\nline two"
-                                    );
-                                }
-                                14 => {
-                                    d.handle(Overlay(0), w, cx);
-                                    assert!(!d.screen.overlay.is_empty());
-                                }
-                                15 => {
-                                    d.handle(StartTimer, w, cx);
-                                    assert!(d.screen.timer.is_some());
-                                }
-                                17 => {
-                                    for out in d.outputs.iter().flatten() {
-                                        let scene = &out.read(cx).unwrap().scene;
-                                        assert!(
-                                            scene.current.is_none()
-                                                && scene.overlay.is_empty()
-                                                && scene.timer.is_none()
+                                    2 => {
+                                        assert!(d.outputs[0].is_some(), "{}", d.status);
+                                        d.handle(ToggleOutput(true), w, cx);
+                                    }
+                                    9 => {
+                                        assert_eq!(live(d), Some(1));
+                                        for (i, slot) in d.outputs.iter().enumerate() {
+                                            let output =
+                                                slot.expect("window missing").read(cx).unwrap();
+                                            assert_eq!(output.stage, i == 1);
+                                            let scene = &output.scene;
+                                            let current = scene.current.as_ref().unwrap();
+                                            assert_eq!(current.text, "Original");
+                                            assert_eq!(current.notes, "Private stage note");
+                                            assert_eq!(
+                                                scene.next.as_ref().unwrap().text,
+                                                "Thank you"
+                                            );
+                                        }
+                                        d.handle(Page("Edit"), w, cx);
+                                    }
+                                    10 => {
+                                        assert_eq!(d.editor.transitions[0].kind, "slide");
+                                        d.handle(TransitionEdit(false, "direction"), w, cx);
+                                        d.editor.body.update(cx, |f, cx| {
+                                            f.set_value("Updated\nline two", w, cx)
+                                        });
+                                        d.handle(Apply, w, cx);
+                                        assert_eq!(d.show().cues[4].text, "Updated\nline two");
+                                        assert_eq!(
+                                            d.screen.current.as_ref().unwrap().text,
+                                            "Original"
                                         );
                                     }
-                                    d.writer.flush().unwrap();
-                                    let p = Project::read(&home().join("session.json")).unwrap();
-                                    let saved = p.shows.last().unwrap();
-                                    assert_eq!(saved.cues[1].text, "Updated\nline two");
-                                    assert_eq!(saved.cues[4].text, saved.cues[1].text);
-                                    assert_eq!(saved.cues[1].notes, "Private stage note");
-                                    assert_eq!(
-                                        saved.transitions(&saved.cues[1])[0].direction,
-                                        "bottom_top"
-                                    );
-                                    // Arm only for the playback test. A slow renderer can take
-                                    // longer than this 1.5 s fixture during keyboard navigation.
-                                    d.handle(Page("Edit"), w, cx);
-                                    d.handle(Take(3), w, cx);
-                                    d.handle(Attach(crate::bindings::Binding::Advance), w, cx);
-                                    assert!(
-                                        crate::actions::Actions::read(d.show(), d.cue())
-                                            .next_after_media
-                                    );
-                                    d.handle(Page("Show"), w, cx);
-                                    d.handle(Overlay(0), w, cx);
-                                    d.handle(Take(3), w, cx);
-                                    assert!(d.screen.overlay.is_empty());
+                                    11 => {
+                                        d.handle(Undo(false), w, cx);
+                                        assert_eq!(d.cue().text, "Original");
+                                    }
+                                    12 => {
+                                        d.handle(Undo(true), w, cx);
+                                        assert_eq!(d.cue().text, "Updated\nline two");
+                                        d.handle(Page("Show"), w, cx);
+                                    }
+                                    13 => {
+                                        d.handle(Take(4), w, cx);
+                                        assert_eq!(
+                                            d.screen.current.as_ref().unwrap().text,
+                                            "Updated\nline two"
+                                        );
+                                    }
+                                    14 => {
+                                        d.handle(Overlay(0), w, cx);
+                                        assert!(!d.screen.overlay.is_empty());
+                                    }
+                                    15 => {
+                                        d.handle(StartTimer, w, cx);
+                                        assert!(d.screen.timer.is_some());
+                                    }
+                                    17 => {
+                                        for out in d.outputs.iter().flatten() {
+                                            let scene = &out.read(cx).unwrap().scene;
+                                            assert!(
+                                                scene.current.is_none()
+                                                    && scene.overlay.is_empty()
+                                                    && scene.timer.is_none()
+                                            );
+                                        }
+                                        d.writer.flush().unwrap();
+                                        let p =
+                                            Project::read(&home().join("session.json")).unwrap();
+                                        let saved = p.shows.last().unwrap();
+                                        assert_eq!(saved.cues[1].text, "Updated\nline two");
+                                        assert_eq!(saved.cues[4].text, saved.cues[1].text);
+                                        assert_eq!(saved.cues[1].notes, "Private stage note");
+                                        assert_eq!(
+                                            saved.transitions(&saved.cues[1])[0].direction,
+                                            "bottom_top"
+                                        );
+                                        // Arm only for the playback test. A slow renderer can take
+                                        // longer than this 1.5 s fixture during keyboard navigation.
+                                        d.handle(Page("Edit"), w, cx);
+                                        d.handle(Take(3), w, cx);
+                                        d.handle(Attach(crate::bindings::Binding::Advance), w, cx);
+                                        assert!(
+                                            crate::actions::Actions::read(d.show(), d.cue())
+                                                .next_after_media
+                                        );
+                                        d.handle(Page("Show"), w, cx);
+                                        d.handle(Overlay(0), w, cx);
+                                        d.handle(Take(3), w, cx);
+                                        assert!(d.screen.overlay.is_empty());
+                                    }
+                                    18 => {
+                                        let out = d.outputs[0].unwrap().read(cx).unwrap();
+                                        assert!(out.scene.motion.is_some());
+                                    }
+                                    19 => {
+                                        assert_eq!(
+                                            d.screen.current.as_ref().unwrap().text,
+                                            "Updated\nline two"
+                                        );
+                                        assert!(d.decoder.is_none() && d.screen.motion.is_none());
+                                        d.handle(ToggleOutput(true), w, cx);
+                                    }
+                                    20 => {
+                                        d.handle(ToggleOutput(false), w, cx);
+                                        assert!(d.outputs.iter().all(Option::is_none));
+                                    }
+                                    21..=27 => {
+                                        let mode = crate::views::Mode::ALL[step - 21];
+                                        d.handle(ViewMode(mode), w, cx);
+                                        assert_eq!(crate::views::Preferences::read().mode, mode);
+                                        assert_eq!(live(d), Some(4));
+                                    }
+                                    28..=34 => {
+                                        let page = [
+                                            "Stage", "Draw", "Settings", "Controls", "Calendar",
+                                            "Timers", "Show",
+                                        ][step - 28];
+                                        d.handle(Page(page), w, cx);
+                                        assert_eq!(d.page, page);
+                                    }
+                                    35..=41 => {
+                                        let drawer = [
+                                            "Shows",
+                                            "Media",
+                                            "Audio",
+                                            "Overlays",
+                                            "Templates",
+                                            "Scripture",
+                                            "Timers",
+                                        ][step - 35];
+                                        d.handle(Drawer(drawer), w, cx);
+                                        assert_eq!(d.drawer, drawer);
+                                        assert_eq!(live(d), Some(4));
+                                    }
+                                    42..=46 => d.exercise_stage(step - 42, w, cx),
+                                    47..=52 => d.exercise_planner(step - 47, w, cx),
+                                    53..=57 => d.exercise_scripture(step - 53, w, cx),
+                                    58 => {
+                                        d.handle(Page("Show"), w, cx);
+                                        d.handle(Select(0), w, cx);
+                                        d.order
+                                            .name
+                                            .update(cx, |f, cx| f.set_value("Opening", w, cx));
+                                        d.handle(Section(false), w, cx);
+                                        assert_eq!(d.project().section(0), Some("Opening"));
+                                        d.handle(Fold(0), w, cx);
+                                        assert_eq!(d.order.rows.len(), 1);
+                                    }
+                                    59 => {
+                                        d.handle(Fold(0), w, cx);
+                                        assert!(d.order.rows.len() > 1);
+                                        d.handle(Section(true), w, cx);
+                                        assert_eq!(d.project().section(0), None);
+                                    }
+                                    60..=63 => d.exercise_displays(step - 60, w, cx),
+                                    64..=68 => d.exercise_chords(step - 64, w, cx),
+                                    69..=74 => d.exercise_drawing(step - 69, w, cx),
+                                    75..=79 => d.exercise_overlays(step - 75, w, cx),
+                                    80..=84 => d.exercise_styles(step - 80, w, cx),
+                                    85..=90 => d.exercise_catalog(step - 85, w, cx),
+                                    91..=95 => d.exercise_animation(step - 91, w, cx),
+                                    96..=100 => d.exercise_themes(step - 96, w, cx),
+                                    101..=109 => d.exercise_organization(step - 101, w, cx),
+                                    110 => {
+                                        d.handle(New, w, cx);
+                                        d.editor.body.update(cx, |field, cx| {
+                                            field.set_value("Review deck", w, cx)
+                                        });
+                                        d.editor.notes.update(cx, |field, cx| {
+                                            field.set_value("For the operator", w, cx)
+                                        });
+                                        d.handle(CopySlide, w, cx);
+                                    }
+                                    111 => {
+                                        let before = d.show().cues.len();
+                                        d.handle(PasteSlide, w, cx);
+                                        assert_eq!(d.show().cues.len(), before + 1, "{}", d.status);
+                                        assert_eq!(d.cue().text, "Review deck");
+                                        assert_eq!(d.cue().notes, "For the operator");
+                                        assert_ne!(d.show().cues[0].id, d.cue().id);
+                                    }
+                                    112 => {
+                                        let before = d.show().cues.len();
+                                        d.handle(CutSlide, w, cx);
+                                        assert_eq!(d.show().cues.len(), before - 1, "{}", d.status);
+                                        d.handle(Undo(false), w, cx);
+                                        assert_eq!(d.show().cues.len(), before);
+                                    }
+                                    113..=120 => d.exercise_quick_edit(step - 113, w, cx),
+                                    121..=126 => d.exercise_preview(step, w, cx),
+                                    127..=135 => d.exercise_migration(step - 127, w, cx),
+                                    136..=142 => d.exercise_scenes(step - 136, w, cx),
+                                    143..=168 => d.exercise_effects(step - 143, w, cx),
+                                    169 => {
+                                        d.handle(New, w, cx);
+                                        assert_eq!(d.page, "Edit");
+                                        d.editor.body.update(cx, |f, cx| {
+                                            f.set_value("First 🌿 red", w, cx);
+                                            f.focus(w, cx);
+                                        });
+                                    }
+                                    175 => {
+                                        d.handle(Color(0xff426d), w, cx);
+
+                                        d.handle(Apply, w, cx);
+                                        let runs = &d.show().data["slides"][&d.cue().id]["items"]
+                                            [0]["lines"][0]["text"];
+                                        assert_eq!(
+                                            runs[0]["value"], "First 🌿 ",
+                                            "{} {runs}",
+                                            d.status
+                                        );
+                                        assert_eq!(runs[1]["value"], "red");
+                                        assert!(
+                                            runs[1]["style"].as_str().unwrap().contains("#ff426d")
+                                        );
+                                        assert!(
+                                            runs[1]["style"]
+                                                .as_str()
+                                                .unwrap()
+                                                .contains("underline")
+                                        );
+                                        assert!(
+                                            !runs[0]["style"]
+                                                .as_str()
+                                                .unwrap()
+                                                .contains("underline")
+                                        );
+                                    }
+                                    176..=180 => d.exercise_songbooks(step - 176, w, cx),
+                                181 => {
+                                        completed.store(true, Ordering::Release);
+                                        d.handle(Quit, w, cx);
+                                    }
+                                    _ => unreachable!(),
                                 }
-                                18 => {
-                                    let out = d.outputs[0].unwrap().read(cx).unwrap();
-                                    assert!(out.scene.motion.is_some());
-                                }
-                                19 => {
-                                    assert_eq!(
-                                        d.screen.current.as_ref().unwrap().text,
-                                        "Updated\nline two"
-                                    );
-                                    assert!(d.decoder.is_none() && d.screen.motion.is_none());
-                                    d.handle(ToggleOutput(true), w, cx);
-                                }
-                                20 => {
-                                    d.handle(ToggleOutput(false), w, cx);
-                                    assert!(d.outputs.iter().all(Option::is_none));
-                                }
-                                21..=27 => {
-                                    let mode = crate::views::Mode::ALL[step - 21];
-                                    d.handle(ViewMode(mode), w, cx);
-                                    assert_eq!(crate::views::Preferences::read().mode, mode);
-                                    assert_eq!(live(d), Some(4));
-                                }
-                                28..=34 => {
-                                    let page = [
-                                        "Stage", "Draw", "Settings", "Controls", "Calendar",
-                                        "Timers", "Show",
-                                    ][step - 28];
-                                    d.handle(Page(page), w, cx);
-                                    assert_eq!(d.page, page);
-                                }
-                                35..=41 => {
-                                    let drawer = [
-                                        "Shows",
-                                        "Media",
-                                        "Audio",
-                                        "Overlays",
-                                        "Templates",
-                                        "Scripture",
-                                        "Timers",
-                                    ][step - 35];
-                                    d.handle(Drawer(drawer), w, cx);
-                                    assert_eq!(d.drawer, drawer);
-                                    assert_eq!(live(d), Some(4));
-                                }
-                                42..=46 => d.exercise_stage(step - 42, w, cx),
-                                47..=52 => d.exercise_planner(step - 47, w, cx),
-                                53..=57 => d.exercise_scripture(step - 53, w, cx),
-                                58 => {
-                                    d.handle(Page("Show"), w, cx);
-                                    d.handle(Select(0), w, cx);
-                                    d.order
-                                        .name
-                                        .update(cx, |f, cx| f.set_value("Opening", w, cx));
-                                    d.handle(Section(false), w, cx);
-                                    assert_eq!(d.project().section(0), Some("Opening"));
-                                    d.handle(Fold(0), w, cx);
-                                    assert_eq!(d.order.rows.len(), 1);
-                                }
-                                59 => {
-                                    d.handle(Fold(0), w, cx);
-                                    assert!(d.order.rows.len() > 1);
-                                    d.handle(Section(true), w, cx);
-                                    assert_eq!(d.project().section(0), None);
-                                }
-                                60..=63 => d.exercise_displays(step - 60, w, cx),
-                                64..=68 => d.exercise_chords(step - 64, w, cx),
-                                69..=74 => d.exercise_drawing(step - 69, w, cx),
-                                75..=79 => d.exercise_overlays(step - 75, w, cx),
-                                80..=84 => d.exercise_styles(step - 80, w, cx),
-                                85..=90 => d.exercise_catalog(step - 85, w, cx),
-                                91..=95 => d.exercise_animation(step - 91, w, cx),
-                                96..=100 => d.exercise_themes(step - 96, w, cx),
-                                101..=109 => d.exercise_organization(step - 101, w, cx),
-                                110 => {
-                                    d.handle(New, w, cx);
-                                    d.editor.body.update(cx, |field, cx| {
-                                        field.set_value("Review deck", w, cx)
-                                    });
-                                    d.editor.notes.update(cx, |field, cx| {
-                                        field.set_value("For the operator", w, cx)
-                                    });
-                                    d.handle(CopySlide, w, cx);
-                                }
-                                111 => {
-                                    let before = d.show().cues.len();
-                                    d.handle(PasteSlide, w, cx);
-                                    assert_eq!(d.show().cues.len(), before + 1, "{}", d.status);
-                                    assert_eq!(d.cue().text, "Review deck");
-                                    assert_eq!(d.cue().notes, "For the operator");
-                                    assert_ne!(d.show().cues[0].id, d.cue().id);
-                                }
-                                112 => {
-                                    let before = d.show().cues.len();
-                                    d.handle(CutSlide, w, cx);
-                                    assert_eq!(d.show().cues.len(), before - 1, "{}", d.status);
-                                    d.handle(Undo(false), w, cx);
-                                    assert_eq!(d.show().cues.len(), before);
-                                }
-                                113..=120 => d.exercise_quick_edit(step - 113, w, cx),
-                                121..=126 => d.exercise_preview(step, w, cx),
-                                127..=135 => d.exercise_migration(step - 127, w, cx),
-                                136..=142 => d.exercise_scenes(step - 136, w, cx),
-                                143..=168 => d.exercise_effects(step - 143, w, cx),
-                                169 => {
-                                    completed.store(true, Ordering::Release);
-                                    d.handle(Quit, w, cx);
-                                }
-                                _ => unreachable!(),
-                            }
-                        });
+                            });
                         true
                     })
                     .unwrap();
-                if step == 169 {
+                if step == 181 {
                     break;
                 }
                 if advance {
