@@ -3,7 +3,7 @@ use crate::theme::{accent_text, chrome};
 
 fn action(
     cx: &Context<Desk>,
-    text: impl Into<SharedString>,
+    text: impl crate::locale::ButtonLabel,
     a: Action,
     active: bool,
 ) -> Stateful<Div> {
@@ -17,7 +17,7 @@ fn action(
         .bg(chrome(if active { 0xc60876 } else { 0x2f3542 }))
         .when(active, |d| d.text_color(accent_text()))
         .hover(|s| s.bg(chrome(0x505769)))
-        .child(text.into())
+        .child(text.localized())
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
             d.status.clear();

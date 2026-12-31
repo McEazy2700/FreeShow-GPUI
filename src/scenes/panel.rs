@@ -3,7 +3,12 @@ use crate::{Cmd, Input, Screen, col, row, styles::Renderer, theme::chrome, ui::b
 use Action as A;
 use gpui::{Div, SharedString, Stateful, div, px};
 
-fn press(cx: &Context<Desk>, label: impl Into<SharedString>, a: A, on: bool) -> Stateful<Div> {
+fn press(
+    cx: &Context<Desk>,
+    label: impl crate::locale::ButtonLabel,
+    a: A,
+    on: bool,
+) -> Stateful<Div> {
     button(cx, "", label, Cmd::Scene(a))
         .rounded_sm()
         .bg(chrome(if on { 0x505974 } else { 0x303746 }))

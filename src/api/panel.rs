@@ -22,7 +22,7 @@ fn button(cx: &Context<Desk>, action: Button, label: &'static str) -> Stateful<D
             _ => 0x343c4e,
         }))
         .hover(|d| d.bg(crate::theme::chrome(0x536079)))
-        .child(label)
+        .child(crate::locale::tr(label))
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
             d.api.notice.clear();

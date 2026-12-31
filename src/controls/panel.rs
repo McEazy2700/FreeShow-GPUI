@@ -24,8 +24,12 @@ pub(super) const TARGETS: &[(&str, Option<A>)] = &[
     ("Mute audio", Some(A::AudioMute)),
 ];
 
-fn button(cx: &Context<Desk>, label: impl Into<SharedString>, cmd: Button) -> Stateful<Div> {
-    let label = label.into();
+fn button(
+    cx: &Context<Desk>,
+    label: impl crate::locale::ButtonLabel,
+    cmd: Button,
+) -> Stateful<Div> {
+    let label = label.localized();
     row()
         .id(SharedString::from(format!("control-{cmd:?}")))
         .flex_none()

@@ -13,6 +13,7 @@ use std::{f32::consts::TAU, sync::Arc};
 #[derive(Debug)]
 pub enum Widget {
     Icon(crate::symbols::Symbol),
+    Visualizer(crate::visualizer::Visual),
     Chart(crate::chart::Chart),
     Indicator(crate::indicators::Indicator),
     Table(crate::table::Table),
@@ -31,6 +32,9 @@ impl Widget {
             "timer" | "slide_tracker" | "events" => crate::indicators::Indicator::read(v)
                 .map(Self::Indicator)
                 .map(Arc::new),
+            "visualizer" => Some(Arc::new(Self::Visualizer(crate::visualizer::Visual::read(
+                v,
+            )))),
             "icon" => crate::symbols::Symbol::read(v)
                 .map(Self::Icon)
                 .map(Arc::new),
@@ -108,12 +112,19 @@ impl Widget {
         }
         !matches!(
             self,
-            Self::Code { .. } | Self::Table(_) | Self::Chart(_) | Self::Icon(_)
+            Self::Code { .. }
+                | Self::Table(_)
+                | Self::Chart(_)
+                | Self::Icon(_)
+                | Self::Visualizer(_)
         )
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
         if let Self::Indicator(indicator) = self.as_ref() {
             return indicator.render(layer, box_view, width);
+        }
+        if let Self::Visualizer(visual) = self.as_ref() {
+            return visual.render(box_view);
         }
         if let Self::Icon(icon) = self.as_ref() {
             return icon.render(layer, box_view, width);

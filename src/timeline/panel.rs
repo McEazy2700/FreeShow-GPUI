@@ -23,8 +23,8 @@ fn label(text: impl Into<SharedString>) -> Div {
         .text_sm()
         .child(text)
 }
-fn button(cx: &Context<Desk>, name: impl Into<SharedString>, cmd: Button) -> Stateful<Div> {
-    let name = name.into();
+fn button(cx: &Context<Desk>, name: impl crate::locale::ButtonLabel, cmd: Button) -> Stateful<Div> {
+    let name = name.localized();
     row()
         .id(SharedString::from(format!("timeline-{cmd:?}")))
         .justify_center()

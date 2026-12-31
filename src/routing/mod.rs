@@ -196,12 +196,12 @@ impl Panel {
 fn button(
     cx: &Context<Desk>,
     key: impl Into<SharedString>,
-    text: impl Into<SharedString>,
+    text: impl crate::locale::ButtonLabel,
     action: Action,
     selected: bool,
 ) -> Stateful<Div> {
     let key: SharedString = key.into();
-    let text: SharedString = text.into();
+    let text: SharedString = text.localized();
     row()
         .id(key)
         .h(px(32.))

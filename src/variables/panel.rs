@@ -7,7 +7,7 @@ use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::Input;
 use model::{array, normalized};
 
-fn button(cx: &Context<Desk>, text: impl Into<SharedString>, a: Action) -> Stateful<Div> {
+fn button(cx: &Context<Desk>, text: impl crate::locale::ButtonLabel, a: Action) -> Stateful<Div> {
     row()
         .id(SharedString::from(format!("variables-{a:?}")))
         .flex_none()
@@ -19,7 +19,7 @@ fn button(cx: &Context<Desk>, text: impl Into<SharedString>, a: Action) -> State
         .cursor_pointer()
         .hover(|s| s.bg(chrome(0x505769)))
         .active(|s| s.bg(chrome(0xc60876)).text_color(accent_text()))
-        .child(text.into())
+        .child(text.localized())
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
             d.handle(Cmd::Variable(a.clone()), w, cx);

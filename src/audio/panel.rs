@@ -13,7 +13,7 @@ fn button(cx: &Context<Desk>, text: &'static str, cmd: Button) -> Stateful<Div> 
         .bg(crate::theme::chrome(0x353b4a))
         .cursor_pointer()
         .hover(|s| s.bg(crate::theme::chrome(0x545b6b)))
-        .child(text)
+        .child(crate::locale::tr(text))
         .on_click(cx.listener(move |d, _, w, cx| {
             d.status.clear();
             w.focus(&d.focus);

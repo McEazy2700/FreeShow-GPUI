@@ -157,7 +157,7 @@ fn button(cx: &Context<Desk>, label: &'static str, b: Button) -> Stateful<Div> {
         .rounded_sm()
         .cursor_pointer()
         .hover(|s| s.bg(crate::theme::chrome(0x535a6b)))
-        .child(label)
+        .child(crate::locale::tr(label))
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
             if let Err(e) = d.camera_command(b) {

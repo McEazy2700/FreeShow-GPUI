@@ -117,7 +117,7 @@ fn label(s: impl Into<SharedString>) -> Div {
 }
 fn btn(
     cx: &Context<Desk>,
-    label: impl Into<SharedString>,
+    label: impl crate::locale::ButtonLabel,
     action: Action,
     selected: bool,
 ) -> Stateful<Div> {

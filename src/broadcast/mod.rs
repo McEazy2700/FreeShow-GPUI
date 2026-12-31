@@ -81,8 +81,12 @@ enum Button {
     Stop,
     Info,
 }
-fn button(cx: &Context<Desk>, caption: impl Into<SharedString>, b: Button) -> Stateful<Div> {
-    let caption = caption.into();
+fn button(
+    cx: &Context<Desk>,
+    caption: impl crate::locale::ButtonLabel,
+    b: Button,
+) -> Stateful<Div> {
+    let caption = caption.localized();
     let color = match b {
         Button::Confirm | Button::Stop => 0x992d45,
         Button::Review => 0x913464,

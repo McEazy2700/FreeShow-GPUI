@@ -32,7 +32,7 @@ impl Desk {
         button(
             cx,
             "settings",
-            format!("Profiles  •  {}", current().name()),
+            format!("{}  •  {}", crate::locale::tr("Profiles"), current().name()),
             Cmd::Page("Profiles"),
         )
     }
@@ -44,7 +44,7 @@ impl Desk {
         let mut list=col().id("profile-list").size_full().overflow_y_scroll().p_3().gap_3()
             .child(row().gap_2().flex_none()
                 .child(button(cx,"back","Settings",Cmd::Page("Settings")))
-                .child(div().text_color(chrome(0xff54b0)).font_weight(FontWeight::BOLD).child("Local profiles"))
+                .child(div().text_color(chrome(0xff54b0)).font_weight(FontWeight::BOLD).child(crate::locale::tr("Local profiles")))
                 .child(div().flex_1())
                 .child(button(cx,"refresh","Reload",Cmd::Profile(Action::Reload))))
             .child(format!("Using {} now",launch.name()))

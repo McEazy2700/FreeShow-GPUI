@@ -65,6 +65,7 @@ mod ui;
 mod variables;
 mod video;
 mod views;
+mod visualizer;
 mod widget;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -310,6 +311,7 @@ enum Cmd {
     LoadIndicator(usize),
     Icons(i32),
     Symbol(symbols::Change),
+    Visualizer(visualizer::Change),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
     Widget(&'static str),
@@ -355,14 +357,22 @@ enum Cmd {
 }
 use Cmd::*;
 type Field = Entity<InputState>;
-fn field(value: &str, hint: &str, rows: usize, w: &mut Window, cx: &mut Context<Desk>) -> Field {
-    cx.new(|cx| {
-        let mut input = InputState::new(w, cx).placeholder(hint.to_owned());
+fn field(
+    value: &str,
+    hint: &'static str,
+    rows: usize,
+    w: &mut Window,
+    cx: &mut Context<Desk>,
+) -> Field {
+    let field = cx.new(|cx| {
+        let mut input = InputState::new(w, cx).placeholder(locale::tr(hint));
         if rows > 1 {
             input = input.multi_line(true).rows(rows);
         }
         input.default_value(value.to_owned())
-    })
+    });
+    locale::watch(&field, hint);
+    field
 }
 fn value(f: &Field, cx: &App) -> String {
     f.read(cx).value().to_string()
@@ -775,6 +785,7 @@ impl Desk {
                         d.tick_obs(cx);
                         d.tick_broadcast(cx);
                         d.tick_microphone(cx);
+                        let visual_motion = d.tick_visualizers(cx);
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
@@ -784,6 +795,8 @@ impl Desk {
                             || d.player.1.running()
                         {
                             20
+                        } else if visual_motion {
+                            33
                         } else {
                             120
                         };
@@ -1167,6 +1180,7 @@ impl Desk {
                     )
                     | Indicator(_, _)
                     | Symbol(_)
+                    | Visualizer(_)
                     | Chart(_, _)
                     | Widget(_)
                     | RemoveWidget(_)
@@ -1253,7 +1267,7 @@ impl Desk {
                 let lang = locale::choices()
                     .get(index)
                     .ok_or_else(|| anyhow::anyhow!("Language unavailable"))?;
-                locale::select(&lang.0)?;
+                locale::select(&lang.0, w, cx)?;
             }
             Profile(action) => self.profile_action(action, w, cx)?,
             Page(p) => {
@@ -1697,6 +1711,12 @@ impl Desk {
                             .as_array_mut()
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
                         indicators::write(items, i, op, self.indicator_inputs.values(cx))?;
+                    }
+                    Visualizer(action) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        visualizer::apply(items, action)?;
                     }
                     Symbol(action) => {
                         let items = s.data["slides"][&c.id]["items"]

@@ -9,14 +9,14 @@ const PAGE: usize = 24;
 fn btn(
     cx: &Context<Desk>,
     icon: &str,
-    label: impl Into<gpui::SharedString>,
+    label: impl crate::locale::ButtonLabel,
     a: Action,
 ) -> Stateful<Div> {
     button(cx, icon, label, Cmd::Organize(a))
 }
 fn chip(
     cx: &Context<Desk>,
-    name: impl Into<gpui::SharedString>,
+    name: impl crate::locale::ButtonLabel,
     a: Action,
     on: bool,
 ) -> Stateful<Div> {

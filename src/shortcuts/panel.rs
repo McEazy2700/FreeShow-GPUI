@@ -1,7 +1,11 @@
 use super::*;
 
-fn control(cx: &Context<Desk>, change: Change, text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
+fn control(
+    cx: &Context<Desk>,
+    change: Change,
+    text: impl crate::locale::ButtonLabel,
+) -> Stateful<Div> {
+    let text = text.localized();
     row()
         .id(SharedString::from(format!("key-{change:?}")))
         .bg(rgb(match change {

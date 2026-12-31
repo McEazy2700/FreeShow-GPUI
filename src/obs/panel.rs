@@ -2,8 +2,8 @@ use super::*;
 use protocol::Output;
 const HIGHLIGHT: u32 = 0xba0b75;
 const BLOCK: u32 = 0x323846;
-fn btn(cx: &Context<Desk>, title: impl Into<SharedString>, b: Button) -> Stateful<Div> {
-    let title = title.into();
+fn btn(cx: &Context<Desk>, title: impl crate::locale::ButtonLabel, b: Button) -> Stateful<Div> {
+    let title = title.localized();
     row()
         .id(SharedString::from(format!("obs-{b:?}")))
         .h(px(29.))

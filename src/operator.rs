@@ -426,7 +426,8 @@ fn operator_windows() {
                                     189..=191 => d.exercise_replace(step-189,w,cx),
                                     192..=196 => d.exercise_profiles(step - 192, w, cx),
                                     197..=199 => d.exercise_symbols(step-197,w,cx),
-                                    200 => {
+                                    200..=202 => d.exercise_locale(step - 200, w, cx),
+                                    203 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -436,7 +437,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 200 {
+                if step == 203 {
                     break;
                 }
                 if advance {

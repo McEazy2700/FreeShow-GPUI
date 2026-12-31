@@ -11,7 +11,11 @@ const ACCENT: u32 = 0xf0008c;
 const MUTED: u32 = 0xbcbccc;
 const FOCUS: u32 = 0x733159;
 
-fn button(cx: &Context<Desk>, label: &str, action: Action) -> Stateful<Div> {
+fn button(
+    cx: &Context<Desk>,
+    label: impl crate::locale::ButtonLabel,
+    action: Action,
+) -> Stateful<Div> {
     let key = SharedString::from(format!("planner-{action:?}"));
     row()
         .id(key)
@@ -27,7 +31,7 @@ fn button(cx: &Context<Desk>, label: &str, action: Action) -> Stateful<Div> {
             s.bg(crate::theme::chrome(FOCUS))
                 .text_color(crate::theme::accent_text())
         })
-        .child(div().min_w_0().truncate().child(label.to_string()))
+        .child(div().min_w_0().truncate().child(label.localized()))
         .on_click(cx.listener(move |d, _, w, cx| d.handle(Cmd::Plan(action.clone()), w, cx)))
 }
 fn caption(text: &str) -> Div {
@@ -36,7 +40,7 @@ fn caption(text: &str) -> Div {
         .font_weight(FontWeight::BOLD)
         .child(text.to_owned())
 }
-fn field(label: &str, input: &Field) -> Div {
+fn field(label: &'static str, input: &Field) -> Div {
     col()
         .gap_1()
         .min_w_0()
@@ -44,7 +48,7 @@ fn field(label: &str, input: &Field) -> Div {
         .child(
             div()
                 .text_color(crate::theme::chrome(MUTED))
-                .child(label.to_owned()),
+                .child(crate::locale::tr(label)),
         )
         .child(Input::new(input))
 }
@@ -72,7 +76,7 @@ fn action_name(action: &Trigger) -> &'static str {
         Trigger::Clear => "Clear all",
     }
 }
-fn confirm(cx: &Context<Desk>, action: Action, delete: &str) -> Div {
+fn confirm(cx: &Context<Desk>, action: Action, delete: &'static str) -> Div {
     row()
         .gap_1()
         .child(button(cx, "Cancel", Action::Dismiss))
@@ -191,7 +195,11 @@ impl Desk {
                     .child(
                         button(
                             cx,
-                            if selected { "Hide" } else { "Show" },
+                            if selected {
+                                crate::locale::tr("Hide")
+                            } else {
+                                crate::locale::show_verb()
+                            },
                             Action::Show(key()),
                         )
                         .when(selected, |d| {
@@ -596,7 +604,7 @@ impl Desk {
                     self.project().shows.iter().map(|show| {
                         button(
                             cx,
-                            show.name(),
+                            show.name().to_owned(),
                             Action::SetAction(Trigger::Show(show.key.clone())),
                         )
                         .max_w(px(210.))

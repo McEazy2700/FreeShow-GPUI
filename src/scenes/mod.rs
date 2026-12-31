@@ -77,7 +77,7 @@ impl Draft {
         Ok(targets)
     }
 }
-fn watched(v: &str, hint: &str, w: &mut Window, cx: &mut Context<Desk>) -> Field {
+fn watched(v: &str, hint: &'static str, w: &mut Window, cx: &mut Context<Desk>) -> Field {
     let f = field(v, hint, 1, w, cx);
     cx.subscribe(&f, |_, _, _: &gpui_component::input::InputEvent, cx| {
         cx.notify()

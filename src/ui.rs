@@ -22,10 +22,10 @@ fn icon(name: &str, n: f32, c: u32) -> Svg {
 pub(super) fn button(
     cx: &Context<Desk>,
     symbol: &str,
-    label: impl Into<SharedString>,
+    label: impl crate::locale::ButtonLabel,
     cmd: Cmd,
 ) -> Stateful<Div> {
-    let label = label.into();
+    let label = label.localized();
     let key = SharedString::from(format!("{cmd:?}-{label}-{symbol}"));
     row()
         .id(key)
@@ -624,6 +624,7 @@ impl Desk {
                             }),
                     )
                     .child(self.symbol_tools(cx))
+                    .child(self.visualizer_tools(cx))
                     .child(self.indicator_controls(cx))
                     .child(self.chart_tools(cx))
                     .child(title("Text box delay (seconds)"))
@@ -1159,8 +1160,8 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Div {
         use freeshow_media::Control as C;
-        let control = |caption: &str, action: C| {
-            button(cx, "", caption.to_owned(), Playback(video, action)).px_1()
+        let control = |caption: &'static str, action: C| {
+            button(cx, "", caption, Playback(video, action)).px_1()
         };
         let clock = |ms: u64| format!("{}:{:02}", ms / 60000, ms / 1000 % 60);
         let resume = s.paused || s.ended;
@@ -1510,7 +1511,7 @@ impl Desk {
             }
             "Calendar" => {
                 controls = controls
-                    .child("Project")
+                    .child(tr("Project"))
                     .child(div().w(px(220.)).child(input(&self.project_title)))
                     .child(tr("Date"))
                     .child(div().w(px(160.)).child(input(&self.date)))
@@ -1560,7 +1561,7 @@ impl Desk {
                     .child(icon("timer", 20., PINK))
                     .child(tr("Countdown"))
                     .child(div().w(px(70.)).child(input(&self.minutes)))
-                    .child("minutes")
+                    .child(tr("minutes"))
                     .child(button(cx, "play", tr("Start"), StartTimer))
                     .child(button(cx, "stop", tr("Stop"), Clear("Timer")));
                 body = body.child(

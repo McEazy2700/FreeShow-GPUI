@@ -8,7 +8,7 @@ const PAGE: usize = 24;
 fn btn(
     cx: &Context<Desk>,
     icon: &str,
-    label: impl Into<gpui::SharedString>,
+    label: impl crate::locale::ButtonLabel,
     a: Action,
 ) -> Stateful<Div> {
     button(

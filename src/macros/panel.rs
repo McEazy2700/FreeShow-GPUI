@@ -16,8 +16,8 @@ fn fill(s: impl Into<SharedString>) -> Div {
     let s = s.into();
     div().flex_1().min_w(px(105.)).truncate().child(s)
 }
-fn button(cx: &Context<Desk>, name: impl Into<SharedString>, b: Button) -> Stateful<Div> {
-    let name = name.into();
+fn button(cx: &Context<Desk>, name: impl crate::locale::ButtonLabel, b: Button) -> Stateful<Div> {
+    let name = name.localized();
     let color = match b {
         Button::Play | Button::Quick(_) => 0x256252,
         Button::Arm => 0x9d145d,

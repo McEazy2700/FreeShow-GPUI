@@ -290,6 +290,8 @@ impl Desk {
                 if matches!(a, Action::Language) {
                     crate::locale::select(
                         report.language.as_deref().context("Unsupported language")?,
+                        w,
+                        cx,
                     )?;
                     self.status = "Operator language updated".into();
                 } else {

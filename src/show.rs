@@ -124,6 +124,7 @@ impl Layer {
                 && !matches!(
                     string(&source["type"]),
                     "icon"
+                        | "visualizer"
                         | "clock"
                         | "qr_code"
                         | "table"
@@ -364,6 +365,7 @@ impl Show {
                                 || matches!(
                                     string(&it["type"]),
                                     "icon"
+                                        | "visualizer"
                                         | "clock"
                                         | "qr_code"
                                         | "table"
