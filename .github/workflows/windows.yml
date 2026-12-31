@@ -71,6 +71,24 @@ jobs:
             Get-Content operator.log | Select-String -Pattern 'Operator step|panicked|error:|assertion|failed|left:|right:' | Select-Object -Last 14 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
+      - name: Check Windows capture against a covered synthetic window
+        timeout-minutes: 5
+        env:
+          FREESHOW_WGC_ALLOW_UNSUPPORTED: 1
+        shell: pwsh
+        run: |
+          cargo test --locked --workspace --release camera::window::win32::ci::synthetic_window -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath capture.log
+          if ($LASTEXITCODE) { exit 1 }
+          $evidence = @(Select-String -Path capture.log -Pattern '^FREESHOW_WGC_TEST=(PASS|UNSUPPORTED .+)$')
+          if ($evidence.Count -ne 1) { throw 'Missing or ambiguous capture test result' }
+          $result = $evidence[0].Matches[0].Groups[1].Value
+          if ($result -eq 'PASS') {
+            Write-Host "::notice::Application capture verified with occlusion and source loss"
+            "Application capture verified with occlusion and source loss." >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            Write-Host "::warning::Application capture unverified. $result"
+            "Application capture unverified. $result" >> $env:GITHUB_STEP_SUMMARY
+          }
       - name: Check Windows GUI startup and shutdown
         env:
           FREESHOW_FRAME_PROBE: 1
