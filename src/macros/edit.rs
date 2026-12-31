@@ -18,6 +18,7 @@ pub(super) enum Edit {
     Remove(usize),
     Shift(usize, isize),
     Attach(bool),
+    Bind(usize, &'static str, bool),
 }
 fn object(v: &mut V) -> Result<&mut V> {
     if v.is_null() {
@@ -108,6 +109,42 @@ pub(super) fn apply(
             entries(p).get(selected).is_some_and(V::is_object),
             "Choose an action"
         );
+    }
+    if let Edit::Bind(index, edge, assign) = edit {
+        ensure!(matches!(edge, "press" | "release"), "Unknown pointer event");
+        let show = Arc::make_mut(project.shows.get_mut(show).context("Show unavailable")?);
+        let cue = show.cues.get(n).context("Slide unavailable")?.clone();
+        let parent = string(&show.data["layouts"][show.layout()]["slides"][cue.index]["id"]);
+        ensure!(
+            show.data["locked"] != true
+                && show.data["slides"][parent]["locked"] != true
+                && show.data["slides"][&cue.id]["locked"] != true,
+            "Show or slide locked"
+        );
+        let item = show.data["slides"][&cue.id]["items"]
+            .get_mut(index)
+            .context("Item unavailable")?;
+        ensure!(
+            item.is_object()
+                && item["locked"] != true
+                && cue.layers.iter().any(|l| l.item == index),
+            "Item unavailable"
+        );
+        let binding = object(&mut item["button"])?;
+        if assign {
+            ensure!(
+                binding[edge].is_null() || binding[edge] == "",
+                "Remove the previous assignment first"
+            );
+            binding[edge] = json!(selected);
+        } else {
+            ensure!(binding[edge] == selected, "Assignment changed");
+            binding.as_object_mut().unwrap().remove(edge);
+        }
+        object(&mut show.data["timestamps"])?["modified"] =
+            json!(chrono::Utc::now().timestamp_millis());
+        show.compile()?;
+        return Ok((project, selected.into()));
     }
     if let Edit::Attach(add) = edit {
         attach(&mut project, show, n, selected, add)?;

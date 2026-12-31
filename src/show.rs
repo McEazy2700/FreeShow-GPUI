@@ -52,6 +52,7 @@ pub fn group_color(group: &str) -> u32 {
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
+    pub(crate) button: Option<Arc<crate::macros::output::Binding>>,
     pub scrolling: Option<crate::animation::Marquee>,
     pub timing: Option<Arc<crate::timing::Timing>>,
     pub chords: Option<Arc<crate::chords::Sheet>>,
@@ -114,6 +115,7 @@ impl Layer {
             bound("height", 904., 1080.).max(1.),
         ];
         let mut layer = Self {
+            button: crate::macros::output::Binding::read(&source["button"]),
             scrolling: crate::animation::Marquee::read(&source["scrolling"]),
             timing: source["actions"]
                 .is_object()

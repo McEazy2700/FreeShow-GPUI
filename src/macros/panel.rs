@@ -20,7 +20,7 @@ fn button(cx: &Context<Desk>, name: impl crate::locale::ButtonLabel, b: Button) 
     let name = name.localized();
     let color = match b {
         Button::Play | Button::Quick(_) => 0x256252,
-        Button::Arm => 0x9d145d,
+        Button::Arm | Button::ArmOutput => 0x9d145d,
         Button::Stop | Button::Edit(Edit::Delete) => 0x9c2542,
         _ => 0x343c4e,
     };
@@ -128,8 +128,14 @@ impl Desk {
                 bar()
                     .child(button(cx, "Cancel", Button::Back))
                     .child(button(cx, "Run once", Button::Play))
-                    .child(button(cx, pin, Button::Arm)),
+                    .child(button(cx, pin, Button::Arm))
+                    .when(matches!(plan.target, Target::Button(_)), |d| {
+                        d.child(button(cx, "Arm output clicks", Button::ArmOutput))
+                    }),
             );
+            if matches!(plan.target, Target::Button(_)) {
+                list=list.child("Arm output clicks also lets matching slide items run this action on the audience display. Choose Pin to Functions for operator use only.");
+            }
             return main.child(list);
         }
         list = list.child(label("Project actions")).child(
@@ -153,6 +159,9 @@ impl Desk {
                 .child(fill(name))
                 .child(button(cx, "Edit", Button::Select(id.clone())))
                 .child(button(cx, "Review", Button::Review(target.clone())));
+            if deck.output_buttons.contains(id) {
+                line = line.child(label("Output clicks"));
+            }
             if deck.armed.contains_key(&target) {
                 line = line
                     .child(button(cx, "Run", Button::Quick(target.clone())))
@@ -258,6 +267,40 @@ impl Desk {
             line = line
                 .child(button(cx, "Copy", Button::Edit(Edit::Duplicate(i))))
                 .child(button(cx, "Remove", Button::Edit(Edit::Remove(i))));
+            list = list.child(line);
+        }
+        list = list.child(label("Audience buttons • linked repeats share assignments"));
+        for layer in self.cue().layers.iter().take(128) {
+            let i = layer.item;
+            let item = &self.show().data["slides"][&self.cue().id]["items"][i];
+            if item.is_null() {
+                continue;
+            }
+            let title = if layer.text.is_empty() {
+                string(&item["type"])
+            } else {
+                &layer.text
+            };
+            let mut line = bar().child(fill(format!(
+                "{}  {}",
+                i + 1,
+                title.chars().take(36).collect::<String>()
+            )));
+            for (edge, assign, remove) in [
+                ("press", "On press", "Remove press"),
+                ("release", "On release", "Remove release"),
+            ] {
+                let slot = string(&item["button"][edge]);
+                if !slot.is_empty() && slot != key {
+                    line = line.child(fill(format!("{edge} • {}", string(&table[slot]["name"]))));
+                } else {
+                    line = line.child(button(
+                        cx,
+                        if slot == key { remove } else { assign },
+                        Button::Edit(Edit::Bind(i, edge, slot != key)),
+                    ));
+                }
+            }
             list = list.child(line);
         }
         let mut manage = bar().child(button(cx, "Duplicate action", Button::Edit(Edit::Copy)));

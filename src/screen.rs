@@ -678,6 +678,7 @@ pub(crate) fn items(
     view
 }
 pub struct Output {
+    pub(crate) desk: gpui::WeakEntity<Desk>,
     pub styles: crate::styles::Renderer,
     pub viewport: [f32; 2],
     pub snapshot: Option<crate::stage::Snapshot>,
@@ -721,8 +722,13 @@ impl Render for Output {
                     self.scene.stage(w, window.text_system())
                 }
             } else {
-                self.styles
-                    .view(&self.scene, self.viewport, 1., window.text_system())
+                self.styles.audience_view(
+                    &self.scene,
+                    self.viewport,
+                    1.,
+                    window.text_system(),
+                    Some(&self.desk),
+                )
             })
     }
 }

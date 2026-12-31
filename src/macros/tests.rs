@@ -214,8 +214,59 @@ impl Desk {
                 .is_none()
         );
         assert!(!self.screen.hide_bg);
+        self.selection.project = edit::apply(
+            &timed(),
+            (0, 0),
+            "a",
+            Edit::Bind(0, "release", true),
+            "",
+            "",
+        )
+        .unwrap()
+        .0;
+        self.handle(Cmd::Take(0), w, cx);
+        self.screen.change = None;
+        let b = self.cue().layers[0].button.clone().unwrap();
+        self.macro_button(Button::Review(target()), w, cx).unwrap();
+        self.macro_button(Button::Arm, w, cx).unwrap();
+        self.trigger_item(&b, "a", cx);
+        assert!(self.macros.running.is_none());
+        self.macro_button(Button::Review(target()), w, cx).unwrap();
+        self.macro_button(Button::ArmOutput, w, cx).unwrap();
+        self.screen.hide_text = true;
+        self.trigger_item(&b, "a", cx);
+        assert!(self.macros.running.is_none());
+        self.screen.hide_text = false;
+        self.trigger_item(&b, "a", cx);
+        assert!(self.macros.running.is_some());
+        self.macro_button(Button::Stop, w, cx).unwrap();
+        assert!(self.macros.output_buttons.is_empty());
         self.selection = saved;
         self.screen = before;
         self.handle(Cmd::Page("Show"), w, cx);
     }
+}
+
+#[test]
+fn pointer_assignments_are_private_cow_and_preserve_foreign_edges() {
+    let mut p = timed();
+    let show = Arc::make_mut(&mut p.shows[0]);
+    let id = show.cues[0].id.clone();
+    show.data["slides"][&id]["items"][0]["button"] = json!({"press":"external","other":42});
+    show.compile().unwrap();
+    let bind = |p: &Project, edge, add| {
+        edit::apply(p, (0, 0), "a", Edit::Bind(0, edge, add), "", "").map(|v| v.0)
+    };
+    assert!(bind(&p, "press", true).is_err());
+    assert!(bind(&p, "press", false).is_err());
+    let bound = bind(&p, "release", true).unwrap();
+    let read = |p: &Project| p.shows[0].data["slides"][&id]["items"][0]["button"].clone();
+    assert!(read(&p)["release"].is_null());
+    assert_eq!(
+        read(&bound),
+        json!({"press":"external","release":"a","other":42})
+    );
+    assert_eq!(read(&bind(&bound, "release", false).unwrap()), read(&p));
+    Arc::make_mut(&mut p.shows[0]).data["slides"][&id]["items"][0]["locked"] = json!(true);
+    assert!(bind(&p, "release", true).is_err());
 }

@@ -178,6 +178,16 @@ impl Renderer {
         scale: f32,
         fonts: &WindowTextSystem,
     ) -> Div {
+        self.audience_view(s, size, scale, fonts, None)
+    }
+    pub(crate) fn audience_view(
+        &mut self,
+        s: &Screen,
+        size: [f32; 2],
+        scale: f32,
+        fonts: &WindowTextSystem,
+        desk: Option<&gpui::WeakEntity<crate::Desk>>,
+    ) -> Div {
         let container = div()
             .relative()
             .flex_none()
@@ -188,12 +198,18 @@ impl Renderer {
         let Some(rect) = self.style.bounds(size) else {
             return container;
         };
-        let frame = if self.style == Style::default() {
-            s.frame(rect.width * scale, fonts)
+        let styled;
+        let scene = if self.style == Style::default() {
+            s
         } else {
-            self.prepare(s, rect.canvas)
-                .frame(rect.width * scale, fonts)
+            styled = self.prepare(s, rect.canvas);
+            &styled
         };
+        let w = rect.width * scale;
+        let mut frame = scene.frame(w, fonts);
+        if let Some(desk) = desk {
+            frame = crate::macros::output::hit_regions(frame, scene, w, desk);
+        }
         container.child(
             frame
                 .absolute()

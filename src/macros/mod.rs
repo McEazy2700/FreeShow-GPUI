@@ -7,6 +7,7 @@ use model::{Op, Plan, Run, Target, entries, rows};
 use std::{collections::BTreeMap, sync::Weak};
 mod edit;
 mod model;
+pub(crate) mod output;
 mod panel;
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,7 @@ enum Button {
     Review(Target),
     Back,
     Arm,
+    ArmOutput,
     Play,
     Quick(Target),
     Unarm(Target),
@@ -62,6 +64,7 @@ pub(super) struct Deck {
     notice: String,
     revision: Option<Revision>,
     review: Option<Arc<Plan>>,
+    output_buttons: std::collections::BTreeSet<String>,
     armed: BTreeMap<Target, Arc<Plan>>,
     running: Option<Run>,
     serial: u64,
@@ -79,6 +82,7 @@ impl Deck {
             notice: String::new(),
             revision: None,
             review: None,
+            output_buttons: Default::default(),
             armed: BTreeMap::new(),
             running: None,
             serial: 0,
@@ -99,6 +103,7 @@ impl Deck {
         self.review = None;
         self.revision = None;
         self.armed.clear();
+        self.output_buttons.clear();
         self.deleting = false;
     }
     fn current(&self, project: &Project) -> bool {
@@ -190,7 +195,7 @@ impl Desk {
                 self.macros.disarm();
                 self.checkpoint();
                 self.selection.project = p;
-                if matches!(edit, Edit::Attach(_)) {
+                if matches!(edit, Edit::Attach(_) | Edit::Bind(..)) {
                     self.changed(w, cx)
                 } else {
                     self.writer.enqueue(self.project());
@@ -209,13 +214,18 @@ impl Desk {
                 self.macros.review = Some(Arc::new(plan));
             }
             Button::Back => self.macros.review = None,
-            Button::Arm => {
+            Button::Arm | Button::ArmOutput => {
                 ensure!(
                     !self.locked && self.macros.current(self.project()),
                     "Project changed. Review again."
                 );
                 ensure!(
-                    self.macros.armed.len() < 32,
+                    self.macros.armed.len() < 32
+                        || self
+                            .macros
+                            .review
+                            .as_ref()
+                            .is_some_and(|p| self.macros.armed.contains_key(&p.target)),
                     "Disarm a sequence before adding more"
                 );
                 let plan = self
@@ -224,10 +234,21 @@ impl Desk {
                     .take()
                     .ok_or_else(|| anyhow::anyhow!("Review the steps first"))?;
                 self.macros.notice = format!("Armed • {}", plan.name);
+                if let Target::Button(id) = &plan.target {
+                    if matches!(button, Button::ArmOutput) {
+                        self.macros.output_buttons.insert(id.clone());
+                        self.macros.notice = format!("Output clicks armed • {}", plan.name);
+                    } else {
+                        self.macros.output_buttons.remove(id);
+                    }
+                }
                 self.macros.armed.insert(plan.target.clone(), plan);
             }
             Button::Unarm(target) => {
                 self.macros.interrupt();
+                if let Target::Button(id) = &target {
+                    self.macros.output_buttons.remove(id);
+                }
                 self.macros.armed.remove(&target);
             }
             Button::Play => {

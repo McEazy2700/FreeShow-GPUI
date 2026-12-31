@@ -332,6 +332,7 @@ impl Desk {
         } else {
             format!("FreeShow • {}", self.displays.title(i))
         };
+        let desk = cx.entity().downgrade();
         let handle = cx.open_window(
             WindowOptions {
                 window_bounds: Some(bounds),
@@ -345,6 +346,7 @@ impl Desk {
                     let focus = cx.focus_handle();
                     win.focus(&focus);
                     Output {
+                        desk,
                         styles,
                         viewport: [0.; 2],
                         snapshot,
