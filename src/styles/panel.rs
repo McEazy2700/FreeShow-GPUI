@@ -159,7 +159,7 @@ fn paint(cx: &Context<Desk>, title: &'static str, key: Ink, current: Option<u32>
 }
 
 impl Desk {
-    fn output_size(&self, index: usize, cx: &App) -> [f32; 2] {
+    pub(crate) fn output_size(&self, index: usize, cx: &App) -> [f32; 2] {
         self.outputs
             .get(index)
             .copied()

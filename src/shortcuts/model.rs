@@ -99,6 +99,7 @@ catalog! {
         TimersDrawer: "Timers drawer" [],
         PlayerDrawer: "Player drawer" ["ctrl-9"],
         LiveDrawer: "Live drawer" ["ctrl-0"],
+        EffectsDrawer: "Effects drawer" ["ctrl-shift-e"],
     }
 }
 

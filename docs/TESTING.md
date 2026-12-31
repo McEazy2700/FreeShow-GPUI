@@ -59,3 +59,5 @@ The native client currently speaks a separate remote protocol. Check upstream AP
 At commit 916845e, two Linux x64 executables used identical dependencies with a layout probe enabled for testing. The standard executable was 38,945,976 bytes. Changing the application crate alone to one code generation unit and size optimization reduced it to 37,305,528 bytes. Both passed the built-in self-test.
 
 A balanced run alternated the configurations on one logical CPU. Each sample measured the median of 21 compiles of a 5,000-reference arrangement. The median across 24 samples per configuration was 1,559.5 µs for the normal build and 1,814.5 µs for the size-optimized build. This workload favored the normal compiler settings. Timing in a shared VM is noisy. Windows emits a different executable.
+
+A second Linux build with only the code generation unit count changed to one weighed 38,196,024 bytes. In the first 24 paired samples it appeared 6.5% faster. Repeating 14 samples per setting on each of four logical CPUs gave results within 3% of the default on every CPU, with the default ahead on three. The release settings are unchanged.

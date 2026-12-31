@@ -37,6 +37,7 @@ fn upstream_presenter_and_drawer_bindings_are_unambiguous() {
         ("ctrl-7", A::CalendarDrawer),
         ("ctrl-9", A::PlayerDrawer),
         ("ctrl-0", A::LiveDrawer),
+        ("ctrl-shift-e", A::EffectsDrawer),
         ("ctrl-8", A::FunctionsDrawer),
         ("2", A::Edit),
         ("ctrl-shift-/", A::Shortcuts),

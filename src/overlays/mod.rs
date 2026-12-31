@@ -28,7 +28,7 @@ const MAX_DURATION: f64 = 86400.;
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Card {
-    key: String,
+    pub(crate) key: String,
     document: Arc<V>,
     #[serde(skip)]
     cue: Arc<Cue>,
@@ -62,6 +62,12 @@ fn text_item(message: &str) -> V {
         "style":"top:870px;left:80px;width:1760px;height:150px;background-color:rgba(0,0,0,0.80);padding:12px;","lines":lines})
 }
 impl Card {
+    pub(crate) fn api_id(&self) -> &str {
+        &self.key
+    }
+    pub(crate) fn api_locked(&self) -> bool {
+        self.locked()
+    }
     pub(crate) fn message(message: &str) -> Result<Self> {
         ensure!(message.len() <= 65536, "Message exceeds 64 KiB");
         let name = message
@@ -87,7 +93,7 @@ impl Card {
             json!({"overlay":{"name":format!("{} · {}",show.name(),cue.group),"category":null,"color":null,"items":items}}),
         )
     }
-    fn read(key: String, mut doc: V) -> Result<Self> {
+    pub(crate) fn read(key: String, mut doc: V) -> Result<Self> {
         ensure!(!key.is_empty() && key.len() <= 1024, "Invalid overlay ID");
         if doc["items"].is_array() && !doc["overlay"].is_object() {
             doc = json!({"overlay":doc});
@@ -134,7 +140,7 @@ impl Card {
             unsupported,
         })
     }
-    fn source(&self) -> &V {
+    pub(crate) fn source(&self) -> &V {
         &self.document["overlay"]
     }
     pub(crate) fn name(&self) -> &str {

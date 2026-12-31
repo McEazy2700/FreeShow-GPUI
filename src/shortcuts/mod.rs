@@ -284,6 +284,7 @@ impl Desk {
             A::TimersDrawer => Drawer("Timers"),
             A::PlayerDrawer => Drawer("Player"),
             A::LiveDrawer => Drawer("Live"),
+            A::EffectsDrawer => Drawer("Effects"),
         })
     }
 }

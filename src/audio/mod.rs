@@ -2,6 +2,8 @@
 //! reordering, editing or deleting a cue cannot retarget a live deck.
 use super::*;
 use freeshow_media::Control;
+#[path = "../api/playlist.rs"]
+mod api_playlist;
 mod deck;
 mod model;
 mod panel;

@@ -2,6 +2,8 @@
 //! and remote clients always see the unfiltered master scene.
 mod model;
 mod panel;
+#[path = "../scenes/displays.rs"]
+mod scene_bindings;
 #[cfg(test)]
 mod tests;
 use crate::{Desk, Field, Output, Screen, field, home, value};
@@ -133,6 +135,7 @@ impl Hidden {
             copy.motion = None;
         }
         if self.message {
+            copy.effect = None;
             copy.clear_overlays(true);
         }
         if self.timer {
@@ -161,7 +164,11 @@ impl Desk {
             }
             stage
         } else {
-            self.displays.config.0[i].hidden.apply(&self.screen)
+            if self.screen.scenes.active() {
+                self.displays.scene_mask(i, &self.scene_program(i))
+            } else {
+                self.displays.scene_mask(i, &self.screen)
+            }
         }
     }
     // Update only the shared image pointer for video/camera frames. The rest
@@ -174,7 +181,10 @@ impl Desk {
             if i == STAGE && !self.designer.has_output() {
                 continue;
             }
-            if self.screen.hide_bg || (i != STAGE && self.displays.config.0[i].hidden.media) {
+            if self.screen.hide_bg
+                || (i != STAGE && self.displays.config.0[i].hidden.media)
+                || !self.screen.scenes.motion(i, self.live.on_air())
+            {
                 continue;
             }
             if handle
@@ -197,7 +207,10 @@ impl Desk {
                 continue;
             };
             let scene = self.scene_for(i);
-            let style = self.displays.config.0[i].style.clone();
+            let style = self
+                .screen
+                .scenes
+                .style(i, &self.displays.config.0[i].style);
             let snapshot = if i == STAGE {
                 self.stage_snapshot()
             } else {
@@ -243,7 +256,11 @@ impl Desk {
         let stage = i == STAGE;
         let snapshot = if stage { self.stage_snapshot() } else { None };
         let scene = self.scene_for(i);
-        let styles = crate::styles::Renderer::new(self.displays.config.0[i].style.clone());
+        let styles = crate::styles::Renderer::new(
+            self.screen
+                .scenes
+                .style(i, &self.displays.config.0[i].style),
+        );
         let label = if i == 0 {
             "FreeShow • Output".to_owned()
         } else {
@@ -409,6 +426,7 @@ impl Desk {
                 next.0.remove(i);
                 self.displays.commit(next)?;
                 self.stop_display(i, cx);
+                self.screen.scenes.remove_display(i);
                 self.outputs.remove(i);
                 self.displays.inputs.remove(i);
                 self.displays.states.remove(i);

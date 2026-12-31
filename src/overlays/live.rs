@@ -1,3 +1,5 @@
+#[path = "../scenes/stack.rs"]
+mod scene_stack;
 use super::{Arc, Card};
 use crate::transition::{Take, Transition};
 use crate::{Desk, Screen, screen::items};
@@ -16,6 +18,9 @@ struct Active {
 #[derive(Clone, Default)]
 pub(crate) struct Stack(Arc<Vec<Active>>);
 impl Stack {
+    pub(crate) fn api_ids(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|layer| layer.card.api_id())
+    }
     pub(crate) fn empty(&self) -> bool {
         self.0.is_empty()
     }

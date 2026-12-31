@@ -15,6 +15,7 @@ mod decoration;
 mod displays;
 mod drawing;
 mod dynamic;
+mod effects;
 mod formats;
 mod formatting;
 mod library;
@@ -35,6 +36,7 @@ mod remote;
 mod reveal;
 mod rich;
 mod routing;
+mod scenes;
 mod screen;
 mod scripture;
 mod search;
@@ -52,6 +54,7 @@ mod timeline;
 mod timing;
 mod transition;
 mod ui;
+mod variables;
 mod video;
 mod views;
 mod widget;
@@ -203,7 +206,9 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                     return false;
                                 }
                             }
-                            if let Err(e) = d.check_quick_edit(cx) {
+                            if let Err(e) =
+                                d.check_quick_edit(cx).and_then(|_| d.check_scene_draft(cx))
+                            {
                                 d.status = e.to_string();
                                 cx.notify();
                                 return false;
@@ -230,6 +235,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
 enum Cmd {
     Stage(stage::Action),
     Plan(planning::Action),
+    Variable(variables::Action),
     Page(&'static str),
     Language(usize),
     Appearance(theme::Action),
@@ -292,10 +298,12 @@ enum Cmd {
     Attach(bindings::Binding),
     Image(Option<usize>),
     Audio(usize),
+    Effect(effects::Action),
     CueVideo(cue_player::Action),
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
+    Scene(scenes::Action),
     Quick(quickedit::Action),
     Organize(organization::Action),
     Catalog(catalog::Action),
@@ -546,6 +554,7 @@ struct Desk {
     timeline: timeline::Sequencer,
     designer: stage::Designer,
     planner: planning::Planner,
+    variables: variables::Panel,
     controls: controls::Panel,
     fonts: Arc<WindowTextSystem>,
     selection: Selection,
@@ -573,6 +582,7 @@ struct Desk {
     drawing: drawing::Board,
     editor: Editor,
     finder: search::Finder,
+    scenes: Option<scenes::State>,
     quick: Option<quickedit::Draft>,
     organization: organization::State,
     catalog: catalog::Catalog,
@@ -589,6 +599,7 @@ struct Desk {
     player: Player,
     writer: session::Writer,
     presented: video::Presented,
+    effects: effects::Panel,
     preview: cue_player::Preview,
     decoder: Option<video::Decoder>,
     linked_motion: Option<Arc<actions::Motion>>,
@@ -612,6 +623,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
@@ -650,6 +662,7 @@ impl Desk {
             grid: UniformListScrollHandle::new(),
             finder: search::Finder::new(w, cx),
             code: field("", "QR text or link", 1, w, cx),
+            scenes: None,
             quick: None,
             organization: Default::default(),
             catalog: Default::default(),
@@ -671,6 +684,7 @@ impl Desk {
             player: Player::default(),
             writer,
             presented: Default::default(),
+            effects: Default::default(),
             preview: Default::default(),
             decoder: None,
             linked_motion: None,
@@ -743,8 +757,13 @@ impl Desk {
                             d.macros.interrupt();
                             d.cancel_timeline(cx);
                             match action {
-                                remote::Action::First => d.step(-99, cx),
-                                remote::Action::Last => d.step(99, cx),
+                                remote::Action::First => d.remote_jump("first_slide", cx),
+                                remote::Action::Last => d.remote_jump("last_slide", cx),
+                                remote::Action::PreviousGroup => {
+                                    d.remote_jump("previous_group", cx)
+                                }
+                                remote::Action::NextGroup => d.remote_jump("next_group", cx),
+                                remote::Action::Background => d.screen.hide_bg = !d.screen.hide_bg,
                                 remote::Action::Text => d.screen.hide_text = !d.screen.hide_text,
                                 remote::Action::Previous => d.step(-1, cx),
                                 remote::Action::Next => d.step(1, cx),
@@ -776,6 +795,7 @@ impl Desk {
                             }
                             repaint |= (d.drawer == "Audio" && d.player.0.is_some())
                                 || (matches!(d.drawer, "Media" | "Player") && d.decoder.is_some())
+                                || d.screen.scenes.ticking()
                                 || d.screen.overlay_layers.ticking()
                                 || d.screen.timer.is_some()
                                 || d.screen.current.as_ref().is_some_and(|c| {
@@ -885,6 +905,10 @@ impl Desk {
             self.preview.close();
         }
         self.close_hidden_timecode(cx);
+        if self.drawer != "Variables" {
+            self.variables.close();
+        }
+        self.sync_variable_source();
         self.refresh_dynamic_overlays();
         self.macro_guard();
         if self.page != "Themes" {
@@ -1151,6 +1175,9 @@ impl Desk {
                 if p == "Routing" {
                     self.scan_outputs(cx);
                 }
+                if p == "Scenes" {
+                    self.open_scenes(w, cx);
+                }
                 if p == "Organize" {
                     self.open_organization(w, cx);
                 }
@@ -1171,6 +1198,7 @@ impl Desk {
             }
             Stage(action) => self.stage_action(action, w, cx)?,
             Plan(action) => self.plan(action, w, cx)?,
+            Variable(action) => self.variable_action(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
             Drawer(t) => {
@@ -1303,6 +1331,7 @@ impl Desk {
             Undo(redo) if self.page == "Draw" => self.undo_drawing(redo)?,
             Quit => {
                 self.check_quick_edit(cx)?;
+                self.check_scene_draft(cx)?;
                 self.writer.flush()?;
                 self.broadcast.stop();
                 w.remove_window();
@@ -1322,6 +1351,7 @@ impl Desk {
             ExportPacked => self.export_packed(cx)?,
             ExportLyrics => self.export_lyrics(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
+            Scene(action) => self.scene_action(action, w, cx)?,
             Quick(action) => self.quick_action(action, w, cx)?,
             Organize(action) => self.organize(action, w, cx)?,
             Catalog(action) => self.catalog_action(action, w, cx)?,
@@ -1339,6 +1369,7 @@ impl Desk {
                     p.control(cmd)?;
                 }
             }
+            Effect(a) => self.effect_action(a)?,
             CueVideo(a) => self.preview_action(a, cx)?,
             Motion(i) => {
                 if self.wait_for_video {

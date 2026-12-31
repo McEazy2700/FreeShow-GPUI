@@ -6,6 +6,6 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-pub use model::{Canvas, Style, Template as StyleTemplate};
+pub use model::{Canvas, Fit, Style, Template as StyleTemplate};
 pub use panel::{Action, Editor};
 pub use render::Renderer;

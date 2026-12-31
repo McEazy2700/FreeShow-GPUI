@@ -1,5 +1,7 @@
 //! Native timers and event scheduling. Definitions are global to this user,
 //! while running counters, selected output and the current edit are per session.
+#[path = "../api/timers.rs"]
+mod api_timers;
 mod ical;
 mod model;
 #[cfg(test)]
@@ -367,7 +369,7 @@ impl Planner {
                         run.pause(tick.elapsed);
                     }
                 }
-                "id_stop_timer" => {
+                "id_stop_timer" | "name_stop_timer" => {
                     self.running.remove(&id);
                 }
                 _ => anyhow::bail!("Unsupported timer action"),

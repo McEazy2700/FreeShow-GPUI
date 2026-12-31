@@ -17,6 +17,9 @@ pub enum Action {
     Text,
     Next,
     Previous,
+    PreviousGroup,
+    NextGroup,
+    Background,
     Clear,
 }
 pub struct Remote {
@@ -65,7 +68,7 @@ impl Remote {
         })
     }
     pub fn publish(&self, s: &Screen, locked: bool) {
-        let snapshot = serde_json::json!({"current":s.current.as_ref().map(|c|&c.text),"next":s.next.as_ref().map(|c|&c.text),"locked":locked,"timer":s.clock(),"text_hidden":s.hide_text,"group":s.current.as_ref().map(|c|&c.group)});
+        let snapshot = serde_json::json!({"current":s.current.as_ref().map(|c|&c.text),"next":s.next.as_ref().map(|c|&c.text),"locked":locked,"timer":s.clock(),"text_hidden":s.hide_text,"group":s.current.as_ref().map(|c|&c.group),"next_group":s.next.as_ref().map(|c|&c.group),"slide":s.position.as_ref().map(|(_,i)|i.saturating_add(1)),"background_hidden":s.hide_bg});
         if let Ok(mut value) = self.state.write() {
             // On a lock boundary discard pending presses while the request
             // worker cannot enqueue new ones. They must not fire at unlock.
@@ -119,7 +122,10 @@ fn respond(
         (
             Some(k),
             "POST",
-            Some(command @ ("first" | "last" | "text" | "next" | "previous" | "clear")),
+            Some(
+                command @ ("first" | "last" | "text" | "next" | "previous" | "previous-group"
+                | "next-group" | "background" | "clear"),
+            ),
             None,
         ) if k == key => {
             let action = match command {
@@ -127,6 +133,9 @@ fn respond(
                 "last" => Action::Last,
                 "text" => Action::Text,
                 "next" => Action::Next,
+                "previous-group" => Action::PreviousGroup,
+                "next-group" => Action::NextGroup,
+                "background" => Action::Background,
                 "previous" => Action::Previous,
                 _ => Action::Clear,
             };

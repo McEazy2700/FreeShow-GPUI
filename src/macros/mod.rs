@@ -310,9 +310,17 @@ impl Desk {
             && !matches!(op, Op::Wait(_))
         {
             self.macros.dispatching = true;
-            let result = op
-                .command(self.project(), self.selection.show)
-                .and_then(|action| self.apply_control(action, w, cx));
+            let result = if let Op::Variable(data) = &op {
+                let result = self.trigger_variable(data);
+                if result.is_ok() {
+                    // This reviewed step changed only the variable table.
+                    self.macros.revision = Some(Revision::new(self.project()));
+                }
+                result
+            } else {
+                op.command(self.project(), self.selection.show)
+                    .and_then(|action| self.apply_control(action, w, cx))
+            };
             self.macros.dispatching = false;
             if let Err(e) = result {
                 self.macros.disarm();

@@ -201,6 +201,20 @@ pub(super) fn apply(
                 );
                 let replacement = model::args(t, input)?;
                 let values = object(&mut object(&mut row["actionValues"])?[&key])?;
+                if t.0 == "change_variable" {
+                    for field in [
+                        "key",
+                        "id",
+                        "index",
+                        "name",
+                        "variableAction",
+                        "value",
+                        "text_set",
+                        "text_set_number",
+                    ] {
+                        values.as_object_mut().unwrap().remove(field);
+                    }
+                }
                 for (k, v) in replacement.as_object().into_iter().flatten() {
                     values[k] = v.clone();
                 }

@@ -98,6 +98,7 @@ impl Hidden {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub scene_id: Option<String>,
     pub placement: Placement,
     pub hidden: Hidden,
     pub style: crate::styles::Style,
@@ -115,7 +116,14 @@ impl Config {
             (2..=MAX_OUTPUTS).contains(&self.0.len()),
             "Expected 2 to {MAX_OUTPUTS} output profiles"
         );
+        let mut keys = std::collections::HashSet::new();
         for p in &self.0 {
+            if let Some(id) = &p.scene_id {
+                ensure!(
+                    id.starts_with("gpui:") && id.len() <= 128 && keys.insert(id),
+                    "Invalid scene output binding"
+                );
+            }
             p.style.validate()?;
             let [w, h] = p.placement.size;
             ensure!(

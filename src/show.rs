@@ -82,6 +82,8 @@ pub fn local_file(path: &Path) -> bool {
 }
 impl Layer {
     pub(crate) fn read(item: usize, source: &V) -> Self {
+        let binding = crate::variables::linked_item(source);
+        let source = binding.as_ref().unwrap_or(source);
         let box_style = string(&source["style"]);
         let first = &source["lines"][0];
         let style = string(&first["text"][0]["style"]);
@@ -349,7 +351,10 @@ impl Show {
                             it["lines"].is_array()
                                 || it["src"].is_string()
                                 || it["style"].is_string()
-                                || matches!(string(&it["type"]), "clock" | "qr_code" | "table")
+                                || matches!(
+                                    string(&it["type"]),
+                                    "clock" | "qr_code" | "table" | "variable"
+                                )
                         })
                         .filter_map(|(j, it)| {
                             let l = Layer::read(j, it);

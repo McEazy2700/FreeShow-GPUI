@@ -222,6 +222,11 @@ impl Desk {
         }
         list = list.child(tabs);
         let tab = deck.palette.min(categories.len() - 1);
+        if tab == 4 {
+            list = list.child(label(
+                "Change variable • Name | operation | value  •  Score | increment | 2",
+            ));
+        }
         let mut add = bar();
         for (i, t) in TYPES.iter().enumerate().take(cuts[tab + 1]).skip(cuts[tab]) {
             add = add.child(button(cx, format!("+ {}", t.1), Button::Edit(Edit::Add(i))));

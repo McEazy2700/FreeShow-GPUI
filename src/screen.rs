@@ -8,6 +8,7 @@ use crate::drawing::Stroke;
 use crate::styles::Canvas as OutputCanvas;
 #[derive(Clone, Default)]
 pub struct Screen {
+    pub(crate) effect: Option<crate::effects::Running>,
     pub dynamic: Option<Arc<crate::dynamic::Source>>,
     stage_labels: Arc<std::sync::OnceLock<[Layer; 3]>>,
     pub(crate) previous: Option<Arc<Cue>>,
@@ -24,6 +25,7 @@ pub struct Screen {
     pub reveal: Option<crate::reveal::Reveal>,
     pub next: Option<Arc<Cue>>,
     pub position: Option<(String, usize)>,
+    pub scenes: crate::scenes::Bus,
     pub overlay: String,
     pub overlay_layers: crate::overlays::Stack,
     pub hide_text: bool,
@@ -152,6 +154,14 @@ impl Screen {
     // The ordinary operator tick wakes delayed transitions. Idle waits should
     // not redraw a full projector at the display refresh rate.
     pub fn pulse(&mut self) -> bool {
+        if self
+            .effect
+            .as_ref()
+            .is_some_and(|fx| fx.expired(Instant::now()))
+        {
+            self.effect = None;
+            return true;
+        }
         if let Some(v) = self.item_visibility {
             if !v.change.active() {
                 self.item_visibility = None;
@@ -170,7 +180,8 @@ impl Screen {
         change.item_end > 0 && self.in_motion(change)
     }
     pub fn animate(&self, w: &Window) {
-        if self.visibility_changing()
+        if self.effect.is_some()
+            || self.visibility_changing()
             || self.overlay_layers.moving()
             || self.change.is_some_and(|c| c.active() && self.in_motion(c))
         {
@@ -190,6 +201,7 @@ impl Screen {
                 self.motion.clone(),
                 fonts,
                 Some(&self.overlay_layers),
+                self.effect.as_ref(),
                 canvas,
                 self.item_clock,
             );
@@ -217,6 +229,7 @@ impl Screen {
                 self.motion.clone(),
                 fonts,
                 Some(&self.overlay_layers),
+                self.effect.as_ref(),
                 canvas,
                 self.item_clock,
             );
@@ -245,6 +258,9 @@ impl Screen {
                     view = view.child(place(w, canvas, pose, |size| background(new, size, canvas)));
                 }
             }
+        }
+        if let Some(e) = &self.effect {
+            view = e.draw(view, true);
         }
         view = self.overlay_layers.draw(view, true, w, canvas, fonts);
         if change.between {
@@ -285,6 +301,9 @@ impl Screen {
             );
         }
         let mut d = self.compose(w, fonts);
+        if let Some(e) = &self.effect {
+            d = e.draw(d, false);
+        }
         d = self.overlay_layers.draw(d, false, w, self.canvas, fonts);
         if self.overlay_layers.empty() && !self.overlay.is_empty() {
             d = d.child(
@@ -446,6 +465,7 @@ pub fn slide(
         None,
         fonts,
         None,
+        None,
         OutputCanvas::default(),
         None,
     )
@@ -458,6 +478,7 @@ fn render_slide(
     motion: Option<Arc<RenderImage>>,
     fonts: &WindowTextSystem,
     overlays: Option<&crate::overlays::Stack>,
+    effect: Option<&crate::effects::Running>,
     canvas: OutputCanvas,
     clock: Option<Instant>,
 ) -> Div {
@@ -468,6 +489,9 @@ fn render_slide(
         } else if let Some(c) = c {
             view = view.child(background(c, w, canvas));
         }
+    }
+    if let Some(e) = effect {
+        view = e.draw(view, true);
     }
     if let Some(overlays) = overlays {
         view = overlays.draw(view, true, w, canvas, fonts);

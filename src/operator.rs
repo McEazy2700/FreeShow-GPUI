@@ -50,7 +50,7 @@ fn operator_windows() {
             loop {
                 Timer::after(Duration::from_millis(110)).await;
                 assert!(
-                    started.elapsed() < Duration::from_secs(95),
+                    started.elapsed() < Duration::from_secs(135),
                     "Window test stalled at {step}"
                 );
                 // Keep pumping GPUI while PrintWindow requests the two
@@ -157,6 +157,7 @@ fn operator_windows() {
                                     d.macros_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                     d.dynamic_check();
+                                    d.variables_check(w, cx);
                                 }
                                 2 => {
                                     assert!(d.outputs[0].is_some(), "{}", d.status);
@@ -344,7 +345,9 @@ fn operator_windows() {
                                 113..=120 => d.exercise_quick_edit(step - 113, w, cx),
                                 121..=126 => d.exercise_preview(step, w, cx),
                                 127..=135 => d.exercise_migration(step - 127, w, cx),
-                                136 => {
+                                136..=142 => d.exercise_scenes(step - 136, w, cx),
+                                143..=168 => d.exercise_effects(step - 143, w, cx),
+                                169 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -354,7 +357,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 136 {
+                if step == 169 {
                     break;
                 }
                 if advance {

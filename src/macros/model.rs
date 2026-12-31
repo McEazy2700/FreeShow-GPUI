@@ -57,6 +57,7 @@ pub(super) const TYPES: &[Spec] = &[
     Spec("pause_audio", "Pause audio", Arg::None),
     Spec("change_volume", "Audio volume", Arg::Volume),
     Spec("run_action", "Run named action", Arg::Id),
+    Spec("change_variable", "Change variable", Arg::Name),
 ];
 pub(super) fn spec(key: &str) -> Option<&'static Spec> {
     let base = key.split(':').next()?;
@@ -102,6 +103,7 @@ pub(super) fn args(t: &Spec, input: &str) -> Result<V> {
             // Stored FreeShow action values use zero-based indices.
             json!({"index":n-1})
         }
+        Arg::Name if t.0 == "change_variable" => crate::variables::arguments(value)?,
         Arg::Name => json!({"value":checked(value)?}),
         Arg::Id => json!({"id":checked(value)?}),
     })
@@ -127,6 +129,7 @@ pub(super) fn label(key: &str, v: &V) -> String {
             v["index"].as_u64().unwrap_or_default().saturating_add(1)
         ),
         Arg::Volume => format!("{}%", v["volume"].as_f64().unwrap_or_default()),
+        Arg::Name if t.0 == "change_variable" => crate::variables::describe(v),
         Arg::Name => string(&v["value"]).chars().take(160).collect(),
         Arg::Id => string(&v["id"]).chars().take(160).collect(),
     };
@@ -158,6 +161,7 @@ pub(super) fn linked(row: &V, key: &str) -> bool {
 pub(super) enum Op {
     Wait(Duration),
     Control(A),
+    Variable(V),
     Slide {
         show: Option<String>,
         layout: Option<String>,
@@ -186,6 +190,10 @@ fn decode(t: &Spec, v: &V) -> Result<Op> {
             .transpose()
     };
     let a = match t.0 {
+        "change_variable" => {
+            crate::variables::validate_action(v)?;
+            return Ok(Op::Variable(v.clone()));
+        }
         "wait" => return Ok(Op::Wait(Duration::from_millis(millis("number")?))),
         "next_slide" => A::Next,
         "previous_slide" => A::Previous,
@@ -242,7 +250,7 @@ fn decode(t: &Spec, v: &V) -> Result<Op> {
 impl Op {
     pub(super) fn command(&self, p: &Project, selected: usize) -> Result<A> {
         match self {
-            Self::Wait(_) => anyhow::bail!("Expected transport action"),
+            Self::Wait(_) | Self::Variable(_) => anyhow::bail!("Expected transport action"),
             Self::Control(a) => Ok(a.clone()),
             Self::Slide {
                 show,

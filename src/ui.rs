@@ -501,7 +501,21 @@ impl Desk {
             .h_full()
             .flex_none()
             .bg(crate::theme::chrome(LIGHT))
-            .child(self.screen.frame(side, &self.fonts))
+            .child(self.scene_monitor(side, cx))
+            .when(self.screen.scenes.active(), |v| {
+                v.child(
+                    row()
+                        .flex_none()
+                        .justify_between()
+                        .child(button(cx, "", "Scenes", Page("Scenes")))
+                        .child(button(
+                            cx,
+                            "stop",
+                            "Clear scenes",
+                            Scene(scenes::Action::Clear(None)),
+                        )),
+                )
+            })
             .child(nav)
             .child(
                 button(cx, "", format!("×   {}", tr("Clear all")), Clear("All"))
@@ -867,6 +881,7 @@ impl Desk {
         let main = col().size_full().bg(crate::theme::chrome(DARK));
         match self.page {
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
+            "Scenes" => self.scenes_panel(main, width, cx),
             "Quick" => self.quick_panel(main, width, cx),
             "Organize" => self.organization_panel(main, cx),
             "Library" => self.catalog_panel(main, cx),
@@ -1119,12 +1134,14 @@ impl Desk {
             ("video", "Player"),
             ("display", "Live"),
             ("timer", "Timers"),
+            ("text", "Variables"),
             ("templates", "Templates"),
+            ("paint", "Effects"),
             ("functions", "Functions"),
         ] {
             bar = bar.child(
                 button(cx, i, tr(t), Drawer(t))
-                    .px(px(if width < 1180. { 3. } else { 6. }))
+                    .px(px(if width < 1310. { 3. } else { 6. }))
                     .h_full()
                     .when(t == self.drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
             );
@@ -1151,6 +1168,11 @@ impl Desk {
             .px_2()
             .h(px(42.));
         match self.drawer {
+            "Effects" => {
+                let (head, content) = self.effects_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
+            }
             "Player" => {
                 let (head, content) = self.player_tray(cx);
                 controls = controls.child(head);
@@ -1158,6 +1180,11 @@ impl Desk {
             }
             "Live" => {
                 let (head, content) = self.live_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
+            }
+            "Variables" => {
+                let (head, content) = self.variable_tray(cx);
                 controls = controls.child(head);
                 body = body.child(content);
             }
@@ -1442,6 +1469,7 @@ impl Desk {
                 body = body.child(self.macro_buttons(cx));
                 controls = controls
                     .child(button(cx, "display", "OBS", Page("OBS")))
+                    .child(button(cx, "layout", "Scenes", Page("Scenes")))
                     .child(button(cx, "display", tr("Camera"), Page("Camera")))
                     .child(button(cx, "timer", tr("Timeline"), Page("Timeline")))
                     .child(icon("timer", 20., PINK))
@@ -1508,6 +1536,7 @@ impl Render for Desk {
         self.live.retire(w);
         self.preview.retire(w);
         self.screen.animate(w);
+        self.animate_effect_preview(w);
         let view = w.viewport_size();
         let width = f32::from(view.width);
         let side = (width * 0.193).clamp(200., 310.).floor();

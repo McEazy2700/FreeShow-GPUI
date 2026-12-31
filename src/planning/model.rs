@@ -106,6 +106,10 @@ pub struct Run {
     since: Option<Duration>,
 }
 impl Run {
+    pub(super) fn seek_elapsed(&mut self, elapsed: Duration, now: Duration) {
+        self.elapsed = elapsed;
+        self.since = self.since.map(|_| now);
+    }
     pub fn play(&mut self, now: Duration) {
         self.since.get_or_insert(now);
     }
