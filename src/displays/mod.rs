@@ -99,6 +99,19 @@ impl Manager {
     pub fn count(&self) -> usize {
         self.config.0.len()
     }
+    pub(crate) fn style(&self, i: usize) -> Result<crate::styles::Style> {
+        ensure!(i != STAGE && i < self.count(), "Choose an audience display");
+        Ok(self.config.0[i].style.clone())
+    }
+    pub(crate) fn save_style(&mut self, i: usize, style: crate::styles::Style) -> Result<()> {
+        ensure!(i != STAGE && i < self.count(), "Choose an audience display");
+        let mut next = self.config.clone();
+        next.0[i].style = style;
+        self.commit(next)
+    }
+    pub(crate) fn window_size(&self, i: usize) -> [f32; 2] {
+        self.config.0[i].placement.size.map(f32::from)
+    }
     fn commit(&mut self, config: Config) -> Result<()> {
         if let Some(e) = &self.error {
             anyhow::bail!(e.clone());
@@ -137,7 +150,7 @@ fn close(handle: Option<Handle>, cx: &mut Context<Desk>) {
     }
 }
 impl Desk {
-    fn scene_for(&self, i: usize) -> Screen {
+    pub(crate) fn scene_for(&self, i: usize) -> Screen {
         if i == STAGE {
             let mut stage = self.screen.clone();
             if stage.hide_bg || !self.designer.has_output() {
@@ -181,6 +194,7 @@ impl Desk {
                 continue;
             };
             let scene = self.scene_for(i);
+            let style = self.displays.config.0[i].style.clone();
             let snapshot = if i == STAGE {
                 self.stage_snapshot()
             } else {
@@ -188,6 +202,7 @@ impl Desk {
             };
             if handle
                 .update(cx, move |o, _, cx| {
+                    o.styles.set_style(style);
                     o.scene = scene;
                     o.snapshot = snapshot;
                     cx.notify();
@@ -225,6 +240,7 @@ impl Desk {
         let stage = i == STAGE;
         let snapshot = if stage { self.stage_snapshot() } else { None };
         let scene = self.scene_for(i);
+        let styles = crate::styles::Renderer::new(self.displays.config.0[i].style.clone());
         let label = if i == 0 {
             "FreeShow • Output".to_owned()
         } else {
@@ -243,6 +259,8 @@ impl Desk {
                     let focus = cx.focus_handle();
                     win.focus(&focus);
                     Output {
+                        styles,
+                        viewport: [0.; 2],
                         snapshot,
                         presented: Default::default(),
                         scene,
@@ -391,6 +409,7 @@ impl Desk {
                 self.outputs.remove(i);
                 self.displays.inputs.remove(i);
                 self.displays.states.remove(i);
+                self.style_editor = None;
                 for n in i..self.outputs.len() {
                     if let Some(h) = self.outputs[n] {
                         let _ = h.update(cx, |_, win, _| {

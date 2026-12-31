@@ -151,6 +151,7 @@ impl Desk {
             );
         }
         if i != STAGE {
+            card = card.child(self.style_controls(i, cx));
             card = card.child(
                 band()
                     .child(label("Visible layers"))

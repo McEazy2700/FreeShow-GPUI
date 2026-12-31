@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Metric {
-    points: f32,
-    align: f32,
+    pub(super) points: f32,
+    pub(super) align: f32,
 }
 impl Metric {
     pub(super) fn new(layer: &Layer, style: &str, align: &str) -> Self {

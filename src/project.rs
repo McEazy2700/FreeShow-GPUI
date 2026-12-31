@@ -102,7 +102,7 @@ impl Project {
             )?)
         }
     }
-    fn from_data(mut data: V) -> Result<Self> {
+    pub(crate) fn from_data(mut data: V) -> Result<Self> {
         let info = &data["project"];
         let refs = info["shows"]
             .as_array()

@@ -769,11 +769,13 @@ impl Desk {
         let main = col().size_full().bg(rgb(DARK));
         match self.page {
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
+            "Library" => self.catalog_panel(main, cx),
             "Edit" => self.edit_panel(main, width, cx),
             "Stage" => self.stage_panel(main, width, height, cx),
             "Draw" => self.draw_panel(main, width, height, cx),
             "Controls" => self.controls_panel(main, cx),
             "Playlists" => self.playlists_panel(main, cx),
+            "API" => self.api_panel(main, cx),
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
@@ -920,6 +922,7 @@ impl Desk {
                 "Keyboard shortcuts",
                 Page("Shortcuts"),
             ))
+            .child(button(cx, "settings", "FreeShow API", Page("API")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(button(cx, "text", tr("Language"), Page("Language")))
             .child(title("Output displays"))
@@ -977,6 +980,8 @@ impl Desk {
             .p_2()
             .gap_2();
         let mut bar = bar()
+            .id("tray-tabs")
+            .overflow_x_scroll()
             .justify_start()
             .px_2()
             .gap_1()
@@ -994,8 +999,6 @@ impl Desk {
         ] {
             bar = bar.child(
                 button(cx, i, tr(t), Drawer(t))
-                    .min_w(px(20.))
-                    .flex_shrink()
                     .px(px(if width < 1080. { 4. } else { 8. }))
                     .h_full()
                     .when(t == self.drawer, |v| v.bg(rgb(LIGHT))),
@@ -1030,6 +1033,7 @@ impl Desk {
             }
             "Shows" => {
                 controls = controls
+                    .child(button(cx, "folder", "Library", Page("Library")))
                     .child(button(cx, "import", "Import shows", Open(self.drawer)))
                     .child(button(cx, "add", tr("New show"), New))
                     .when(width < 1080., |b| {
@@ -1268,7 +1272,11 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.probe_frame) {
-            w.on_next_frame(|w, _| w.set_window_title("FreeShow GPUI - Frame ready"));
+            frame_milestone("building first frame");
+            w.on_next_frame(|w, _| {
+                frame_milestone("next frame");
+                w.set_window_title("FreeShow GPUI - Frame ready");
+            });
             w.request_animation_frame();
         }
         self.presented.update(&self.screen.motion, w);
@@ -1297,6 +1305,7 @@ impl Render for Desk {
         }
         head = self.camera_alert(head, cx);
         head = self.obs_badge(head, cx);
+        head = self.api_badge(head, cx);
         if !self.status.is_empty() {
             head = head.child(
                 button(cx, "", self.status.clone(), Dismiss)
@@ -1347,6 +1356,7 @@ impl Render for Desk {
                         ("New project", NewProject),
                         ("New show", New),
                         ("Import shows…", Open("Shows")),
+                        ("Show library…", Page("Library")),
                         ("Import shows folder…", Open("Folder")),
                         ("Export show…", Save(false)),
                         ("Open project…", Open("Project")),

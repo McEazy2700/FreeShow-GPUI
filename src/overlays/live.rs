@@ -116,6 +116,7 @@ impl Stack {
         mut view: Div,
         under: bool,
         width: f32,
+        canvas:crate::styles::Canvas,
         fonts: &WindowTextSystem,
     ) -> Div {
         for pinned in self.0.iter().filter(|a| a.card.under() == under) {
@@ -123,14 +124,16 @@ impl Stack {
                 .entrance
                 .filter(|t| t.active())
                 .map(|t| (t, t.elapsed(), true));
+            let w=width.min(canvas.height(width)*16./9.);
             view = view.child(items(
                 &pinned.card.cue,
-                width,
+                w,
+                Default::default(),
                 false,
                 false,
                 fonts,
                 progress,
-            ));
+            ).left(gpui::px((width-w)*0.5)).top(gpui::px((canvas.height(width)-w*9./16.)*0.5)));
         }
         view
     }

@@ -424,7 +424,7 @@ pub fn paint(image: Picture, spot: Option<Spot>) -> impl IntoElement {
         |_, _, _| {},
         move |bounds, _, win, _| {
             let scale = f32::from(bounds.size.width) / W;
-            let at = |[x, y]: Pos| bounds.origin + point(px(x * scale), px(y * scale));
+            let at = |[x, y]: Pos| bounds.origin + point(px(x * scale), px(y * f32::from(bounds.size.height) / H));
             let path = |b: &mut PathBuilder, points: &[Pos]| {
                 b.move_to(at(points[0]));
                 for &p in &points[1..] {

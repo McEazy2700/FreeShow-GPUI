@@ -5,11 +5,15 @@ use std::time::Instant;
 // The preview and all output windows share a drawing. Appending a point
 // copies only the active stroke, never the completed point buffers.
 use crate::drawing::Stroke;
+use crate::styles::Canvas as OutputCanvas;
 #[derive(Clone, Default)]
 pub struct Screen {
     pub dynamic: Option<Arc<crate::dynamic::Source>>,
     stage_labels: Arc<std::sync::OnceLock<[Layer; 3]>>,
-    previous: Option<Arc<Cue>>,
+    pub(crate) previous: Option<Arc<Cue>>,
+    pub(crate) scripture: bool,
+    pub(crate) previous_scripture: bool,
+    pub(crate) canvas: OutputCanvas,
     change: Option<Change>,
     was_hidden: [bool; 2],
     pub motion: Option<Arc<RenderImage>>,
@@ -38,6 +42,8 @@ impl Screen {
             .is_some_and(|(key, i)| key == &s.key && *i == index)
             && self.current.as_ref().is_some_and(|c| c.id == next.id);
         self.previous = self.current.take().filter(|_| !same);
+        self.previous_scripture = self.scripture;
+        self.scripture = s.data["origin"] == "scripture";
         self.was_hidden = [self.hide_text, self.hide_bg];
         let between = self.previous.is_some();
         self.change =
@@ -156,6 +162,7 @@ impl Screen {
         }
     }
     fn compose(&self, w: f32, fonts: &WindowTextSystem) -> Div {
+        let canvas = self.canvas;
         let Some((change, new)) = self
             .change
             .filter(|c| c.active())
@@ -169,16 +176,17 @@ impl Screen {
                 self.motion.clone(),
                 fonts,
                 Some(&self.overlay_layers),
+                canvas,
             );
         };
         let old = self.previous.as_deref().unwrap_or(new);
         let ms = change.elapsed();
-        let mut view = frame_base(w);
+        let mut view = frame_base(w, canvas);
         if !self.hide_bg {
             if let Some(frame) = self.motion.as_ref() {
-                view = view.child(motion_background(frame.clone()));
+                view = view.child(motion_background(frame.clone(), canvas));
             } else if old.bg == new.bg && old.image == new.image && !self.was_hidden[1] {
-                view = view.child(background(new, w));
+                view = view.child(background(new, w, canvas));
             } else {
                 let (out, incoming) = change.media.poses(ms);
                 if let Some(mut pose) = out
@@ -189,18 +197,19 @@ impl Screen {
                     {
                         pose.opacity = 1.;
                     }
-                    view = view.child(place(w, pose, |size| background(old, size)));
+                    view = view.child(place(w, canvas, pose, |size| background(old, size, canvas)));
                 }
                 if let Some(pose) = incoming {
-                    view = view.child(place(w, pose, |size| background(new, size)));
+                    view = view.child(place(w, canvas, pose, |size| background(new, size, canvas)));
                 }
             }
         }
-        view = self.overlay_layers.draw(view, true, w, fonts);
+        view = self.overlay_layers.draw(view, true, w, canvas, fonts);
         if change.between {
             view = view.child(items(
                 old,
                 w,
+                canvas,
                 self.hide_text || self.was_hidden[0],
                 self.hide_bg || self.was_hidden[1],
                 fonts,
@@ -210,6 +219,7 @@ impl Screen {
         view = view.child(items(
             new,
             w,
+            canvas,
             self.hide_text,
             self.hide_bg,
             fonts,
@@ -222,16 +232,16 @@ impl Screen {
             // Render once at display resolution, keeping the pointer's anchor fixed.
             let mut expanded = self.clone();
             expanded.spot = None;
-            return frame_base(w).child(
+            return frame_base(w, self.canvas).child(
                 expanded
                     .frame(zoom, fonts)
                     .absolute()
                     .left(px(left))
-                    .top(px(top)),
+                    .top(px(top * self.canvas.y_factor())),
             );
         }
         let mut d = self.compose(w, fonts);
-        d = self.overlay_layers.draw(d, false, w, fonts);
+        d = self.overlay_layers.draw(d, false, w, self.canvas, fonts);
         if self.overlay_layers.empty() && !self.overlay.is_empty() {
             d = d.child(
                 div()
@@ -384,7 +394,16 @@ pub fn slide(
     hide_bg: bool,
     fonts: &WindowTextSystem,
 ) -> Div {
-    render_slide(c, w, hide_text, hide_bg, None, fonts, None)
+    render_slide(
+        c,
+        w,
+        hide_text,
+        hide_bg,
+        None,
+        fonts,
+        None,
+        OutputCanvas::default(),
+    )
 }
 fn render_slide(
     c: Option<&Cue>,
@@ -394,24 +413,25 @@ fn render_slide(
     motion: Option<Arc<RenderImage>>,
     fonts: &WindowTextSystem,
     overlays: Option<&crate::overlays::Stack>,
+    canvas: OutputCanvas,
 ) -> Div {
-    let mut view = frame_base(w);
+    let mut view = frame_base(w, canvas);
     if !hide_bg {
         if let Some(frame) = motion {
-            view = view.child(motion_background(frame));
+            view = view.child(motion_background(frame, canvas));
         } else if let Some(c) = c {
-            view = view.child(background(c, w));
+            view = view.child(background(c, w, canvas));
         }
     }
     if let Some(overlays) = overlays {
-        view = overlays.draw(view, true, w, fonts);
+        view = overlays.draw(view, true, w, canvas, fonts);
     }
     if let Some(c) = c {
-        view = view.child(items(c, w, hide_text, hide_bg, fonts, None));
+        view = view.child(items(c, w, canvas, hide_text, hide_bg, fonts, None));
     }
     view
 }
-fn frame_base(w: f32) -> Div {
+fn frame_base(w: f32, canvas: OutputCanvas) -> Div {
     col()
         .relative()
         .items_center()
@@ -419,34 +439,34 @@ fn frame_base(w: f32) -> Div {
         .overflow_hidden()
         .flex_none()
         .w(px(w))
-        .h(px(w * 9. / 16.))
-        .bg(rgb(0))
+        .h(px(canvas.height(w)))
+        .bg(rgb(canvas.bg.unwrap_or(0)))
 }
-fn place(w: f32, pose: Pose, render: impl FnOnce(f32) -> Div) -> Div {
+fn place(w: f32, canvas: OutputCanvas, pose: Pose, render: impl FnOnce(f32) -> Div) -> Div {
     let offset = (1. - pose.scale) * 0.5;
     render(w * pose.scale)
         .left(px(w * (pose.left + offset)))
-        .top(px(w * 9. / 16. * (pose.top + offset)))
+        .top(px(canvas.height(w) * (pose.top + offset)))
         .opacity(pose.opacity)
 }
-fn plane(w: f32) -> Div {
+fn plane(w: f32, canvas: OutputCanvas) -> Div {
     div()
         .absolute()
         .left_0()
         .top_0()
         .w(px(w))
-        .h(px(w * 9. / 16.))
+        .h(px(canvas.height(w)))
         .overflow_hidden()
 }
-fn motion_background(frame: Arc<RenderImage>) -> impl IntoElement {
+fn motion_background(frame: Arc<RenderImage>, canvas: OutputCanvas) -> impl IntoElement {
     img(frame)
         .absolute()
         .inset_0()
         .size_full()
-        .object_fit(ObjectFit::Cover)
+        .object_fit(canvas.fit.mode())
 }
-fn background(c: &Cue, w: f32) -> Div {
-    let mut view = plane(w).bg(rgb(color(&c.bg, 0)));
+fn background(c: &Cue, w: f32, canvas: OutputCanvas) -> Div {
+    let mut view = plane(w, canvas).bg(rgb(color(&c.bg, 0)));
     let image = c.image.as_ref().map(|p| img(p.clone())).or_else(|| {
         (c.bg == "night").then(|| {
             img(ImageSource::Resource(Resource::Embedded(
@@ -460,7 +480,7 @@ fn background(c: &Cue, w: f32) -> Div {
                 im.absolute()
                     .inset_0()
                     .size_full()
-                    .object_fit(ObjectFit::Cover),
+                    .object_fit(canvas.fit.mode()),
             )
             .child(div().absolute().inset_0().bg(rgba(0x00000032)));
     }
@@ -469,12 +489,13 @@ fn background(c: &Cue, w: f32) -> Div {
 pub(crate) fn items(
     c: &Cue,
     w: f32,
+    canvas: OutputCanvas,
     hide_text: bool,
     hide_bg: bool,
     fonts: &WindowTextSystem,
     progress: Option<(Change, u32, bool)>,
 ) -> Div {
-    let mut view = plane(w);
+    let mut view = plane(w, canvas);
     let global = progress.map_or(Some(Pose::REST), |(change, ms, enter)| {
         let (a, b) = change.text.poses(ms);
         if enter { b } else { a }
@@ -496,7 +517,7 @@ pub(crate) fn items(
         let [mut x, mut y, width, height] = layer.bounds.map(|v| v * scale);
         let center = (1. - pose.scale) * 0.5;
         x += w * (pose.left + center);
-        y += w * 9. / 16. * (pose.top + center);
+        y += canvas.height(w) * (pose.top + center);
         let container = col()
             .opacity(pose.opacity)
             .absolute()
@@ -558,6 +579,8 @@ pub(crate) fn items(
     view
 }
 pub struct Output {
+    pub styles: crate::styles::Renderer,
+    pub viewport: [f32; 2],
     pub snapshot: Option<crate::stage::Snapshot>,
     pub presented: video::Presented,
     pub scene: Screen,
@@ -573,6 +596,7 @@ impl Render for Output {
             self.presented.update(&None, window);
         }
         let view = window.viewport_size();
+        self.viewport = [f32::from(view.width), f32::from(view.height)];
         let w = f32::from(view.width).min(f32::from(view.height) * 16. / 9.);
         col()
             .size_full()
@@ -597,7 +621,8 @@ impl Render for Output {
                     self.scene.stage(w, window.text_system())
                 }
             } else {
-                self.scene.frame(w, window.text_system())
+                self.styles
+                    .view(&self.scene, self.viewport, 1., window.text_system())
             })
     }
 }

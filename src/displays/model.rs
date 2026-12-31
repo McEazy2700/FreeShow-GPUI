@@ -100,6 +100,7 @@ impl Hidden {
 pub struct Profile {
     pub placement: Placement,
     pub hidden: Hidden,
+    pub style: crate::styles::Style,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config(pub Vec<Profile>);
@@ -115,6 +116,7 @@ impl Config {
             "Expected 2 to {MAX_OUTPUTS} output profiles"
         );
         for p in &self.0 {
+            p.style.validate()?;
             let [w, h] = p.placement.size;
             ensure!(
                 (320..=8192).contains(&w) && (180..=8192).contains(&h),

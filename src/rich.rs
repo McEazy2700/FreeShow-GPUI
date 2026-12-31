@@ -1,5 +1,7 @@
 //! Keep inline font attributes in UTF-8 byte runs as expected by GPUI. Fitting
 //! uses the same text shaper as drawing and is cached at slide design resolution.
+#[path = "styles/runs.rs"]
+mod output_runs;
 mod typography;
 use crate::show::{Layer, css, string};
 use gpui::{

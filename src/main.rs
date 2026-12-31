@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod actions;
+mod api;
 mod audio;
+mod catalog;
 mod chords;
 mod controller;
 mod controls;
@@ -30,6 +32,7 @@ mod session;
 mod shortcuts;
 mod show;
 mod stage;
+mod styles;
 mod table;
 mod templates;
 mod text;
@@ -89,7 +92,17 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("FreeShow-GPUI")
 }
+fn frame_milestone(message: &str) {
+    if std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1") {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        eprintln!(
+            "Startup +{} ms: {message}",
+            START.get_or_init(Instant::now).elapsed().as_millis()
+        );
+    }
+}
 fn main() {
+    frame_milestone("main");
     let args = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
@@ -143,8 +156,10 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                 ..Default::default()
             },
             move |w, cx| {
+                frame_milestone("window");
                 w.set_window_title("FreeShow GPUI");
                 let view = cx.new(|cx| Desk::new(w, cx));
+                frame_milestone("desk initialized");
                 if !args.is_empty() {
                     view.update(cx, |d, cx| d.import(args, "Shows", w, cx));
                 }
@@ -251,6 +266,7 @@ enum Cmd {
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
+    Catalog(catalog::Action),
     OverlayTool(overlays::Action),
     AddOverlay,
     StartTimer,
@@ -266,6 +282,7 @@ enum Cmd {
     Sketch(drawing::Action),
     Erase,
     Outputs(displays::Action),
+    AudienceStyle(styles::Action),
     Dismiss,
     Quit,
 }
@@ -478,6 +495,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    api: api::Panel,
     probe_frame: bool,
     shortcuts: shortcuts::Preferences,
     obs: obs::Panel,
@@ -504,11 +522,13 @@ struct Desk {
     screen: Screen,
     outputs: Vec<Option<WindowHandle<Output>>>,
     displays: displays::Manager,
+    style_editor: Option<styles::Editor>,
     locked: bool,
     cycle: bool,
     drawing: drawing::Board,
     editor: Editor,
     finder: search::Finder,
+    catalog: catalog::Catalog,
     overlay: Field,
     overlay_editor: Option<overlays::Editor>,
     overlay_page: usize,
@@ -553,6 +573,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            api: api::Panel::new(w, cx),
             probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
             shortcuts: shortcuts::Preferences::new(w, cx),
             obs: obs::Panel::new(w, cx),
@@ -571,6 +592,7 @@ impl Desk {
             screen,
             outputs: vec![None; displays.count()],
             displays,
+            style_editor: None,
             locked: false,
             cycle: false,
             drawing: drawing::Board::new(w, cx),
@@ -583,6 +605,7 @@ impl Desk {
             grid: UniformListScrollHandle::new(),
             finder: search::Finder::new(w, cx),
             code: field("", "QR text or link", 1, w, cx),
+            catalog: Default::default(),
             overlay: field("", "Message", 1, w, cx),
             overlay_editor: None,
             overlay_page: 0,
@@ -1027,6 +1050,9 @@ impl Desk {
                 locale::select(&lang.0)?;
             }
             Page(p) => {
+                if p == "Library" {
+                    self.catalog_open(w, cx);
+                }
                 if p == "Edit" {
                     self.screen.advance = None;
                     self.advance_on_end = false;
@@ -1149,13 +1175,17 @@ impl Desk {
                     self.player.stop();
                 }
             },
-            Lock => self.locked = !self.locked,
+            Lock => {
+                self.api.owns_lock = false;
+                self.locked = !self.locked;
+            }
             Loop => self.cycle = !self.cycle,
             ToggleOutput(stage) => {
                 self.display_action(displays::Action::Toggle(stage as usize), w, cx)?
             }
             Fullscreen => w.toggle_fullscreen(),
             Outputs(a) => self.display_action(a, w, cx)?,
+            AudienceStyle(a) => self.style_action(a, w, cx)?,
             ViewMode(mode) => {
                 self.prefs.mode = mode;
                 self.reveal();
@@ -1182,6 +1212,7 @@ impl Desk {
             ExportProject => self.export(true, true, cx)?,
             ExportPacked => self.export_packed(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
+            Catalog(action) => self.catalog_action(action, w, cx)?,
             OverlayTool(action) => self.overlay_action(action, w, cx)?,
             Playback(video, cmd) => {
                 let player = if video {

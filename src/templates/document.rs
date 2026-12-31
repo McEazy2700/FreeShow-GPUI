@@ -116,6 +116,9 @@ impl Template {
             json!({"name":safe_name(name)?,"items":items,"settings":settings,"category":null,"color":null,"id":id()}),
         )
     }
+    pub fn audience(&self) -> Result<crate::styles::StyleTemplate> {
+        crate::styles::StyleTemplate::read(&self.raw["template"])
+    }
     pub fn name(&self) -> &str {
         string(&self.raw["template"]["name"])
     }

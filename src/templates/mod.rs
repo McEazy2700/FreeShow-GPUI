@@ -41,6 +41,19 @@ enum Update {
     Exported(PathBuf),
 }
 impl Library {
+    pub(crate) fn styles(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.cards
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i, c.style.name()))
+    }
+    pub(crate) fn audience(&self, i: usize) -> Result<crate::styles::StyleTemplate> {
+        self.cards
+            .get(i)
+            .context("Missing template")?
+            .style
+            .audience()
+    }
     fn select(&mut self, i: usize, w: &mut Window, cx: &mut Context<Desk>) -> Result<()> {
         let style = &self.cards.get(i).context("Missing template")?.style;
         self.name = Some(field(style.name(), "Template name", 1, w, cx));

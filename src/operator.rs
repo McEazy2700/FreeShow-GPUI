@@ -59,6 +59,9 @@ fn operator_windows() {
                         if matches!(step, 54 | 57) && !desk.read(cx).scripture_ready() {
                             return false;
                         }
+                        if (86..=90).contains(&step) && !desk.read(cx).catalog_ready() {
+                            return false;
+                        }
                         if step == 18 && desk.read(cx).screen.motion.is_none() {
                             assert!(desk.read(cx).decoder.is_some(), "{}", desk.read(cx).status);
                             return false;
@@ -90,6 +93,7 @@ fn operator_windows() {
                                     d.playlists_check(w, cx);
                                     d.obs_check(w, cx);
                                     d.shortcuts_check(w, cx);
+                                    d.api_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {
@@ -235,7 +239,9 @@ fn operator_windows() {
                                 64..=68 => d.exercise_chords(step - 64, w, cx),
                                 69..=74 => d.exercise_drawing(step - 69, w, cx),
                                 75..=79 => d.exercise_overlays(step - 75, w, cx),
-                                80 => {
+                                80..=84 => d.exercise_styles(step - 80, w, cx),
+                                85..=90 => d.exercise_catalog(step - 85, w, cx),
+                                91 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -245,7 +251,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 80 {
+                if step == 91 {
                     break;
                 }
                 if advance {

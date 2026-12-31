@@ -453,7 +453,12 @@ impl Desk {
         }
         None
     }
-    fn apply_control(&mut self, action: A, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+    pub(crate) fn apply_control(
+        &mut self,
+        action: A,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         if self.locked || self.page == "Edit" {
             return Ok(());
         }
