@@ -478,6 +478,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    probe_frame: bool,
     shortcuts: shortcuts::Preferences,
     obs: obs::Panel,
     audio: audio::Library,
@@ -552,6 +553,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
             shortcuts: shortcuts::Preferences::new(w, cx),
             obs: obs::Panel::new(w, cx),
             audio: audio::Library::new(w, cx),

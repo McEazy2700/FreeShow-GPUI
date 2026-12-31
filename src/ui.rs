@@ -1267,6 +1267,10 @@ impl Desk {
 }
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.probe_frame) {
+            w.on_next_frame(|w, _| w.set_window_title("FreeShow GPUI - Frame ready"));
+            w.request_animation_frame();
+        }
         self.presented.update(&self.screen.motion, w);
         self.live.retire(w);
         self.screen.animate(w);

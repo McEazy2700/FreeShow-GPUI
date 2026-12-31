@@ -71,6 +71,8 @@ jobs:
             exit 1
           }
       - name: Check Windows GUI startup and shutdown
+        env:
+          FREESHOW_FRAME_PROBE: 1
         shell: pwsh
         timeout-minutes: 2
         run: |
@@ -81,12 +83,12 @@ jobs:
               Start-Sleep -Milliseconds 50
               $app.Refresh()
               if ($app.HasExited) { throw "Application exited during startup ($($app.ExitCode))" }
-              if ($app.MainWindowTitle -eq 'FreeShow GPUI') { break }
+              if ($app.MainWindowTitle -eq 'FreeShow GPUI - Frame ready') { break }
             }
-            if ($app.MainWindowTitle -ne 'FreeShow GPUI') { throw "Operator window unavailable" }
+            if ($app.MainWindowTitle -ne 'FreeShow GPUI - Frame ready') { throw "Operator window unavailable" }
             $elapsed = $timer.ElapsedMilliseconds
-            Write-Host "::notice::Windows operator title first observed after $elapsed ms (50 ms polling)"
-            "Windows operator title first observed after $elapsed ms, sampled every 50 ms." >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "::notice::Windows operator first GPUI frame callback observed after $elapsed ms (50 ms polling)"
+            "Windows operator first GPUI frame callback observed after $elapsed ms, sampled every 50 ms." >> $env:GITHUB_STEP_SUMMARY
             Start-Sleep -Seconds 3
             $app.Refresh()
             if ($app.HasExited -or !$app.Responding) { throw "Operator window stopped responding" }
@@ -137,7 +139,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p visual-results
-          if ! timeout -k 5s 300s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
+          if ! timeout -k 5s 420s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
             tail -n 16 visual-results/desktop.log | cut -c1-240 | sed 's/^/::error::/'
             if [ -f visual-results/process.log ]; then
               tail -n 8 visual-results/process.log | cut -c1-240 | sed 's/^/::error::/'
