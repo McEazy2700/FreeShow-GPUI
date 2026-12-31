@@ -19,6 +19,8 @@ mod platform;
 #[cfg(not(windows))]
 #[path = "gst.rs"]
 mod platform;
+#[cfg(any(windows, test))]
+mod window;
 
 #[derive(Clone)]
 pub struct Device {
@@ -26,11 +28,17 @@ pub struct Device {
     id: String,
     #[cfg(windows)]
     monitor: Option<monitor::Target>,
+    #[cfg(windows)]
+    window: Option<window::Target>,
 }
 impl Device {
     #[cfg(windows)]
     pub fn is_monitor(&self) -> bool {
         self.monitor.is_some()
+    }
+    #[cfg(windows)]
+    pub fn is_window(&self) -> bool {
+        self.window.is_some()
     }
     pub fn name(&self) -> &str {
         &self.name
@@ -50,6 +58,13 @@ pub fn monitors() -> Result<Vec<Device>> {
     monitor::devices()
 }
 
+/// Enumerate only on request. These descriptors contain temporary window
+/// identities and labels. They are never accepted from saved shows.
+#[cfg(windows)]
+pub fn application_windows() -> Result<Vec<Device>> {
+    window::devices()
+}
+
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const LOST: Duration = Duration::from_secs(6);
 
@@ -57,15 +72,15 @@ const LOST: Duration = Duration::from_secs(6);
 struct Mailbox {
     latest: Option<Frame>,
     dropped: u64,
-    fresh_since: Option<Instant>,
+    generation: u64,
+    heartbeat: Option<Instant>,
     fault: Option<String>,
 }
 impl Mailbox {
-    fn receive(&mut self, frame: Frame, started: Instant) -> Result<()> {
-        if self.fresh_since.is_some_and(|take| started < take) {
+    fn receive(&mut self, frame: Frame, generation: u64) -> Result<()> {
+        if self.generation != generation {
             return Ok(());
         }
-        self.fresh_since = None;
         ensure!(
             (1..=1920).contains(&frame.width) && (1..=1080).contains(&frame.height),
             "Invalid capture dimensions"
@@ -79,10 +94,19 @@ impl Mailbox {
         }
         Ok(())
     }
+    fn take(&mut self) -> Result<()> {
+        self.poll()?;
+        self.generation = self.generation.wrapping_add(1);
+        Ok(())
+    }
     fn poll(&mut self) -> Result<Option<Frame>> {
         if let Some(err) = &self.fault {
             anyhow::bail!("{err}");
         }
+        ensure!(
+            !self.heartbeat.is_some_and(|at| at.elapsed() > LOST),
+            "Application window capture stopped responding"
+        );
         Ok(self.latest.take())
     }
 }
@@ -109,18 +133,29 @@ enum Backend {
     Camera(platform::Backend),
     #[cfg(windows)]
     Monitor(monitor::Backend),
+    #[cfg(windows)]
+    Window(window::Backend),
 }
 struct Session {
     backend: Backend,
     _lease: Lease,
 }
+enum Sample {
+    Frame(Frame),
+    Waiting,
+    #[cfg(any(windows, test))]
+    Still,
+}
 impl Session {
-    fn poll(&mut self) -> Result<Option<Frame>> {
-        match &mut self.backend {
-            Backend::Camera(camera) => camera.poll(),
+    fn poll(&mut self, _take: bool) -> Result<Sample> {
+        let frame = match &mut self.backend {
+            Backend::Camera(camera) => camera.poll()?,
             #[cfg(windows)]
-            Backend::Monitor(monitor) => monitor.poll(),
-        }
+            Backend::Monitor(monitor) => monitor.poll()?,
+            #[cfg(windows)]
+            Backend::Window(window) => return window.poll(_take),
+        };
+        Ok(frame.map_or(Sample::Waiting, Sample::Frame))
     }
 }
 pub struct Camera {
@@ -133,9 +168,15 @@ impl Camera {
     pub fn open(device: &Device) -> Result<Self> {
         let lease = Lease::acquire()?;
         let device = device.clone();
-        Self::spawn(move || {
+        #[cfg(windows)]
+        let window = device.is_window();
+        #[cfg(not(windows))]
+        let window = false;
+        Self::spawn(window, move || {
             #[cfg(windows)]
-            let backend = if let Some(target) = device.monitor.as_ref() {
+            let backend = if let Some(target) = device.window.as_ref() {
+                Backend::Window(window::Backend::open(target)?)
+            } else if let Some(target) = device.monitor.as_ref() {
                 Backend::Monitor(monitor::Backend::open(target)?)
             } else {
                 Backend::Camera(platform::Backend::open(&device)?)
@@ -146,14 +187,17 @@ impl Camera {
                 backend,
                 _lease: lease,
             };
-            Ok(move || session.poll())
+            Ok(move |take| session.poll(take))
         })
     }
-    fn spawn<F>(open: impl FnOnce() -> Result<F> + Send + 'static) -> Result<Self>
+    fn spawn<F>(window: bool, open: impl FnOnce() -> Result<F> + Send + 'static) -> Result<Self>
     where
-        F: FnMut() -> Result<Option<Frame>>,
+        F: FnMut(bool) -> Result<Sample>,
     {
-        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let mailbox = Arc::new(Mutex::new(Mailbox {
+            heartbeat: window.then(Instant::now),
+            ..Default::default()
+        }));
         let out = mailbox.clone();
         let (tx, rx) = mpsc::channel::<()>();
         let worker = std::thread::Builder::new()
@@ -166,22 +210,40 @@ impl Camera {
                     let mut poll = open()?;
                     let mut last = Instant::now();
                     let mut wake = Duration::ZERO;
+                    let mut generation = 0;
                     loop {
                         match rx.recv_timeout(wake) {
                             Err(RecvTimeoutError::Disconnected) | Ok(()) => return Ok(()),
                             Err(RecvTimeoutError::Timeout) => {}
                         }
                         let started = Instant::now();
-                        if let Some(frame) = poll()? {
-                            out.lock()
-                                .map_err(|_| anyhow::anyhow!("Capture state unavailable"))?
-                                .receive(frame, started)?;
-                            last = Instant::now();
-                        } else {
-                            ensure!(
+                        let current = out
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Capture state unavailable"))?
+                            .generation;
+                        let take = current != generation;
+                        generation = current;
+                        if take {
+                            last = started;
+                        }
+                        let sample = poll(take)?;
+                        let mut box_ = out
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Capture state unavailable"))?;
+                        if window {
+                            box_.heartbeat = Some(Instant::now());
+                        }
+                        match sample {
+                            Sample::Frame(frame) => {
+                                box_.receive(frame, generation)?;
+                                last = Instant::now();
+                            }
+                            Sample::Waiting => ensure!(
                                 last.elapsed() < LOST,
                                 "No video frames. Check permissions and reconnect the source."
-                            );
+                            ),
+                            #[cfg(any(windows, test))]
+                            Sample::Still => last = Instant::now(),
                         }
                         wake = FRAME_INTERVAL.saturating_sub(started.elapsed());
                     }
@@ -207,9 +269,7 @@ impl Camera {
             .mailbox
             .lock()
             .map_err(|_| anyhow::anyhow!("Capture state unavailable"))?;
-        mailbox.poll()?;
-        mailbox.fresh_since = Some(Instant::now());
-        Ok(())
+        mailbox.take()
     }
     pub fn poll(&self) -> Result<Option<Frame>> {
         self.poll_with_drops().map(|(frame, _)| frame)
@@ -248,29 +308,25 @@ mod tests {
     fn latest_only_and_rejects_bad_frames() {
         let mut box_ = Mailbox::default();
         for v in 0..100 {
-            box_.receive(pixels(v), Instant::now()).unwrap();
+            box_.receive(pixels(v), 0).unwrap();
         }
         assert_eq!(box_.dropped, 99);
         assert_eq!(box_.poll().unwrap().unwrap().bgra, vec![99; 8]);
         assert!(box_.poll().unwrap().is_none());
         let mut oversized = pixels(0);
         oversized.width = u32::MAX;
-        assert!(box_.receive(oversized, Instant::now()).is_err());
+        assert!(box_.receive(oversized, 0).is_err());
         let mut short = pixels(0);
         short.bgra.pop();
-        assert!(box_.receive(short, Instant::now()).is_err());
+        assert!(box_.receive(short, 0).is_err());
     }
     #[test]
     fn take_rejects_frames_already_being_captured() {
-        let started = Instant::now();
-        let take = started + Duration::from_millis(1);
-        let mut mailbox = Mailbox {
-            fresh_since: Some(take),
-            ..Default::default()
-        };
-        mailbox.receive(pixels(7), started).unwrap();
+        let mut mailbox = Mailbox::default();
+        mailbox.take().unwrap();
+        mailbox.receive(pixels(7), 0).unwrap();
         assert!(mailbox.poll().unwrap().is_none());
-        mailbox.receive(pixels(8), take).unwrap();
+        mailbox.receive(pixels(8), 1).unwrap();
         assert_eq!(mailbox.poll().unwrap().unwrap().bgra, vec![8; 8]);
     }
     #[test]
@@ -282,11 +338,11 @@ mod tests {
             }
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        let camera = Camera::spawn(move || {
+        let camera = Camera::spawn(false, move || {
             let closed = Closed(tx);
-            Ok(move || {
+            Ok(move |_| {
                 let _keep = &closed;
-                Ok(Some(pixels(18)))
+                Ok(Sample::Frame(pixels(18)))
             })
         })
         .unwrap();
@@ -300,11 +356,11 @@ mod tests {
     }
     #[test]
     fn failed_capture_discards_stale_preview() {
-        let camera = Camera::spawn(|| {
+        let camera = Camera::spawn(false, || {
             let mut first = true;
-            Ok(move || {
+            Ok(move |_| {
                 if std::mem::take(&mut first) {
-                    Ok(Some(pixels(1)))
+                    Ok(Sample::Frame(pixels(1)))
                 } else {
                     anyhow::bail!("Unplugged")
                 }

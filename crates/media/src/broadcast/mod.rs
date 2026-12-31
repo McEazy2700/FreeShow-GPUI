@@ -12,7 +12,7 @@ use std::{
 #[cfg(any(windows, test))]
 mod abi;
 #[cfg(windows)]
-mod capture;
+pub(crate) mod capture;
 #[cfg(windows)]
 mod loader;
 pub mod receive;
@@ -190,18 +190,32 @@ impl Crop {
             pitch > 0 && src.len() / pitch >= self.height as usize,
             "Short mapped image"
         );
-        unsafe { self.copy_mapped(src.as_ptr(), pitch, dest) }
+        unsafe { self.mapped_rows(src.as_ptr(), pitch, self.copy_into(dest)?) }
+    }
+    fn copy_into(self, dest: &mut [u8]) -> Result<impl FnMut(usize, &[u8]) -> Result<()>> {
+        ensure!(dest.len() == self.len(), "Incomplete capture buffer");
+        let stride = self.width as usize * 4;
+        Ok(move |y: usize, row: &[u8]| {
+            dest[y * stride..(y + 1) * stride].copy_from_slice(row);
+            Ok(())
+        })
     }
     // Safety: src must describe a mapped staging texture with height rows
     // and at least width * 4 initialized bytes at every row start.
-    unsafe fn copy_mapped(self, src: *const u8, pitch: usize, dest: &mut [u8]) -> Result<()> {
+    unsafe fn mapped_rows(
+        self,
+        src: *const u8,
+        pitch: usize,
+        mut consume: impl FnMut(usize, &[u8]) -> Result<()>,
+    ) -> Result<()> {
         let stride = self.width as usize * 4;
         ensure!(
-            !src.is_null() && (stride..=65536).contains(&pitch) && dest.len() == self.len(),
+            !src.is_null() && (stride..=65536).contains(&pitch),
             "Invalid video capture stride"
         );
-        for (y, out) in dest.chunks_exact_mut(stride).enumerate() {
-            out.copy_from_slice(unsafe { std::slice::from_raw_parts(src.add(y * pitch), stride) });
+        for y in 0..self.height as usize {
+            let row = unsafe { std::slice::from_raw_parts(src.add(y * pitch), stride) };
+            consume(y, row)?;
         }
         Ok(())
     }

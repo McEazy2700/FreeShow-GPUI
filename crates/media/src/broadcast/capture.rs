@@ -1,4 +1,4 @@
-//! Windows Graphics Capture is scoped to one audience HWND. Never fall
+//! Windows Graphics Capture is scoped to one HWND. Never fall
 //! back to a desktop copy, including when minimized, covered, or closed.
 use super::Crop;
 use anyhow::{Context, Result, ensure};
@@ -138,7 +138,7 @@ impl Target {
     }
 }
 
-pub(super) struct Apartment;
+pub(crate) struct Apartment;
 impl Apartment {
     pub fn new() -> Result<Self> {
         unsafe {
@@ -155,10 +155,55 @@ impl Drop for Apartment {
     }
 }
 
+// The outbound sender has an additional, process-owned binding and
+// excludes the non-client area. External input never uses these privileges.
 pub(super) struct Capture {
     target: Target,
-    crop: Crop,
     client: [i32; 2],
+    frames: WindowFrames,
+}
+impl Capture {
+    pub fn new(target: Target) -> Result<Self> {
+        let client = target.client()?;
+        let item = window_item(target.window())?;
+        let size = item.Size()?;
+        let crop = target.crop(size)?;
+        let capture = Self {
+            target,
+            client,
+            frames: WindowFrames::start(item, size, crop)?,
+        };
+        capture.check()?;
+        Ok(capture)
+    }
+    pub fn crop(&self) -> Crop {
+        self.frames.crop
+    }
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            self.target.client()? == self.client,
+            "Audience window resized. Confirm the output again."
+        );
+        self.frames.check()
+    }
+    pub fn read(&mut self, dest: &mut [u8]) -> Result<bool> {
+        self.frames.read_rows(self.crop().copy_into(dest)?)
+    }
+}
+
+pub(crate) fn window_item(hwnd: HWND) -> Result<GraphicsCaptureItem> {
+    ensure!(
+        GraphicsCaptureSession::IsSupported()?,
+        "Window capture unavailable"
+    );
+    let interop: IGraphicsCaptureItemInterop = factory::<GraphicsCaptureItem, _>()?;
+    Ok(unsafe { interop.CreateForWindow(hwnd)? })
+}
+
+// Shared D3D11 readback for an already bound item. This owns no raw HWND,
+// so there is no lookup by coordinates, title or foreground window.
+pub(crate) struct WindowFrames {
+    crop: Crop,
     size: SizeInt32,
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
@@ -169,24 +214,44 @@ pub(super) struct Capture {
     context: ID3D11DeviceContext,
     _device: IDirect3DDevice,
 }
-impl Drop for Capture {
+impl Drop for WindowFrames {
     fn drop(&mut self) {
         let _ = self.item.RemoveClosed(self.closed_token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
 }
-impl Capture {
-    pub fn new(target: Target) -> Result<Self> {
-        ensure!(
-            GraphicsCaptureSession::IsSupported()?,
-            "Window capture unavailable"
-        );
-        let client = target.client()?;
-        let interop: IGraphicsCaptureItemInterop = factory::<GraphicsCaptureItem, _>()?;
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(target.window())? };
+impl WindowFrames {
+    pub(crate) fn full(item: GraphicsCaptureItem) -> Result<Self> {
         let size = item.Size()?;
-        let crop = target.crop(size)?;
+        ensure!(
+            (2..=4096).contains(&size.Width) && (2..=2160).contains(&size.Height),
+            "Use a window up to 4096 × 2160 pixels"
+        );
+        let crop = Crop {
+            x: 0,
+            y: 0,
+            width: size.Width as u32,
+            height: size.Height as u32,
+        };
+        Self::start(item, size, crop)
+    }
+    pub(crate) fn dimensions(&self) -> [u32; 2] {
+        [self.crop.width, self.crop.height]
+    }
+    pub(crate) fn discard_preview(&self) -> Result<()> {
+        self.check()?;
+        // Recreate discards every pending frame in the previous pool. Keep the
+        // same session and capture item even if Windows has reused an HWND.
+        self.pool.Recreate(
+            &self._device,
+            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            2,
+            self.size,
+        )?;
+        self.check()
+    }
+    fn start(item: GraphicsCaptureItem, size: SizeInt32, crop: Crop) -> Result<Self> {
         let mut gpu = None;
         let mut context = None;
         unsafe {
@@ -237,8 +302,8 @@ impl Capture {
             size,
         )?;
         let session = pool.CreateCaptureSession(&item)?;
-        // Windows can end just the capture item, even if GPUI still has a
-        // valid output. Never continue broadcasting a stale frame afterward.
+        // Capture can end while the HWND is still valid. Never continue
+        // displaying or broadcasting a stale frame afterward.
         let closed = Arc::new(AtomicBool::new(false));
         let flag = closed.clone();
         let closed_token = item.Closed(
@@ -248,9 +313,7 @@ impl Capture {
             }),
         )?;
         let capture = Self {
-            target,
             crop,
-            client,
             size,
             session,
             pool,
@@ -263,26 +326,36 @@ impl Capture {
         };
         capture.session.SetIsCursorCaptureEnabled(false)?;
         // Exclusion is the default on older versions without this property.
-        let _ = capture.session.SetIncludeSecondaryWindows(false);
+        match capture.session.IncludeSecondaryWindows() {
+            Ok(_) => {
+                capture.session.SetIncludeSecondaryWindows(false)?;
+                ensure!(
+                    !capture.session.IncludeSecondaryWindows()?,
+                    "Secondary window capture must be disabled"
+                );
+            }
+            Err(e) if e.code() == windows::Win32::Foundation::E_NOINTERFACE => {}
+            Err(e) => return Err(e.into()),
+        }
         capture.check()?;
         capture.session.StartCapture()?;
         Ok(capture)
     }
-    pub fn crop(&self) -> Crop {
-        self.crop
-    }
-    pub fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         ensure!(
             !self.closed.load(Ordering::Acquire),
-            "Windows ended audience capture"
+            "Windows ended window capture"
         );
         ensure!(
-            self.target.client()? == self.client && self.item.Size()? == self.size,
-            "Audience window resized. Confirm the output again."
+            self.item.Size()? == self.size,
+            "Window resized. Review the source again."
         );
         Ok(())
     }
-    pub fn read(&mut self, dest: &mut [u8]) -> Result<bool> {
+    pub(crate) fn read_rows(
+        &mut self,
+        consume: impl FnMut(usize, &[u8]) -> Result<()>,
+    ) -> Result<bool> {
         let mut current = None;
         for _ in 0..2 {
             match self.pool.TryGetNextFrame() {
@@ -302,7 +375,7 @@ impl Capture {
         };
         ensure!(
             frame.ContentSize()? == self.size,
-            "Audience frame size changed"
+            "Captured frame size changed"
         );
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
         let source: ID3D11Texture2D = unsafe { access.GetInterface()? };
@@ -315,7 +388,7 @@ impl Capture {
                 && desc.Height == self.size.Height as u32
                 && desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
                 && desc.SampleDesc.Count == 1,
-            "Invalid audience texture"
+            "Invalid capture texture"
         );
         let c = self.crop;
         let area = D3D11_BOX {
@@ -334,7 +407,7 @@ impl Capture {
                 .CopySubresourceRegion(&self.staging, 0, 0, 0, 0, &source, 0, Some(&area));
             self.context
                 .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            let result = c.copy_mapped(mapped.pData.cast(), mapped.RowPitch as usize, dest);
+            let result = c.mapped_rows(mapped.pData.cast(), mapped.RowPitch as usize, consume);
             self.context.Unmap(&self.staging, 0);
             result
         };

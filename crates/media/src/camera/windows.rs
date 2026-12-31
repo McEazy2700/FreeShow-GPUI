@@ -50,6 +50,7 @@ pub(super) fn devices() -> Result<Vec<Device>> {
             continue;
         }
         all.push(Device {
+            window: None,
             name: item.Name()?.to_string(),
             id: item.Id()?.to_string(),
             monitor: None,

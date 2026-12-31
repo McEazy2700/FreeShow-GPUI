@@ -1,4 +1,4 @@
-//! Camera or monitor preview and the presentation use distinct render images. A manual
+//! Video preview and the presentation use distinct render images. A manual
 //! take switches at a fresh frame boundary so an old preview is never aired.
 //! Capture state belongs to the operator window. Nothing is persisted.
 mod ndi;
@@ -18,11 +18,37 @@ enum Mode {
     Pending,
     OnAir,
 }
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    Camera,
+    Monitor,
+    Window,
+}
+impl Kind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Camera => "Live Camera",
+            Self::Monitor => "Screen capture",
+            Self::Window => "Application window",
+        }
+    }
+    fn plural(self) -> &'static str {
+        match self {
+            Self::Camera => "cameras",
+            Self::Monitor => "monitors",
+            Self::Window => "application windows",
+        }
+    }
+}
 #[derive(Debug, Clone, Copy)]
 enum Button {
     Scan,
     #[cfg(windows)]
     ScanMonitors,
+    #[cfg(windows)]
+    ScanWindows,
+    ReviewWindow(usize),
     Cycle,
     Preview,
     ConfirmPreview,
@@ -37,7 +63,7 @@ pub(super) struct Live {
     scan: Option<Receiver<Result<Vec<Device>>>>,
     devices: Vec<Device>,
     selected: usize,
-    monitor: bool,
+    kind: Kind,
     dropped: u64,
     camera: Option<Camera>,
     mode: Mode,
@@ -54,6 +80,12 @@ impl Live {
         self.mode == Mode::OnAir
     }
     pub(super) fn stop(&mut self) {
+        if self.kind == Kind::Window {
+            self.scan = None;
+            self.devices.clear();
+            self.selected = 0;
+            self.kind = Kind::Camera;
+        }
         self.mode = Mode::Idle;
         self.ndi = ndi::Input::default();
         self.dropped = 0;
@@ -62,10 +94,20 @@ impl Live {
         self.resolution.clear();
         self.message.clear();
     }
+    // Do not leave a title list, consent dialog or pending Take armed when
+    // the operator leaves the page or locks the presentation.
+    fn guard_window(&mut self, visible: bool, locked: bool) -> bool {
+        if self.kind == Kind::Window && !self.on_air() && (!visible || locked) {
+            self.stop();
+            true
+        } else {
+            false
+        }
+    }
     pub(super) fn retire(&mut self, w: &Window) {
         self.presented.update(&self.preview, w);
     }
-    fn scan(&mut self, scan: fn() -> Result<Vec<Device>>, monitor: bool) -> Result<()> {
+    fn scan(&mut self, scan: fn() -> Result<Vec<Device>>, kind: Kind) -> Result<()> {
         ensure!(
             self.scan.is_none() && self.mode == Mode::Idle && !self.ndi.visible(),
             "Stop preview before scanning"
@@ -78,7 +120,7 @@ impl Live {
             })?;
         self.devices.clear();
         self.selected = 0;
-        self.monitor = monitor;
+        self.kind = kind;
         self.message.clear();
         self.scan = Some(rx);
         Ok(())
@@ -90,7 +132,7 @@ impl Live {
         match scan.try_recv() {
             Ok(Ok(list)) => {
                 self.devices = list;
-                let label = if self.monitor { "monitors" } else { "cameras" };
+                let label = self.kind.plural();
                 self.message = if self.devices.is_empty() {
                     format!("No {label} found")
                 } else {
@@ -129,12 +171,36 @@ impl Desk {
     fn camera_command(&mut self, b: Button) -> Result<()> {
         let live = &mut self.live;
         match b {
-            Button::Scan => live.scan(camera::devices, false)?,
+            Button::Scan => live.scan(camera::devices, Kind::Camera)?,
             #[cfg(windows)]
-            Button::ScanMonitors => live.scan(camera::monitors, true)?,
+            Button::ScanMonitors => live.scan(camera::monitors, Kind::Monitor)?,
+            #[cfg(windows)]
+            Button::ScanWindows => {
+                ensure!(
+                    self.page == "Camera" && !self.locked,
+                    "Unlock to list application windows"
+                );
+                live.scan(camera::application_windows, Kind::Window)?;
+            }
+            Button::ReviewWindow(index) => {
+                ensure!(
+                    self.page == "Camera"
+                        && !self.locked
+                        && live.kind == Kind::Window
+                        && live.mode == Mode::Idle
+                        && live.scan.is_none()
+                        && index < live.devices.len(),
+                    "Select a window from a recent scan"
+                );
+                live.selected = index;
+                live.mode = Mode::Consent;
+                live.message.clear();
+            }
             Button::Cycle => {
                 ensure!(
-                    live.mode == Mode::Idle && !live.devices.is_empty(),
+                    live.kind != Kind::Window
+                        && live.mode == Mode::Idle
+                        && !live.devices.is_empty(),
                     "Scan before selecting a source"
                 );
                 live.selected = (live.selected + 1) % live.devices.len();
@@ -145,9 +211,11 @@ impl Desk {
                     self.page == "Camera"
                         && live.scan.is_none()
                         && if confirmed {
-                            live.monitor && live.mode == Mode::Consent
+                            live.kind != Kind::Camera
+                                && live.mode == Mode::Consent
+                                && (live.kind != Kind::Window || !self.locked)
                         } else {
-                            live.mode == Mode::Idle
+                            live.kind != Kind::Window && live.mode == Mode::Idle
                         },
                     "Select a video source first"
                 );
@@ -157,10 +225,11 @@ impl Desk {
                     .ok_or_else(|| anyhow::anyhow!("Scan and choose a video source"))?;
                 #[cfg(windows)]
                 ensure!(
-                    device.is_monitor() == live.monitor,
+                    device.is_monitor() == (live.kind == Kind::Monitor)
+                        && device.is_window() == (live.kind == Kind::Window),
                     "Source changed. Scan again."
                 );
-                if live.monitor && !confirmed {
+                if live.kind == Kind::Monitor && !confirmed {
                     live.mode = Mode::Consent;
                     live.message.clear();
                     return Ok(());
@@ -168,6 +237,13 @@ impl Desk {
                 // A failed start cannot leave consent armed for a later attempt.
                 live.mode = Mode::Idle;
                 live.camera = Some(Camera::open(device)?);
+                if live.kind == Kind::Window {
+                    // Drop unrelated window titles as soon as one is chosen.
+                    let chosen = live.devices.swap_remove(live.selected);
+                    live.devices.clear();
+                    live.devices.push(chosen);
+                    live.selected = 0;
+                }
                 live.mode = Mode::Preview;
                 live.message = "Waiting for a video frame…".into();
             }
@@ -176,6 +252,10 @@ impl Desk {
                 ensure!(
                     live.mode == Mode::Preview && live.preview.is_some(),
                     "Wait for a video frame"
+                );
+                ensure!(
+                    live.kind != Kind::Window || live.camera.is_some(),
+                    "The window preview ended"
                 );
                 if let Some(session) = &live.camera {
                     session.discard_preview()?;
@@ -198,6 +278,10 @@ impl Desk {
     // preview does not repaint or publish anything to any other window.
     pub(super) fn poll_live(&mut self, cx: &mut Context<Self>) -> bool {
         self.poll_ndi_scan(cx);
+        if self.live.guard_window(self.page == "Camera", self.locked) {
+            cx.notify();
+            return false;
+        }
         if self.live.scanned() {
             cx.notify();
         }
@@ -234,6 +318,7 @@ impl Desk {
                     self.screen.motion = None;
                 }
                 let network = self.live.ndi.active();
+                let kind = self.live.kind;
                 self.live.stop();
                 self.live.message = e.to_string();
                 let source = if network {
@@ -241,10 +326,8 @@ impl Desk {
                         self.live.ndi.lost();
                     }
                     "NDI input"
-                } else if self.live.monitor {
-                    "Screen capture"
                 } else {
-                    "Camera"
+                    kind.label()
                 };
                 self.status = format!("{source} stopped • {e}");
                 cx.notify();
@@ -306,13 +389,15 @@ impl Desk {
         head.child(
             button(
                 cx,
-                match (self.live.monitor, self.live.on_air()) {
+                match (self.live.kind, self.live.on_air()) {
                     (_, true) if self.live.ndi.active() => "LIVE NDI • Stop",
                     (_, false) if self.live.ndi.active() => "NDI preview • Stop",
-                    (true, true) => "LIVE SCREEN • Stop",
-                    (true, false) => "Screen preview • Stop",
-                    (false, true) => "LIVE CAMERA • Stop",
-                    (false, false) => "Camera preview • Stop",
+                    (Kind::Window, true) => "LIVE WINDOW • Stop",
+                    (Kind::Window, false) => "Window preview • Stop",
+                    (Kind::Monitor, true) => "LIVE SCREEN • Stop",
+                    (Kind::Monitor, false) => "Screen preview • Stop",
+                    (Kind::Camera, true) => "LIVE CAMERA • Stop",
+                    (Kind::Camera, false) => "Camera preview • Stop",
                 },
                 Button::Emergency,
             )
@@ -350,6 +435,8 @@ impl Desk {
         let mut body = col().gap_1();
         if let Some(src) = l.ndi.selected() {
             body = body.child(div().truncate().child(src.name().to_string()));
+        } else if l.kind == Kind::Window {
+            body = body.child("Application window");
         } else if let Some(src) = l.devices.get(l.selected) {
             body = body.child(div().truncate().child(src.name().to_string()));
         }
@@ -382,10 +469,10 @@ impl Desk {
             .devices
             .get(l.selected)
             .map(Device::name)
-            .unwrap_or(if l.monitor {
-                "Choose a monitor"
-            } else {
-                "Choose a camera"
+            .unwrap_or(match l.kind {
+                Kind::Monitor => "Choose a monitor",
+                Kind::Window => "Choose an application window",
+                Kind::Camera => "Choose a camera",
             });
         let state = match l.mode {
             Mode::Idle => "Off",
@@ -395,13 +482,9 @@ impl Desk {
             Mode::OnAir => "Live background",
         };
         let size = (width - 42.)
-            .min((height - if l.monitor { 282. } else { 214. }) * 16. / 9.)
+            .min((height - if l.kind != Kind::Camera { 282. } else { 214. }) * 16. / 9.)
             .clamp(200., 960.);
-        let title = if l.monitor {
-            "Screen capture"
-        } else {
-            "Live Camera"
-        };
+        let title = l.kind.label();
         let mut panel = col()
             .id("camera-panel")
             .size_full()
@@ -434,18 +517,55 @@ impl Desk {
                 Button::Scan,
             ));
             #[cfg(windows)]
-            let scans = scans.child(button(cx, "Scan monitors", Button::ScanMonitors));
+            let scans = scans
+                .child(button(cx, "Scan monitors", Button::ScanMonitors))
+                .when(!self.locked, |d| {
+                    d.child(button(cx, "Scan windows", Button::ScanWindows))
+                });
             let scans = scans.when(cfg!(all(windows, target_arch = "x86_64")), |row| {
                 row.child(ndi::open(cx))
             });
             panel = panel.child(scans);
+        }
+        if l.kind == Kind::Window && l.mode == Mode::Idle {
+            let note = if l.scan.is_some() {
+                "Listing application windows…".to_owned()
+            } else {
+                l.message.clone()
+            };
+            const HELP: &str = "Review a visible application window before opening a private preview. FreeShow, minimized windows and child dialogs are excluded.";
+            panel = panel
+                .child(
+                    row()
+                        .gap_2()
+                        .flex_none()
+                        .child(button(cx, "Cancel", Button::Stop))
+                        .child(note),
+                )
+                .child(div().flex_none().text_sm().child(HELP));
+            for (i, window) in l.devices.iter().enumerate() {
+                panel = panel.child(
+                    row()
+                        .gap_3()
+                        .flex_none()
+                        .child(button(cx, "Review…", Button::ReviewWindow(i)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(window.name().to_owned()),
+                        ),
+                );
+            }
+            return main.child(panel);
         }
         let mut source = row()
             .gap_2()
             .flex_none()
             .child(div().flex_1().min_w_0().truncate().child(name.to_owned()));
         if l.mode == Mode::Idle && l.devices.len() > 1 {
-            let next = if l.monitor {
+            let next = if l.kind == Kind::Monitor {
                 "Next monitor"
             } else {
                 "Next camera"
@@ -454,7 +574,13 @@ impl Desk {
         }
         panel = panel.child(source);
         if l.mode == Mode::Consent {
-            const WARNING: &str = "The entire monitor will be visible, including private windows and notifications. Move FreeShow and the audience output off this monitor to avoid feedback. No audio is captured.";
+            const MONITOR_WARNING: &str = "The entire monitor will be visible, including private windows and notifications. Move FreeShow and the audience output off this monitor to avoid feedback. No audio is captured.";
+            const WINDOW_WARNING: &str = "This captures the whole selected window, including its title and content changes. Use a dedicated window and remove private content. Take live also sends this feed to any active audience broadcast. No audio is captured.";
+            let (warning, confirm) = if l.kind == Kind::Window {
+                (WINDOW_WARNING, "Preview this window")
+            } else {
+                (MONITOR_WARNING, "Preview this monitor")
+            };
             panel = panel.child(
                 col()
                     .gap_2()
@@ -467,16 +593,13 @@ impl Desk {
                             .font_weight(FontWeight::BOLD)
                             .child(format!("Preview {name}?")),
                     )
-                    .child(WARNING)
+                    .child(warning)
                     .child(
                         row()
                             .flex_wrap()
                             .gap_2()
                             .child(button(cx, "Cancel", Button::Stop))
-                            .child(
-                                button(cx, "Preview this monitor", Button::ConfirmPreview)
-                                    .bg(rgb(0x9c2542)),
-                            ),
+                            .child(button(cx, confirm, Button::ConfirmPreview).bg(rgb(0x9c2542))),
                     ),
             );
         }
@@ -497,15 +620,17 @@ impl Desk {
                 "Scanning…"
             } else if l.running() {
                 "Starting preview…"
-            } else if l.monitor {
+            } else if l.kind == Kind::Monitor {
                 "Screen capture off"
+            } else if l.kind == Kind::Window {
+                "Window capture off"
             } else {
                 "Camera off"
             })
         };
         let mut actions = row().gap_2().flex_wrap().flex_none();
         if l.mode == Mode::Idle && !l.devices.is_empty() {
-            let start = if l.monitor {
+            let start = if l.kind == Kind::Monitor {
                 "Preview monitor…"
             } else {
                 "Start preview"
@@ -517,15 +642,21 @@ impl Desk {
                 .child(button(cx, "Take live", Button::Take).bg(crate::theme::chrome(0xc60876)));
         }
         if l.running() {
-            let stop = if l.monitor {
-                "Stop screen capture"
-            } else {
-                "Stop camera"
+            let stop = match l.kind {
+                Kind::Window => "Stop window capture",
+                Kind::Monitor => "Stop screen capture",
+                Kind::Camera => "Stop camera",
             };
             actions = actions.child(button(cx, stop, Button::Stop).bg(rgb(0x9c2542)));
             if self.locked && !l.on_air() {
                 actions = actions.child("Output locked");
             }
+        }
+        if l.kind == Kind::Window {
+            panel =
+                panel.child(div().flex_none().text_color(rgb(0xffcb78)).child(
+                    "Minimizing, resizing, closing or changing the window title ends capture.",
+                ));
         }
         panel = panel.child(view).child(actions);
         if !l.message.is_empty() {
@@ -550,9 +681,18 @@ impl Desk {
         self.handle(Page("Camera"), w, cx);
         assert!(!self.live.running() && self.live.camera.is_none());
         assert!(self.camera_command(Button::Take).is_err());
+        // A synthetic preview with no bound window can never be taken.
+        self.live.kind = Kind::Window;
+        assert!(self.camera_command(Button::ReviewWindow(0)).is_err());
+        assert!(self.camera_command(Button::Preview).is_err());
+        self.live.mode = Mode::Preview;
+        assert!(!self.camera_frame(pixels(6)).unwrap());
+        assert!(self.camera_command(Button::Take).is_err());
+        assert!(self.screen.motion.is_none());
+        self.camera_command(Button::Stop).unwrap();
         // The monitor warning is not a capture session. It cannot feed
         // preview pixels, go live, or stay armed when leaving this page.
-        self.live.monitor = true;
+        self.live.kind = Kind::Monitor;
         assert!(self.camera_command(Button::ConfirmPreview).is_err());
         self.live.mode = Mode::Consent;
         assert!(!self.live.running());
@@ -586,9 +726,46 @@ impl Desk {
         assert!(self.camera_frame(pixels(55)).unwrap());
         self.camera_command(Button::Emergency).unwrap();
         assert!(!self.live.running() && self.screen.motion.is_none());
-        self.live.monitor = false;
+        self.live.kind = Kind::Camera;
         self.live.mode = Mode::Preview;
         assert!(!self.poll_live(cx));
         assert!(!self.live.running());
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::{Kind, Live, Mode};
+    #[test]
+    fn private_window_selection_is_abandoned_but_lock_preserves_an_active_output() {
+        for mode in [Mode::Idle, Mode::Consent, Mode::Preview, Mode::Pending] {
+            let mut live = Live {
+                mode,
+                kind: Kind::Window,
+                selected: 3,
+                message: "private selection".into(),
+                ..Default::default()
+            };
+            assert!(!live.guard_window(true, false));
+            assert!(live.guard_window(true, true));
+            assert_eq!(live.kind, Kind::Camera);
+            assert!(live.message.is_empty() && live.selected == 0 && !live.running());
+        }
+        let mut live = Live {
+            mode: Mode::Pending,
+            kind: Kind::Window,
+            ..Default::default()
+        };
+        assert!(live.guard_window(false, false));
+        let mut air = Live {
+            mode: Mode::OnAir,
+            kind: Kind::Window,
+            ..Default::default()
+        };
+        assert!(!air.guard_window(false, true));
+        assert!(air.on_air());
+        air.stop();
+        assert!(!air.running());
+        assert_eq!(air.kind, Kind::Camera);
     }
 }

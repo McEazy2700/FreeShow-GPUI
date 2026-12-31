@@ -92,7 +92,7 @@ impl Desk {
             (State::Closed | State::List | State::Lost, Action::Open) => {
                 l.devices.clear();
                 l.selected = 0;
-                l.monitor = false;
+                l.kind = Kind::Camera;
                 *n = Input {
                     state: State::Consent,
                     ..Default::default()

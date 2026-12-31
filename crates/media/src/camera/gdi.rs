@@ -111,6 +111,7 @@ pub(crate) fn devices() -> Result<Vec<Device>> {
             ""
         };
         devices.push(Device {
+            window: None,
             name: format!("{name} • {width} × {height}{primary}"),
             id: String::new(),
             monitor: Some(target),
