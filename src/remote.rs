@@ -12,6 +12,9 @@ use std::{
 };
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
+    First,
+    Last,
+    Text,
     Next,
     Previous,
     Clear,
@@ -19,7 +22,7 @@ pub enum Action {
 pub struct Remote {
     pub url: String,
     pub rx: Receiver<Action>,
-    state: Arc<RwLock<String>>,
+    state: Arc<RwLock<(bool, String)>>,
     _stop: mpsc::Sender<()>,
 }
 impl Remote {
@@ -42,7 +45,7 @@ impl Remote {
         server.set_nonblocking(true)?;
         let (tx, rx) = mpsc::sync_channel(8);
         let (stop, stop_rx) = mpsc::channel();
-        let state = Arc::new(RwLock::new("{}".to_owned()));
+        let state = Arc::new(RwLock::new((false, "{}".to_owned())));
         let snapshot = state.clone();
         std::thread::spawn(move || {
             while matches!(
@@ -62,18 +65,24 @@ impl Remote {
         })
     }
     pub fn publish(&self, s: &Screen, locked: bool) {
-        let snapshot = serde_json::json!({"current":s.current.as_ref().map(|c|&c.text),"next":s.next.as_ref().map(|c|&c.text),"locked":locked,"timer":s.clock()});
+        let snapshot = serde_json::json!({"current":s.current.as_ref().map(|c|&c.text),"next":s.next.as_ref().map(|c|&c.text),"locked":locked,"timer":s.clock(),"text_hidden":s.hide_text,"group":s.current.as_ref().map(|c|&c.group)});
         if let Ok(mut value) = self.state.write() {
-            *value = snapshot.to_string();
+            // On a lock boundary discard pending presses while the request
+            // worker cannot enqueue new ones. They must not fire at unlock.
+            if locked || value.0 {
+                for _ in self.rx.try_iter() {}
+            }
+            *value = (locked, snapshot.to_string());
         }
     }
 }
 fn respond(
     mut client: TcpStream,
     key: &str,
-    snapshot: &RwLock<String>,
+    snapshot: &RwLock<(bool, String)>,
     tx: &SyncSender<Action>,
 ) -> std::io::Result<()> {
+    client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_millis(600)))?;
     client.set_write_timeout(Some(Duration::from_millis(600)))?;
     // Wait for a complete HTTP header even if TCP splits a request.
@@ -103,17 +112,30 @@ fn respond(
         .trim_start_matches('/')
         .split('/');
     let mut status = "200 OK";
-    let data = match (parts.next(), method, parts.next()) {
-        (Some(k), "GET", Some("state")) if k == key => {
-            snapshot.read().map(|s| s.clone()).unwrap_or_default()
+    let data = match (parts.next(), method, parts.next(), parts.next()) {
+        (Some(k), "GET", Some("state"), None) if k == key => {
+            snapshot.read().map(|s| s.1.clone()).unwrap_or_default()
         }
-        (Some(k), "POST", Some(command @ ("next" | "previous" | "clear"))) if k == key => {
+        (
+            Some(k),
+            "POST",
+            Some(command @ ("first" | "last" | "text" | "next" | "previous" | "clear")),
+            None,
+        ) if k == key => {
             let action = match command {
+                "first" => Action::First,
+                "last" => Action::Last,
+                "text" => Action::Text,
                 "next" => Action::Next,
                 "previous" => Action::Previous,
                 _ => Action::Clear,
             };
-            if tx.try_send(action).is_err() {
+            let state = snapshot
+                .read()
+                .map_err(|_| std::io::Error::other("Remote unavailable"))?;
+            if state.0 {
+                status = "423 Locked";
+            } else if tx.try_send(action).is_err() {
                 status = "429 Too Many Requests";
             }
             "{}".to_owned()
@@ -132,6 +154,35 @@ fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_header_and_lock_boundary_cannot_replay_commands() {
+        let server = Remote::bind("127.0.0.1".parse().unwrap()).unwrap();
+        let (host, key) = server
+            .url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        for locked in [false, true] {
+            server.publish(&Screen::default(), locked);
+            let mut stream = TcpStream::connect(host).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(stream, "POST /{key}/text HTTP/1.1\r\n").unwrap();
+            std::thread::sleep(Duration::from_millis(75));
+            write!(stream, "Host: {host}\r\n\r\n").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with(if locked {
+                "HTTP/1.1 423"
+            } else {
+                "HTTP/1.1 200"
+            }));
+        }
+        server.publish(&Screen::default(), false);
+        assert!(server.rx.try_recv().is_err());
+    }
     #[test]
     fn remote_requires_session_key_and_post() {
         let server = Remote::bind("127.0.0.1".parse().unwrap()).unwrap();

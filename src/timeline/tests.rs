@@ -144,6 +144,7 @@ impl crate::Desk {
         use crate::Cmd::*;
         assert!(crate::operator::DATA.get().is_some());
         self.handle(Page("Timeline"), w, cx);
+        self.timecode_check(w, cx);
         self.handle(Take(0), w, cx);
         self.timeline_button(Button::Record, w, cx).unwrap();
         self.timeline.origin = Some((std::time::Instant::now(), 1000));

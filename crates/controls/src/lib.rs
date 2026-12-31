@@ -1,6 +1,8 @@
 //! Native control surfaces. No open devices or network listeners until selected
 //! by the operator. The presentation application owns all action dispatch.
 mod midi;
+// Dedicated timecode ports use the same MIDI backend.
+pub use midir;
 mod osc;
 
 pub use midi::{Device, Input, Kind, Midi, Output, discover};

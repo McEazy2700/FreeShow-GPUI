@@ -715,12 +715,16 @@ impl Desk {
                             if d.locked || d.page == "Edit" {
                                 continue;
                             }
+                            d.macros.interrupt();
+                            d.cancel_timeline(cx);
                             match action {
+                                remote::Action::First => d.step(-99, cx),
+                                remote::Action::Last => d.step(99, cx),
+                                remote::Action::Text => d.screen.hide_text = !d.screen.hide_text,
                                 remote::Action::Previous => d.step(-1, cx),
                                 remote::Action::Next => d.step(1, cx),
                                 remote::Action::Clear => {
                                     d.macros.disarm();
-                                    d.cancel_timeline(cx);
                                     d.stop_motion(cx);
                                     d.screen = Screen::default();
                                     d.advance_on_end = false;
@@ -851,6 +855,7 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.close_hidden_timecode(cx);
         self.macro_guard();
         if self.page != "Themes" {
             self.themes.end_preview();

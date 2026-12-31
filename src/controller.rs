@@ -25,6 +25,9 @@ struct State {
     next: Option<String>,
     timer: String,
     locked: bool,
+    #[serde(default)]
+    text_hidden: bool,
+    group: Option<String>,
 }
 
 struct Endpoint {
@@ -62,6 +65,9 @@ impl Endpoint {
         stream.set_write_timeout(Some(timeout))?;
         let (method, path) = match action {
             None => ("GET", "state"),
+            Some(Action::First) => ("POST", "first"),
+            Some(Action::Last) => ("POST", "last"),
+            Some(Action::Text) => ("POST", "text"),
             Some(Action::Next) => ("POST", "next"),
             Some(Action::Previous) => ("POST", "previous"),
             Some(Action::Clear) => ("POST", "clear"),
@@ -252,13 +258,16 @@ impl Render for Controller {
         col().size_full().p_4().gap_3().bg(rgb(0x181820)).text_color(rgb(0xffffff)).track_focus(&self.focus)
             .on_key_down(cx.listener(|d,e:&KeyDownEvent,w,cx|{
                 if !d.focus.is_focused(w){return;}
-                match e.keystroke.key.as_str(){"right"|"space"=>d.send(Action::Next,cx),"left"=>d.send(Action::Previous,cx),"f1"=>d.send(Action::Clear,cx),_=>{}}
+                match e.keystroke.key.as_str(){
+                    "home"=>d.send(Action::First,cx),"end"=>d.send(Action::Last,cx),"b"=>d.send(Action::Text,cx),"right"|"space"=>d.send(Action::Next,cx),"left"=>d.send(Action::Previous,cx),"f1"=>d.send(Action::Clear,cx),_=>{}}
             }))
             .child(top)
             .when(!self.status.is_empty(),|x|x.child(self.status.clone()))
             .child(col().id("remote.text").overflow_y_scroll().flex_1().gap_4().justify_center()
                 .child(div().text_size(px(25.)).line_height(px(32.)).child(live.and_then(|s|s.current.clone()).unwrap_or_else(||if connected{"".into()}else{"On the presenting computer, start the LAN remote in Functions and copy its address.".into()})))
                 .when_some(live.and_then(|s|s.next.clone()), |d,s|d.child(div().text_color(rgb(0xbcbccd)).child(format!("Next   {s}")))))
+            .when_some(live.and_then(|s|s.group.clone()),|d,group|d.child(div().text_color(rgb(0xfa59ae)).truncate().child(group)))
+            .child(row().gap_2().justify_between().children([("First",Action::First),(if live.is_some_and(|s|s.text_hidden){"Show text"}else{"Hide text"},Action::Text),("Last",Action::Last)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
             .child(row().gap_2().justify_between().children([("Previous",Action::Previous),("Clear",Action::Clear),("Next",Action::Next)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
     }
 }
@@ -277,7 +286,14 @@ mod tests {
         let snapshot = host.state().unwrap();
         assert_eq!(snapshot.current.unwrap(), s.current.as_ref().unwrap().text);
         assert_eq!(snapshot.next.unwrap(), s.next.as_ref().unwrap().text);
-        for action in [Action::Previous, Action::Next, Action::Clear] {
+        for action in [
+            Action::Previous,
+            Action::Next,
+            Action::First,
+            Action::Text,
+            Action::Last,
+            Action::Clear,
+        ] {
             host.request(Some(action)).unwrap();
             assert_eq!(server.rx.try_recv(), Ok(action));
         }

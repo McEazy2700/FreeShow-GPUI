@@ -5,6 +5,8 @@ use freeshow_media::Control as MediaControl;
 mod panel;
 mod sequence;
 mod style;
+#[path = "../timecode/mod.rs"]
+mod timecode;
 use sequence::{Operation, Plan, Scope, actions, at, clock, parse};
 #[cfg(test)]
 mod tests;
@@ -27,6 +29,7 @@ enum Button {
     Fill,
 }
 pub(super) struct Sequencer {
+    timecode: timecode::Bridge,
     scope: Scope,
     time: Field,
     target: Field,
@@ -45,6 +48,7 @@ pub(super) struct Sequencer {
 impl Sequencer {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
+            timecode: timecode::Bridge::new(w, cx),
             scope: Scope::Show,
             time: field("00:00:00;00", "Time", 1, w, cx),
             target: field("1", "Number", 1, w, cx),
@@ -62,6 +66,9 @@ impl Sequencer {
         }
     }
     fn elapsed(&self) -> u64 {
+        if self.timecode.receiving() {
+            return self.pos;
+        }
         self.origin.map_or(self.pos, |(at, pos)| {
             pos.saturating_add(at.elapsed().as_millis() as u64)
                 .min(sequence::MAX)
@@ -140,6 +147,11 @@ impl Desk {
         t.plan = None;
         t.pos = 0;
         t.recording = false;
+        t.timecode.close();
+        self.stop_timeline_media(cx);
+    }
+    fn stop_timeline_media(&mut self, cx: &mut Context<Self>) {
+        let t = &mut self.timeline;
         if t.handles[0] {
             self.player.0 = None;
         }
@@ -224,6 +236,11 @@ impl Desk {
             self.timeline.set_time(0, w, cx);
             return Ok(());
         }
+        ensure!(
+            !self.timeline.timecode.armed()
+                || matches!(b, Button::Play) && !self.timeline.timecode.receiving(),
+            "Disarm external timecode first"
+        );
         if let Button::Step(delta) = b {
             ensure!(
                 self.timeline.origin.is_none() || self.timeline.recording,
@@ -242,6 +259,7 @@ impl Desk {
                 self.timeline.origin = None;
                 self.timeline.recording = false;
                 self.timeline.set_time(self.timeline.pos, w, cx);
+                self.timeline.timecode.send(None)?;
                 self.timeline_media(true)?;
                 return Ok(());
             }
@@ -282,30 +300,7 @@ impl Desk {
             }
             self.screen.advance = None;
             self.advance_on_end = false;
-            if !self.timeline.task {
-                self.timeline.task = true;
-                cx.spawn_in(w, async move |this, cx| {
-                    loop {
-                        Timer::after(Duration::from_millis(16)).await;
-                        if !this
-                            .update_in(cx, |d, w, cx| {
-                                if let Err(e) = d.timeline_tick(w, cx) {
-                                    d.cancel_timeline(cx);
-                                    d.status = e.to_string();
-                                    d.sync(cx);
-                                }
-                                let running = d.timeline.origin.is_some();
-                                d.timeline.task = running;
-                                running
-                            })
-                            .unwrap_or(false)
-                        {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-            }
+            self.start_timeline_task(w, cx);
             return self.timeline_tick(w, cx);
         }
         ensure!(self.timeline.origin.is_none(), "Pause the timeline to edit");
@@ -387,6 +382,33 @@ impl Desk {
         }
         Ok(())
     }
+    fn start_timeline_task(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.timeline.task {
+            self.timeline.task = true;
+            cx.spawn_in(w, async move |this, cx| {
+                loop {
+                    Timer::after(Duration::from_millis(16)).await;
+                    if !this
+                        .update_in(cx, |d, w, cx| {
+                            if let Err(e) = d.timeline_tick(w, cx) {
+                                d.cancel_timeline(cx);
+                                d.status = e.to_string();
+                                d.sync(cx);
+                            }
+                            let running =
+                                d.timeline.origin.is_some() || d.timeline.timecode.receiving();
+                            d.timeline.task = running;
+                            running
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
     fn timeline_media(&self, pause: bool) -> Result<()> {
         let audio = self.player.0.as_ref();
         let video = self.decoder.as_ref().map(|d| &d.0);
@@ -400,14 +422,16 @@ impl Desk {
         Ok(())
     }
     fn timeline_tick(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        if self.timeline.origin.is_none() {
-            return Ok(());
-        }
         if self.locked || self.page != "Timeline" {
             self.cancel_timeline(cx);
             return Ok(());
         }
+        self.receive_timecode(w, cx)?;
+        if self.timeline.origin.is_none() {
+            return Ok(());
+        }
         let now = self.timeline.elapsed();
+        self.timeline.timecode.send(Some(now))?;
         self.timeline.pos = now;
         if self.timeline.recording {
             if now >= sequence::MAX {
@@ -453,13 +477,17 @@ impl Desk {
                 repaint = true;
             }
         }
-        if now >= plan.end && !self.timeline.handles.contains(&true) {
+        if !self.timeline.timecode.receiving()
+            && now >= plan.end
+            && !self.timeline.handles.contains(&true)
+        {
             if plan.looping {
                 self.timeline.origin = Some((Instant::now(), 0));
                 self.timeline.pos = 0;
                 plan.cursor = 0;
                 self.timeline.plan = Some(plan);
             } else {
+                self.timeline.timecode.send(None)?;
                 self.timeline.origin = None;
                 self.timeline.pos = 0;
                 self.timeline.set_time(0, w, cx);

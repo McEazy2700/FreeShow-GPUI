@@ -9,6 +9,8 @@ Open **Functions → Timeline**. Choose a project, show or slide timeline. Edits
 - In **Slide**, enter an item number and a pixel value. Add two or more keyframes at different times for left, top, width, height or font size. Play interpolates between these values using the stored Bézier handles or the default ease-in-out curve. Playback changes the live snapshot only.
 - **Pause** preserves the current position. **Stop** rewinds and stops media started by the timeline. A manual take, output lock, clear-all, or leaving the timeline interrupts playback. **Loop** repeats after the final event and any playing media finish.
 
-Only supported commands are compiled. External programs, scripts, MIDI timecode, layered audio mixing, animation of arbitrary CSS properties and editing custom Bézier handles are outside this implementation. Unknown event data remains in the document. Test imported timelines in rehearsal before live playback.
+[Project timecode](../timecode/README.md) supports MIDI input and output.
+
+Only supported commands are compiled. External programs, scripts, layered audio mixing, animation of arbitrary CSS properties and editing custom Bézier handles are outside this implementation. Unknown event data remains in the document. Test imported timelines in rehearsal before live playback.
 
 Run `cargo test timeline::` for model and rendering-state tests. The desktop operator scenario additionally exercises recording, pause and resume, timed playback, undo and lock behavior.

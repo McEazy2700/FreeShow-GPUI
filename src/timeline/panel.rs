@@ -87,24 +87,28 @@ impl Desk {
                 .child(title),
         );
         let mut transport = strip()
-            .child(button(
-                cx,
-                if t.recording {
-                    "Finish"
-                } else if playing {
-                    "Pause"
-                } else {
-                    "Play"
-                },
-                Button::Play,
-            ))
+            .when(!t.timecode.receiving(), |d| {
+                d.child(button(
+                    cx,
+                    if t.recording {
+                        "Finish"
+                    } else if playing {
+                        "Pause"
+                    } else {
+                        "Play"
+                    },
+                    Button::Play,
+                ))
+            })
             .child(button(cx, "Stop", Button::Stop))
-            .child(
-                button(cx, "Loop", Button::Loop).when(data["loop"] == true, |d| {
-                    d.bg(crate::theme::chrome(ACCENT))
-                        .text_color(crate::theme::accent_text())
-                }),
-            )
+            .when(!t.timecode.armed(), |d| {
+                d.child(
+                    button(cx, "Loop", Button::Loop).when(data["loop"] == true, |d| {
+                        d.bg(crate::theme::chrome(ACCENT))
+                            .text_color(crate::theme::accent_text())
+                    }),
+                )
+            })
             .child(
                 div()
                     .px_2()
@@ -140,6 +144,10 @@ impl Desk {
             .text_sm()
             .child(head)
             .child(transport);
+        let main = t.timecode.banner(main, cx);
+        if scope == Scope::Project && (t.timecode.armed() || !playing && t.plan.is_none()) {
+            body = t.timecode.controls(body, cx);
+        }
         let tracks: &[&str] = match scope {
             Scope::Show => &["slide", "action", "audio", "video"],
             Scope::Project => &["show", "action", "audio"],
@@ -255,6 +263,11 @@ impl Desk {
                     .child(div().w(px(86.)).child(track))
                     .child(lane),
             );
+        }
+        if t.timecode.armed() {
+            return main.child(body.child(label(
+                "Disarm timecode to edit. Stop disconnects the device.",
+            )));
         }
         if playing {
             return main.child(body.child(label(if t.recording {
