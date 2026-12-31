@@ -165,7 +165,7 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        use Action::*;
+        use self::Action::*;
         ensure!(self.page == "Edit", "Open the editor first");
         let e = &self.editor;
         match action {
