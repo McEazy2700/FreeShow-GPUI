@@ -87,6 +87,7 @@ fn operator_windows() {
                                     d.controls_check(w, cx);
                                     d.timeline_check(w, cx);
                                     d.camera_check(w, cx);
+                                    d.playlists_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {
@@ -228,7 +229,8 @@ fn operator_windows() {
                                     d.handle(Section(true), w, cx);
                                     assert_eq!(d.project().section(0), None);
                                 }
-                                60 => {
+                                60..=63 => d.exercise_displays(step - 60, w, cx),
+                                64 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -238,7 +240,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 60 {
+                if step == 64 {
                     break;
                 }
                 if advance {

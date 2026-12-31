@@ -9,11 +9,12 @@ pub(super) struct Backend {
     sink: Option<AppSink>,
 }
 impl Backend {
-    pub fn open(uri: &str, video: bool) -> Result<Self> {
+    pub fn open(uri: &str, video: bool, volume: u8) -> Result<Self> {
         gst::init()?;
         let player = gst::ElementFactory::make("playbin")
             .property("uri", uri)
             .property("mute", video)
+            .property("volume", volume as f64 / 100.)
             .build()?;
         let sink = if video {
             let caps = gst::Caps::builder("video/x-raw")

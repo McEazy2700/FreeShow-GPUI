@@ -53,7 +53,7 @@ pub(super) struct Backend {
 }
 
 impl Backend {
-    pub fn open(uri: &str, video: bool) -> Result<Self> {
+    pub fn open(uri: &str, video: bool, volume: u8) -> Result<Self> {
         // A dedicated worker is created for each session. Only successful
         // initialization is balanced by the guard, after the COM handles drop.
         unsafe {
@@ -64,6 +64,7 @@ impl Backend {
         let player = MediaPlayer::new()?;
         let session = player.PlaybackSession()?;
         player.SetAutoPlay(false)?;
+        player.SetVolume(volume as f64 / 100.)?;
         player.SetIsLoopingEnabled(video)?;
         player.SetIsMuted(video)?;
         if video {

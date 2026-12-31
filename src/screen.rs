@@ -2,7 +2,7 @@ use super::*;
 use crate::transition::{Pose, Take as Change};
 use std::time::Instant;
 
-// The preview and two output windows share a drawing. Appending a point
+// The preview and all output windows share a drawing. Appending a point
 // copies only the active stroke, never the completed point buffers.
 type Stroke = (u32, Arc<Vec<(f32, f32)>>);
 #[derive(Clone, Default)]
@@ -418,15 +418,30 @@ fn items(c: &Cue, w: f32, hide_text: bool, hide_bg: bool, fonts: &WindowTextSyst
             .w(px(width))
             .h(px(height))
             .overflow_hidden();
+        let container = if let Some(panel) = &layer.panel {
+            panel.draw(container, scale)
+        } else {
+            container
+        };
         if let Some(path) = &layer.image {
             if !hide_bg {
                 view = view.child(
-                    container.child(img(path.clone()).size_full().object_fit(ObjectFit::Contain)),
+                    container.child(img(path.clone()).size_full().object_fit(layer.fit.mode())),
                 );
             }
             continue;
         }
-        if hide_text || layer.text.is_empty() {
+        if hide_text {
+            continue;
+        }
+        if let Some(item) = &layer.widget {
+            view = view.child(item.render(layer, container, w));
+            continue;
+        }
+        if layer.text.is_empty() {
+            if layer.panel.is_some() {
+                view = view.child(container);
+            }
             continue;
         }
         let (size, rich) = layer.rich.label(layer, fonts);

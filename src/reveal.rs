@@ -62,7 +62,7 @@ impl Reveal {
         }
         snapshot.text = layers
             .iter()
-            .filter(|l| l.image.is_none())
+            .filter(|l| l.editable && l.image.is_none())
             .map(|l| l.text.as_str())
             .collect::<Vec<_>>()
             .join("\n")

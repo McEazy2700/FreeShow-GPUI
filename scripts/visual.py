@@ -83,6 +83,10 @@ def fixture():
         "blank":[],
         "art":[dict(src=str(ROOT/"assets/night.jpg"),type="media",style="left:70px;top:95px;width:790px;height:880px;"),
                item("PANEL TWO",box=(900,80,955,930))],
+        "widgets":[dict(type="qr_code",qr_code={"text":"FreeShow native rehearsal"},style="left:130px;top:140px;width:800px;height:800px;"),
+                   dict(type="clock",clock={"type":"custom","customFormat":"[CLOCK] HH:mm"},style="left:950px;top:350px;width:900px;height:300px;color:#ffffff;font-size:95px;")],
+        "panel":[dict(type="text",style="left:120px;top:650px;width:1680px;height:300px;background-color:#2455a7;border:12px solid #43f9ac;border-radius:40px;box-shadow:4px 12px 20px #000a;"),
+                 item("SPEAKER",size=110,box=(155,700,1610,200))],
         "dynamic":[item("{show_name}\nPAGE {slide_number} OF {layout_slides}\n{meta_speaker?PENDING}",size=104)],
         "reveal":[item("OUTLINE",box=(30,100,1860,220)),
                   dict(item("MORNING\nEVENING",box=(30,350,1860,620)),lineReveal=True)],
@@ -163,6 +167,20 @@ def run(binary,private):
                 check(white>70,name+" has no readable text")
             if name in ("art","image"):
                 check(len(set(pixels))>1200,name+" missing media")
+            if name=="widgets":
+                import shutil
+                if shutil.which("zbarimg"):
+                    qr=subprocess.check_output(["zbarimg","--quiet","--raw",str(OUT/"widgets.png")],text=True).strip()
+                else:
+                    import zxingcpp
+                    code=zxingcpp.read_barcode(img)
+                    qr=code.text if code else ""
+                check(qr=="FreeShow native rehearsal","QR could not be scanned")
+            if name=="panel":
+                blue=sum(abs(r-36)<6 and abs(g-85)<6 and abs(b-167)<6 for r,g,b in pixels)
+                edge=sum(g>220 and 35<r<110 and 130<b<205 for r,g,b in pixels)
+                check(blue>img.width*img.height*.14 and edge>img.width,"Panel fill or border missing")
+                check(max(abs(a-b) for a,b in zip(img.getpixel((img.width//2,img.height//4)),(16,24,39)))<=2,"Panel escaped its bounds")
             if name=="reveal":
                 for key,step in [("Right","first"),("Right","both"),("Left","back"),("Right","again")]:
                     send(key)
@@ -186,13 +204,20 @@ def run(binary,private):
             process.terminate()
             process.wait(timeout=8)
     expected_pages={
-        "dynamic":["VISUAL","CHECKS","PAGE","PENDING"],
+        "panel":["SPEAKER"],"dynamic":["VISUAL","CHECKS","PAGE","PENDING"],
         "reveal":["OUTLINE"],"reveal-first":["OUTLINE","MORNING"],
         "reveal-both":["MORNING","EVENING"],"reveal-back":["MORNING"],
         "reveal-again":["MORNING","EVENING"],
         "intro":["CONFERENCE","WELCOME"],"reading":["FINISH"],"lines":["FIRST","LAST"],"lower":["JORDAN","SPEAKER"],"mixed":["ALPHA","BETA"]}
     for name,expected in expected_pages.items():
-        result=subprocess.run(["tesseract",str(OUT/(name+".png")),"stdout","--psm","6"],capture_output=True,text=True,check=True)
+        if name=="panel":
+            # Tesseract treats the outlined lower third as a graphic. Read the
+            # interior separately while checking its geometry in the pixel test.
+            img=Image.open(OUT/"panel.png")
+            img.crop((img.width//4,int(.635*img.height),3*img.width//4,int(.862*img.height))).convert("L").point(lambda p: 0 if p>=190 else 255).save(OUT/"panel-label.png")
+            result=subprocess.run(["tesseract",str(OUT/"panel-label.png"),"stdout","--psm","7"],capture_output=True,text=True,check=True)
+        else:
+            result=subprocess.run(["tesseract",str(OUT/(name+".png")),"stdout","--psm","6"],capture_output=True,text=True,check=True)
         text=result.stdout.upper()
         check(all(v in text for v in expected),name+" missing OCR content: "+repr(text))
         check("PRIVATE" not in text,"Notes on audience screen")
@@ -212,6 +237,12 @@ def run(binary,private):
             Image.open(OUT/"stage-reading.png").crop((0,50,800,297)).save(buf,format="PNG")
             current=subprocess.run(["tesseract","stdin","stdout","--psm","6"],input=buf.getvalue(),capture_output=True,check=True).stdout.decode().upper()
             check("FINISH" in current and "LONG" in current,"Reading missing from stage current area: "+current)
+    from io import BytesIO
+    buf=BytesIO()
+    clock=Image.open(OUT/"widgets.png")
+    clock.crop((clock.width//2,clock.height//4,clock.width,3*clock.height//4)).save(buf,format="PNG")
+    label=subprocess.run(["tesseract","stdin","stdout","--psm","7"],input=buf.getvalue(),capture_output=True,check=True).stdout.decode().upper()
+    check("CLOCK" in label and any(ch.isdigit() for ch in label),"Custom clock text missing: "+label)
     (OUT/"results.json").write_text(json.dumps({"cases":list(tests),"failures":failures},indent=2))
     print(json.dumps(failures))
     return len(failures)

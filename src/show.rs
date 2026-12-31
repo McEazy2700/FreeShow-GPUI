@@ -52,6 +52,10 @@ pub fn group_color(group: &str) -> u32 {
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
+    pub widget: Option<Arc<crate::widget::Widget>>,
+    pub editable: bool,
+    pub panel: Option<Arc<crate::decoration::Panel>>,
+    pub fit: crate::decoration::Fit,
     pub click_reveal: bool,
     pub line_reveal: bool,
     pub rich: crate::rich::Rich,
@@ -105,6 +109,11 @@ impl Layer {
             bound("height", 904., 1080.).max(1.),
         ];
         let mut layer = Self {
+            widget: crate::widget::Widget::read(source),
+            editable: source["lines"].is_array()
+                && !matches!(string(&source["type"]), "clock" | "qr_code"),
+            panel: crate::decoration::Panel::read(box_style, bounds),
+            fit: crate::decoration::Fit::read(source),
             click_reveal: source["clickReveal"] == true,
             line_reveal: source["lineReveal"] == true,
             rich: Default::default(),
@@ -298,15 +307,24 @@ impl Show {
                     let layers: Vec<_> = array(&slide["items"])
                         .iter()
                         .enumerate()
-                        .filter(|(_, it)| it["lines"].is_array() || it["src"].is_string())
+                        .filter(|(_, it)| {
+                            it["lines"].is_array()
+                                || it["src"].is_string()
+                                || it["style"].is_string()
+                                || matches!(string(&it["type"]), "clock" | "qr_code")
+                        })
                         .filter_map(|(j, it)| {
                             let l = Layer::read(j, it);
-                            (l.image.is_some() || it["lines"].is_array()).then_some(l)
+                            (l.image.is_some()
+                                || l.panel.is_some()
+                                || l.editable
+                                || l.widget.is_some())
+                            .then_some(l)
                         })
                         .collect();
                     let text = layers
                         .iter()
-                        .filter(|l| l.image.is_none())
+                        .filter(|l| l.editable && l.image.is_none())
                         .map(|l| l.text.as_str())
                         .collect::<Vec<_>>()
                         .join("\n");

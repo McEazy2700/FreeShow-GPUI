@@ -1,7 +1,10 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod actions;
+mod audio;
 mod controller;
 mod controls;
+mod decoration;
+mod displays;
 mod dynamic;
 mod formatting;
 mod library;
@@ -27,6 +30,7 @@ mod transition;
 mod ui;
 mod video;
 mod views;
+mod widget;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -221,6 +225,8 @@ enum Cmd {
     Apply,
     BoxAt(usize),
     AddBox,
+    Widget(&'static str),
+    RemoveWidget(usize),
     RemoveBox,
     Position(&'static str),
     TransitionEdit(bool, &'static str),
@@ -243,7 +249,7 @@ enum Cmd {
     StyleTemplate(templates::Action),
     Pen(u32),
     Erase,
-    Display(usize),
+    Outputs(displays::Action),
     Dismiss,
     Quit,
 }
@@ -284,7 +290,7 @@ impl Editor {
         let style = c
             .layers
             .iter()
-            .filter(|l| l.image.is_none())
+            .filter(|l| l.editable && l.image.is_none())
             .nth(which)
             .cloned()
             .unwrap_or_else(|| {
@@ -393,6 +399,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    audio: audio::Library,
     live: live::Live,
     timeline: timeline::Sequencer,
     designer: stage::Designer,
@@ -413,14 +420,15 @@ struct Desk {
     rows: views::Rows,
     prefs: views::Preferences,
     screen: Screen,
-    outputs: [Option<WindowHandle<Output>>; 2],
-    display: usize,
+    outputs: Vec<Option<WindowHandle<Output>>>,
+    displays: displays::Manager,
     locked: bool,
     cycle: bool,
     pen: u32,
     editor: Editor,
     query: Field,
     overlay: Field,
+    code: Field,
     minutes: Field,
     project_title: Field,
     date: Field,
@@ -459,7 +467,9 @@ impl Desk {
         screen.advance = None;
         let prefs = views::Preferences::read();
         let rows = views::Rows::new(init, prefs.mode, project.cols);
+        let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            audio: audio::Library::new(w, cx),
             live: live::Live::default(),
             timeline: timeline::Sequencer::new(w, cx),
             designer: stage::Designer::new(),
@@ -472,8 +482,8 @@ impl Desk {
             focus,
             status,
             screen,
-            outputs: [None, None],
-            display: 0,
+            outputs: vec![None; displays.count()],
+            displays,
             locked: false,
             cycle: false,
             pen: 0xff305c,
@@ -485,6 +495,7 @@ impl Desk {
             menu: "",
             grid: UniformListScrollHandle::new(),
             query: field("", "Search…", 1, w, cx),
+            code: field("", "QR text or link", 1, w, cx),
             overlay: field("", "Message", 1, w, cx),
             minutes: field("5", "Minutes", 1, w, cx),
             project_title: field(&project.name, "Project", 1, w, cx),
@@ -508,14 +519,6 @@ impl Desk {
             remote: None,
         };
         d.refresh_values(true);
-        d.display = cx
-            .displays()
-            .iter()
-            .position(|disp| Some(disp.id()) != w.display(cx).map(|x| x.id()))
-            .unwrap_or(0);
-        if let Some(index) = d.prefs.display.filter(|i| *i < cx.displays().len()) {
-            d.display = index;
-        }
         cx.spawn(async move |this, cx| {
             let mut last_tick = Instant::now();
             let mut interval = 120;
@@ -524,12 +527,14 @@ impl Desk {
                 if this
                     .update(cx, |d, cx| {
                         let mut repaint = false;
+                        d.tick_audio(cx);
                         let mut frame_ready = d.poll_live(cx);
-                        interval = if d.decoder.is_some() || d.live.running() {
-                            20
-                        } else {
-                            120
-                        };
+                        interval =
+                            if d.decoder.is_some() || d.live.running() || d.player.1.running() {
+                                20
+                            } else {
+                                120
+                            };
                         if let Some(decoder) = &d.decoder {
                             match decoder.poll() {
                                 Ok(Some(frame)) => {
@@ -548,11 +553,11 @@ impl Desk {
                         if let Some(player) = &d.player.0 {
                             if let Err(err) = player.poll() {
                                 d.status = err.to_string();
-                                d.player.stop();
+                                d.player.0 = None;
                                 repaint = true;
                             } else if player.status().ended {
                                 ended = true;
-                                d.player.stop();
+                                d.player.0 = None;
                                 repaint = true;
                             }
                         }
@@ -587,6 +592,7 @@ impl Desk {
                         }
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
+                            repaint |= d.poll_displays(cx);
                             repaint |= d.tick_plan(cx);
                             repaint |= d.refresh_values(false);
                             if let Some(err) = d.writer.error()
@@ -598,30 +604,18 @@ impl Desk {
                             repaint |= (d.drawer == "Audio" && d.player.0.is_some())
                                 || (d.drawer == "Media" && d.decoder.is_some())
                                 || d.screen.timer.is_some()
+                                || d.screen.current.as_ref().is_some_and(|c| {
+                                    c.layers
+                                        .iter()
+                                        .any(|l| l.widget.as_ref().is_some_and(|w| w.ticking()))
+                                })
                                 || d.page == "Stage"
                                 || d.outputs[1].is_some();
                         }
                         if repaint {
                             d.sync(cx);
                         } else if frame_ready {
-                            // Only layouts with a visible audience frame need video updates.
-                            let count = if d.outputs[1].is_some() && d.designer.has_output() {
-                                2
-                            } else {
-                                1
-                            };
-                            for output in &mut d.outputs[..count] {
-                                if let Some(handle) = output
-                                    && handle
-                                        .update(cx, |o, _, cx| {
-                                            o.scene.motion = d.screen.motion.clone();
-                                            cx.notify();
-                                        })
-                                        .is_err()
-                                {
-                                    *output = None;
-                                }
-                            }
+                            d.display_video(cx);
                             cx.notify();
                         }
                     })
@@ -708,26 +702,7 @@ impl Desk {
         if let Some(remote) = &self.remote {
             remote.publish(&self.screen, self.locked || self.page == "Edit");
         }
-        let mut stage_snapshot = if self.outputs[1].is_some() {
-            self.stage_snapshot()
-        } else {
-            None
-        };
-        for out in &mut self.outputs {
-            if let Some(handle) = out
-                && handle
-                    .update(cx, |o, _, cx| {
-                        o.scene = self.screen.clone();
-                        if o.stage {
-                            o.snapshot = stage_snapshot.take();
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-            {
-                *out = None;
-            }
-        }
+        self.sync_displays(cx);
         cx.notify();
     }
     fn take(&mut self, n: usize, cx: &mut Context<Self>) {
@@ -852,53 +827,6 @@ impl Desk {
             }
         }
     }
-    fn window(&mut self, stage: bool, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        let snapshot = if stage { self.stage_snapshot() } else { None };
-        let slot = &mut self.outputs[stage as usize];
-        if let Some(old) = slot.take()
-            && old.update(cx, |_, win, _| win.remove_window()).is_ok()
-        {
-            return Ok(());
-        }
-        let displays = cx.displays();
-        let external = displays
-            .get(self.display)
-            .filter(|d| Some(d.id()) != w.display(cx).map(|x| x.id()) && !stage);
-        let bounds = if let Some(d) = external {
-            WindowBounds::Fullscreen(d.bounds())
-        } else {
-            WindowBounds::Windowed(Bounds::centered(None, size(px(800.), px(450.)), cx))
-        };
-        let scene = self.screen.clone();
-        *slot = Some(cx.open_window(
-            WindowOptions {
-                window_bounds: Some(bounds),
-                display_id: external.map(|d| d.id()),
-                focus: false,
-                ..Default::default()
-            },
-            move |win, cx| {
-                win.set_window_title(if stage {
-                    "FreeShow • Stage"
-                } else {
-                    "FreeShow • Output"
-                });
-                cx.new(|cx| {
-                    let focus = cx.focus_handle();
-                    win.focus(&focus);
-                    Output {
-                        snapshot,
-                        presented: Default::default(),
-                        scene,
-                        stage,
-                        focus,
-                    }
-                })
-            },
-        )?);
-        w.activate_window();
-        Ok(())
-    }
     fn handle(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {
         self.status.clear();
         w.focus(&self.focus);
@@ -912,6 +840,8 @@ impl Desk {
             && matches!(
                 cmd,
                 BoxAt(_)
+                    | Widget(_)
+                    | RemoveWidget(_)
                     | AddBox
                     | Page(_)
                     | Plan(
@@ -1100,13 +1030,11 @@ impl Desk {
             },
             Lock => self.locked = !self.locked,
             Loop => self.cycle = !self.cycle,
-            ToggleOutput(stage) => self.window(stage, w, cx)?,
-            Fullscreen => w.toggle_fullscreen(),
-            Display(i) => {
-                self.display = i;
-                self.prefs.display = Some(i);
-                self.prefs.save()?;
+            ToggleOutput(stage) => {
+                self.display_action(displays::Action::Toggle(stage as usize), w, cx)?
             }
+            Fullscreen => w.toggle_fullscreen(),
+            Outputs(a) => self.display_action(a, w, cx)?,
             ViewMode(mode) => {
                 self.prefs.mode = mode;
                 self.reveal();
@@ -1301,8 +1229,49 @@ impl Desk {
                     );
                 }
                 match cmd {
+                    Widget(kind) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        let item = if kind == "qr_code" {
+                            let text = value(&self.code, cx);
+                            ensure!(
+                                !text.trim().is_empty() && text.len() <= 2953,
+                                "Enter QR text up to 2953 bytes"
+                            );
+                            json!({"id":id(),"type":"qr_code","style":"left:1320px;top:500px;width:500px;height:500px;","qr_code":{"text":text,"color":"#000000","background":"#ffffff"}})
+                        } else {
+                            let style = if kind == "analog" {
+                                "left:1480px;top:50px;width:390px;height:390px;color:#ffffff;"
+                            } else {
+                                "left:1290px;top:40px;width:580px;height:160px;color:#ffffff;font-size:94px;"
+                            };
+                            json!({"id":id(),"type":"clock","clock":{"type":kind,"dateFormat":"none","seconds":true,"showTime":true},"style":style})
+                        };
+                        ensure!(
+                            widget::Widget::read(&item).is_some(),
+                            "Item cannot be rendered"
+                        );
+                        items.push(item);
+                    }
+                    RemoveWidget(k) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        ensure!(
+                            items
+                                .get(k)
+                                .is_some_and(|v| matches!(string(&v["type"]), "clock" | "qr_code")),
+                            "Select a QR code or clock"
+                        );
+                        items.remove(k);
+                    }
                     AddBox => {
-                        selected_box = c.layers.iter().filter(|l| l.image.is_none()).count();
+                        selected_box = c
+                            .layers
+                            .iter()
+                            .filter(|l| l.editable && l.image.is_none())
+                            .count();
                         let mut layer = Layer::blank(
                             s.data["slides"][&c.id]["items"]
                                 .as_array()
@@ -1324,7 +1293,7 @@ impl Desk {
                         selected_box = c
                             .layers
                             .iter()
-                            .filter(|l| l.image.is_none())
+                            .filter(|l| l.editable && l.image.is_none())
                             .position(|l| l.item == self.editor.style.item)
                             .unwrap_or(0);
                         self.editor.commit(&mut s, cx)?;

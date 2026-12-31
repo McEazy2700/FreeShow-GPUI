@@ -597,6 +597,31 @@ impl Desk {
                     .child(row().children(
                         ["Top", "Center", "Bottom"].map(|p| button(cx, "", p, Position(p)).px_1()),
                     ))
+                    .child(title("Clock and QR code"))
+                    .child(
+                        row()
+                            .child(button(cx, "", "Digital", Widget("digital")))
+                            .child(button(cx, "", "Analog", Widget("analog"))),
+                    )
+                    .child(input(&self.code))
+                    .child(button(cx, "add", "QR code", Widget("qr_code")))
+                    .children(
+                        self.cue()
+                            .layers
+                            .iter()
+                            .filter(|l| l.widget.is_some())
+                            .map(|l| {
+                                let label = if matches!(
+                                    l.widget.as_deref(),
+                                    Some(widget::Widget::Code { .. })
+                                ) {
+                                    "Remove QR code"
+                                } else {
+                                    "Remove clock"
+                                };
+                                button(cx, "delete", label, RemoveWidget(l.item))
+                            }),
+                    )
                     .child(title("Reveal"))
                     .child(
                         row()
@@ -772,6 +797,7 @@ impl Desk {
             "Stage" => self.stage_panel(main, width, height, cx),
             "Draw" => self.draw_panel(main, width, height, cx),
             "Controls" => self.controls_panel(main, cx),
+            "Playlists" => self.playlists_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Settings" => self.settings_panel(main, cx),
@@ -808,7 +834,7 @@ impl Desk {
                 e.cue
                     .layers
                     .iter()
-                    .filter(|l| l.image.is_none())
+                    .filter(|l| l.editable && l.image.is_none())
                     .enumerate()
                     .map(|(n, l)| {
                         button(cx, "", format!("Text {}", n + 1), BoxAt(n))
@@ -893,9 +919,20 @@ impl Desk {
             )
     }
     fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
-        main.p_6().gap_2().child(button(cx, "settings", "MIDI and OSC", Page("Controls"))).child(title("Output display")).children(cx.displays().into_iter().enumerate().map(|(i,d)|{
-                let b=d.bounds();button(cx,"display",format!("Display {}    {} × {}",i+1,f32::from(b.size.width),f32::from(b.size.height)),Display(i)).justify_start().when(i==self.display,|v|v.bg(rgb(LIGHT)))
-            })).child("Reopen the output to use a different display. Double-click the output or press F11 to toggle full screen.").child(title("Project")).child(button(cx,"folder","Open project",Open("Project"))).child(button(cx,"save","Save project as…",Save(true))).child(button(cx,"back","Return to show",Page("Show")))
+        let list = col()
+            .id("settings-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .gap_2()
+            .p_3()
+            .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
+            .child(title("Output displays"))
+            .child(self.display_settings(cx))
+            .child(title("Project"))
+            .child(button(cx, "folder", "Open project", Open("Project")))
+            .child(button(cx, "save", "Save project as…", Save(true)))
+            .child(button(cx, "back", "Return to show", Page("Show")));
+        main.child(list)
     }
     fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Left / Right    Previous / next slide     •     Space    Advance").child("Home / End    First / last slide     •     B    Toggle text").child("Ctrl+O    Output window     •     L    Lock     •     F1    Clear all").child("Ctrl+I    Import     •     Ctrl+N    New show     •     Ctrl+S    Save").child("Ctrl+Z / Ctrl+Y    Undo / redo     •     F11    Full screen").child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show")))
@@ -1058,6 +1095,7 @@ impl Desk {
             "Audio" => {
                 controls = controls
                     .child(button(cx, "import", "Add audio", Open("Audio")))
+                    .child(button(cx, "audio", "Playlists", Page("Playlists")))
                     .child(button(cx, "stop", "Stop", Clear("Audio")));
                 if let Some(a) = &self.player.0 {
                     controls = controls.child(self.transport(false, a.status(), cx));

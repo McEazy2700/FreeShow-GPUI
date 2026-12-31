@@ -141,7 +141,7 @@ impl Desk {
         t.pos = 0;
         t.recording = false;
         if t.handles[0] {
-            self.player.stop();
+            self.player.0 = None;
         }
         let video = t.handles[1];
         t.handles = [false; 2];
@@ -445,7 +445,7 @@ impl Desk {
                 || now == sequence::MAX
             {
                 if n == 0 {
-                    self.player.stop();
+                    self.player.0 = None;
                 } else {
                     self.stop_motion(cx);
                 }

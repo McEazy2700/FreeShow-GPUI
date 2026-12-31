@@ -2,10 +2,14 @@ use super::*;
 use std::path::Path;
 
 #[derive(Default)]
-pub struct Player(pub Option<freeshow_media::Player>);
+pub struct Player(
+    pub Option<freeshow_media::Player>,
+    pub(crate) crate::audio::Mixer,
+);
 impl Player {
     pub fn stop(&mut self) {
         self.0 = None;
+        self.1.stop_all();
     }
     pub fn play(&mut self, p: &Path) -> Result<()> {
         ensure!(

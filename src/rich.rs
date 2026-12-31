@@ -1,6 +1,6 @@
 //! Keep inline font attributes in UTF-8 byte runs as expected by GPUI. Fitting
 //! uses the same text shaper as drawing and is cached at slide design resolution.
-use crate::show::{Layer, color, css, string};
+use crate::show::{Layer, css, string};
 use gpui::{
     FontStyle, FontWeight, Hsla, StrikethroughStyle, StyledText, TextRun, UnderlineStyle,
     WindowTextSystem, font, px, rgb,
@@ -14,16 +14,9 @@ pub struct Rich {
     size: Arc<OnceLock<f32>>,
 }
 fn ink(style: &str, default: u32) -> Hsla {
-    let s = style.trim();
-    if let Some(value) = s.strip_prefix("rgb(").and_then(|v| v.strip_suffix(')')) {
-        let mut channels = value.split(',').map(|s| s.trim().parse::<u8>());
-        if let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) =
-            (channels.next(), channels.next(), channels.next())
-        {
-            return rgb(u32::from_be_bytes([0, r, g, b])).into();
-        }
-    }
-    rgb(color(s, default)).into()
+    crate::decoration::paint(style)
+        .unwrap_or_else(|| rgb(default))
+        .into()
 }
 fn run(l: &Layer, style: &str, len: usize) -> TextRun {
     let family = css(style, "font-family")
@@ -167,7 +160,12 @@ impl Rich {
     pub fn label(&self, l: &Layer, fonts: &WindowTextSystem) -> (f32, StyledText) {
         let value: gpui::SharedString = l.text.clone().into();
         let size = *self.size.get_or_init(|| {
-            let [_, _, width, height] = l.bounds;
+            let [_, _, mut width, mut height] = l.bounds;
+            if let Some(panel) = &l.panel {
+                let [t, r, b, left] = panel.padding;
+                width = (width - left - r).max(1.);
+                height = (height - t - b).max(1.);
+            }
             let fits = |pt: f32| {
                 let Ok(lines) = fonts.shape_text(
                     value.clone(),

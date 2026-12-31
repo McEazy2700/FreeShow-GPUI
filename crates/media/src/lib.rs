@@ -52,6 +52,14 @@ pub struct Player {
 }
 impl Player {
     pub fn open(path: &Path, video: bool) -> Result<Self> {
+        Self::open_at(path, video, 100, false)
+    }
+    /// Start at the requested gain before the first sample is audible.
+    pub fn open_audio(path: &Path, volume: u8) -> Result<Self> {
+        ensure!(volume <= 100, "Maximum volume is 100%");
+        Self::open_at(path, false, volume, true)
+    }
+    fn open_at(path: &Path, video: bool, volume: u8, precise: bool) -> Result<Self> {
         ensure!(path.is_file(), "Media file missing");
         let uri = url::Url::from_file_path(path.canonicalize()?)
             .map_err(|_| anyhow::anyhow!("Unsupported media path"))?;
@@ -60,7 +68,7 @@ impl Player {
             paused: false,
             muted: video,
             repeat: video,
-            volume: 100,
+            volume,
             ..Status::default()
         };
         let shared = Arc::new(Mutex::new(Shared {
@@ -73,7 +81,7 @@ impl Player {
             .name("freeshow-media".into())
             .spawn(move || {
                 let run = || -> Result<()> {
-                    let mut backend = platform::Backend::open(uri.as_str(), video)?;
+                    let mut backend = platform::Backend::open(uri.as_str(), video, volume)?;
                     let mut state = status;
                     let start = Instant::now();
                     let mut received = false;
@@ -99,9 +107,9 @@ impl Player {
                             }
                         }
                         let frame = backend.tick(&mut state)?;
-                        if last_position
-                            .is_none_or(|i: Instant| i.elapsed() >= Duration::from_millis(200))
-                        {
+                        if last_position.is_none_or(|i: Instant| {
+                            i.elapsed() >= Duration::from_millis(if precise { 16 } else { 200 })
+                        }) {
                             backend.position(&mut state);
                             last_position = Some(Instant::now());
                         }
@@ -120,6 +128,8 @@ impl Player {
                         }
                         wake = Duration::from_millis(if video && !state.paused && !state.ended {
                             8
+                        } else if precise && !state.paused && !state.ended {
+                            20
                         } else {
                             80
                         });
