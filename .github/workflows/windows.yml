@@ -164,6 +164,21 @@ jobs:
             Write-Host "::warning::Application capture unverified. $result"
             "Application capture unverified. $result" >> $env:GITHUB_STEP_SUMMARY
           }
+      - name: Verify native Windows video transport
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-media --lib platform::ci::winrt_motion -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath motion.log
+          if ($LASTEXITCODE) {
+            Get-Content motion.log | Select-Object -Last 20 | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object {
+              Write-Host "::error::$($_.Substring(0, [Math]::Min(240,$_.Length)))"
+            }
+            exit 1
+          }
+          if (@(Select-String -Path motion.log -Pattern '^FREESHOW_MEDIA_TEST=PASS$').Count -ne 1) {
+            throw 'Missing or ambiguous native playback result'
+          }
+          Write-Host "::notice::WinRT pause, seeking, loop wrap, frame colors and completion verified"
   visual:
     name: Render and inspect audience and stage windows
     runs-on: ubuntu-24.04
