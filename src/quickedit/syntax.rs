@@ -400,6 +400,20 @@ pub(super) fn parse(raw: &str, new: bool) -> Result<Document> {
             <= MAX_PAGES,
         "Too many repeated slides"
     );
+    let lines = doc
+        .groups
+        .iter()
+        .zip(&repeats)
+        .map(|(g, n)| {
+            g.pages
+                .iter()
+                .flat_map(|p| &p.boxes)
+                .map(|b| b.raw.split('\n').count())
+                .sum::<usize>()
+                * n
+        })
+        .sum::<usize>();
+    ensure!(lines <= 60_000, "Too many lines after expanding repeats");
     doc.groups = doc
         .groups
         .into_iter()

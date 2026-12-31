@@ -237,3 +237,28 @@ impl Desk {
         }
     }
 }
+
+#[test]
+fn translation_edit_updates_only_the_selected_text_box() {
+    let s = fixture();
+    let mut doc = Document::existing(&s).unwrap();
+    let text = doc.project_box(2).encode().unwrap();
+    assert!(!text.contains("Bienvenue"));
+    assert!(text.contains("[#0]"));
+    let edited = syntax::parse(&text.replace("Overview", "Plan"), false).unwrap();
+    doc.update_box(2, edited).unwrap();
+    let updated = review(Some(&s), s.name(), &doc.encode().unwrap()).unwrap();
+    assert_eq!(
+        encode(&updated.show),
+        encode(&s).replace("Overview", "Plan")
+    );
+}
+#[test]
+fn catches_style_expansion_before_allocating_repeated_styles() {
+    let mut s = Show::new("Large style", &[("Intro", "Details")]);
+    let key = &s.cues[0].id;
+    s.data["slides"][key]["items"][0]["lines"][0]["text"][0]["style"] =
+        json!(" ".repeat(128 * 1024));
+    let raw = format!("[Intro]\nDetails{}", "\nMore".repeat(500));
+    assert!(review(Some(&s), s.name(), &raw).is_err());
+}

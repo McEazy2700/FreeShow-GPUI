@@ -103,7 +103,7 @@ fn new_item(index: usize, count: usize, base: Option<&V>) -> V {
     }
     t
 }
-fn patch(t: &mut V, b: &Textbox) -> Result<()> {
+fn patch(t: &mut V, b: &Textbox, budget: &mut usize) -> Result<()> {
     let mut layer = Layer::read(0, t);
     let old = chords::encode(&layer.text, layer.chords.as_deref());
     if old != b.raw {
@@ -111,6 +111,18 @@ fn patch(t: &mut V, b: &Textbox) -> Result<()> {
         layer.text = text;
         if t["lines"].as_array().is_some_and(Vec::is_empty) {
             t["lines"] = json!([{"text":[{"value":"","style":"font-size:92px;"}]}]);
+        }
+        // Imported styles may be much larger than the text itself. Bound
+        // style expansion before applying it to newly inserted lines.
+        let lines = t["lines"].as_array().context("Missing text box lines")?;
+        let extra = layer.text.split('\n').count().saturating_sub(lines.len());
+        if extra > 0 {
+            let width = lines
+                .iter()
+                .map(|line| string(&line["text"][0]["style"]).len())
+                .max()
+                .unwrap_or_default();
+            charge(budget, extra.saturating_mul(width))?;
         }
         crate::formatting::update(t, &layer, false);
         chords::apply(t, &sheet)?;
@@ -126,7 +138,21 @@ fn patch(t: &mut V, b: &Textbox) -> Result<()> {
     }
     Ok(())
 }
-fn page_data(slide: &mut V, page: &Page, group: Option<&str>, base: Option<&V>) -> Result<()> {
+fn charge(budget: &mut usize, bytes: usize) -> Result<()> {
+    *budget = budget.saturating_add(bytes);
+    ensure!(
+        *budget <= 48 * 1024 * 1024,
+        "Quick edit would copy over 48 MiB of slide data"
+    );
+    Ok(())
+}
+fn page_data(
+    slide: &mut V,
+    page: &Page,
+    group: Option<&str>,
+    base: Option<&V>,
+    budget: &mut usize,
+) -> Result<()> {
     if let Some(name) = group
         && slide["group"].as_str() != Some(name)
     {
@@ -155,14 +181,15 @@ fn page_data(slide: &mut V, page: &Page, group: Option<&str>, base: Option<&V>) 
         .as_array_mut()
         .context("Invalid slide items")?;
     for (index, &i) in old.iter().enumerate() {
-        patch(&mut items[i], &page.boxes[index])?;
+        patch(&mut items[i], &page.boxes[index], budget)?;
     }
     // FreeShow numbers boxes from front to back. Insert at the back so
     // retained boxes and non-text items never swap z-order.
     for (i, b) in page.boxes.iter().enumerate().skip(old.len()) {
         let source = base.and_then(|s| indices(s).get(i).map(|&idx| &s["items"][idx]));
         let mut item = new_item(i, page.boxes.len(), source);
-        patch(&mut item, b)?;
+        charge(budget, serde_json::to_vec(&item)?.len())?;
+        patch(&mut item, b, budget)?;
         items.insert(0, item);
     }
     Ok(())
@@ -242,11 +269,7 @@ impl Build<'_> {
             let source = index.map(|n| &ids[n]);
             let mut data = if let Some(key) = source {
                 let original = &self.source[key];
-                self.cloned += serde_json::to_vec(original)?.len();
-                ensure!(
-                    self.cloned <= 48 * 1024 * 1024,
-                    "Quick edit would copy over 48 MiB of slide data"
-                );
+                charge(&mut self.cloned, serde_json::to_vec(original)?.len())?;
                 original.clone()
             } else {
                 fresh(&group.label)
@@ -261,6 +284,7 @@ impl Build<'_> {
                     parent
                         .filter(|_| source.is_none())
                         .map(|key| &self.source[key]),
+                    &mut self.cloned,
                 )?;
             }
             if i == 0 {
