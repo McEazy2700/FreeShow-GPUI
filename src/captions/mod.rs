@@ -6,6 +6,8 @@ mod item;
 mod tests;
 mod track;
 mod view;
+#[cfg(test)]
+mod winrt;
 
 use crate::{Desk, Field, field, widget::Widget};
 pub(crate) use edit::{Change, apply};
@@ -42,6 +44,16 @@ struct Clock<'a> {
     identity: &'a Arc<()>,
     ms: u64,
     visible: bool,
+}
+impl<'a> Clock<'a> {
+    fn from_decoder(d: &'a crate::video::Decoder, visible: bool) -> Option<Self> {
+        let status = d.0.status();
+        (!status.ended).then_some(Self {
+            identity: &d.1,
+            ms: status.position_ms,
+            visible,
+        })
+    }
 }
 impl Feed {
     // None ends a session. An empty Display is an inter-cue gap.
@@ -142,14 +154,9 @@ impl Desk {
         }
         let was_timed = panel.timed();
         let clock = if was_timed {
-            self.decoder.as_ref().and_then(|d| {
-                let s = d.0.status();
-                (!s.ended).then_some(Clock {
-                    identity: &d.1,
-                    ms: s.position_ms,
-                    visible: !self.screen.hide_bg,
-                })
-            })
+            self.decoder
+                .as_ref()
+                .and_then(|d| Clock::from_decoder(d, !self.screen.hide_bg))
         } else {
             None
         };

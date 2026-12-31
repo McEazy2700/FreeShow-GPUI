@@ -75,3 +75,29 @@ Start, survives a pause beyond the cue duration, follows forward and
 backward seeks, and stops on a replacement video. It then loads WebVTT,
 seeks to two later cues, resumes and checks that a cue extending past the
 end is removed both at end of playback and on replay.
+
+### WinRT and GStreamer transport
+
+The ignored test below runs without a window or external services.
+It uses the production video decoder and the subtitle clock on Windows
+(WinRT and D3D11) and Linux (GStreamer). The repository's H.264 fixture
+has no audio track. The test also checks that playback stays muted.
+
+```sh
+cargo test --locked --release -p freeshow-gpui --bin freeshow-gpui captions::winrt::native_subtitle_transport -- --ignored --exact --nocapture --test-threads=1
+```
+
+A successful run prints `FREESHOW_SUBTITLES_TEST=PASS`. Require this marker
+and a successful exit in CI to catch a missing test. Install a native H.264
+decoder and MP4 demuxer on Linux. Windows requires Media Foundation and
+D3D11 hardware or WARP. Unavailable codecs or absent decoded frames fail
+the test, so it does not silently pass on unsupported runners.
+
+The test pauses the native video past two cue boundaries, checks
+forward and backward seeks against decoded color patches and SRT text,
+then opens the same file again at the same position. The old feed must
+reject the new decoder even while the old identity is still alive.
+After explicitly arming WebVTT, playback moves into the next cue and
+then stops. The final cue extends beyond the fixture and must clear at
+native end of stream. The Xvfb test above covers rendered program pixels
+and the file picker response separately.
