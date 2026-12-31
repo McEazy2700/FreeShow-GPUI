@@ -567,18 +567,8 @@ struct Desk {
 }
 impl Desk {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let path = home().join("session.json");
         locale::init();
-        let mut status = String::new();
-        let project = if path.exists() {
-            Project::read(&path).unwrap_or_else(|e| {
-                status = format!("Could not load session: {e}");
-                let _ = std::fs::copy(&path, home().join(format!("recovery-{}.json", id())));
-                Project::example()
-            })
-        } else {
-            Project::example()
-        };
+        let (project, writer, status) = session::Writer::open(&home());
         let show = 1.min(project.shows.len() - 1);
         let init = &project.shows[show];
         let editor = Editor::new(init, &init.cues[0], w, cx);
@@ -640,7 +630,7 @@ impl Desk {
             scripture: Default::default(),
             templates: Default::default(),
             player: Player::default(),
-            writer: session::Writer::new(path),
+            writer,
             presented: Default::default(),
             decoder: None,
             linked_motion: None,

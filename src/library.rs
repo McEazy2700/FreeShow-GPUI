@@ -170,7 +170,7 @@ impl Desk {
     }
     pub fn archive_session(&self) -> Result<()> {
         self.writer.flush()?;
-        let current = home().join("session.json");
+        let current = self.writer.path();
         if current.is_file() {
             let folder = home().join("projects");
             std::fs::create_dir_all(&folder)?;
@@ -180,7 +180,7 @@ impl Desk {
                 &id()[..6]
             ));
             // The writer replaces its file atomically, so an existing snapshot is immutable.
-            if std::fs::hard_link(&current, &dest).is_err() {
+            if std::fs::hard_link(current, &dest).is_err() {
                 std::fs::copy(current, dest)?;
             }
         }
