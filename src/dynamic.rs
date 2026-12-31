@@ -23,6 +23,7 @@ pub struct Source {
     project_name: String,
     context: Option<Arc<fields::ProjectInfo>>,
     metadata: Option<Arc<V>>,
+    variable_data: Option<Arc<V>>,
     ticking: bool,
     current_dynamic: bool,
     next_dynamic: bool,
@@ -69,6 +70,7 @@ fn needs_context(text: &str) -> bool {
         "{show_name_next",
         "{$",
         "{variable_",
+        "{#var:",
     ]
     .iter()
     .any(|k| text.contains(k))
@@ -86,6 +88,7 @@ fn ticking(text: &str) -> bool {
         "{stage_output",
         "{$",
         "{variable_",
+        "{#var:",
     ]
     .iter()
     .any(|k| text.contains(k))
@@ -119,6 +122,7 @@ impl Source {
                 .any(|s| needs_context(s))
                 .then(|| Arc::new(fields::ProjectInfo::new(p, i))),
             metadata: p.interchange_data.clone(),
+            variable_data: p.interchange_data.clone(),
             ticking: texts.iter().any(|s| ticking(s)),
             current_dynamic,
             next_dynamic,
@@ -216,6 +220,11 @@ impl Resolver<'_> {
             self.left -= 1;
             let raw = &text[at + 1..pos];
             let mut token = Token::parse(raw);
+            if raw.starts_with("#var:") {
+                token.key = raw;
+                token.offset = 0;
+                token.slot = 0;
+            }
             if token.key.starts_with('$') || token.key.starts_with("variable_") {
                 let full = raw.split(['?', '|']).next().unwrap_or("");
                 if full != token.key && self.exact_variable(full) {
@@ -280,6 +289,32 @@ impl Resolver<'_> {
     }
 }
 impl Desk {
+    pub(crate) fn sync_variable_source(&mut self) {
+        let Some(source) = &self.screen.dynamic else {
+            return;
+        };
+        let current = &self.selection.project.interchange_data;
+        if source.variable_data.as_ref().map(Arc::as_ptr) == current.as_ref().map(Arc::as_ptr) {
+            return;
+        }
+        let shows = &self.selection.project.shows;
+        if !shows
+            .get(source.project_index)
+            .is_some_and(|s| s.key == source.show.key)
+            && !shows.iter().any(|s| s.key == source.show.key)
+        {
+            return;
+        }
+        let changed = source
+            .variable_data
+            .as_deref()
+            .map(|m| &m["manifest"]["variables"])
+            != current.as_deref().map(|m| &m["manifest"]["variables"]);
+        Arc::make_mut(self.screen.dynamic.as_mut().unwrap()).variable_data = current.clone();
+        if changed {
+            self.refresh_values(false);
+        }
+    }
     pub fn refresh_values(&mut self, first: bool) -> bool {
         if first {
             self.screen.dynamic = Source::new(

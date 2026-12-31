@@ -7,7 +7,7 @@ fn id(key: &str) -> &str {
 }
 
 fn find<'a>(source: &'a Source, name: &str) -> Option<&'a V> {
-    let v = &source.metadata.as_ref()?["manifest"]["variables"];
+    let v = &source.variable_data.as_ref()?["manifest"]["variables"];
     v.as_object()?
         .values()
         .find(|v| normalized(string(&v["name"])) == name)
@@ -34,6 +34,14 @@ impl Resolver<'_> {
     }
     pub(super) fn variable(&mut self, t: &Token<'_>) -> Option<String> {
         let key = t.key;
+        if let Some(link) = key.strip_prefix("#var:") {
+            let data = self.source.variable_data.as_deref().unwrap_or(&V::Null);
+            let v = &data["manifest"]["variables"][link];
+            if v.is_null() {
+                return Some(String::new());
+            }
+            return self.variable_value(v, t, key, "");
+        }
         if let Some(name) = key.strip_prefix("variable_set_") {
             return Some(
                 find(self.source, name)
@@ -73,6 +81,9 @@ impl Resolver<'_> {
         let Some(v) = exact.or_else(|| find(self.source, base)) else {
             return Some(String::new());
         };
+        self.variable_value(v, t, name, field)
+    }
+    fn variable_value(&mut self, v: &V, t: &Token<'_>, name: &str, field: &str) -> Option<String> {
         if v["enabled"] == false {
             return Some(String::new());
         }

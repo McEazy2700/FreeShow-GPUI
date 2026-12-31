@@ -170,7 +170,7 @@ impl Resolver<'_> {
             | "slide_text_next" => 1,
             _ => t.offset,
         };
-        if key.starts_with('$') || key.starts_with("variable_") {
+        if key.starts_with('$') || key.starts_with("variable_") || key.starts_with("#var:") {
             return self.variable(t);
         }
         if key.starts_with("interaction_") || key.starts_with("txt_") || key.starts_with("rss_") {
