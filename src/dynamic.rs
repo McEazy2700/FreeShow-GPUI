@@ -143,6 +143,7 @@ impl Source {
             now,
             desk,
             external: false,
+            stage_name: None,
             budget: LIMIT,
             left: TOKENS,
             variables: vec![],
@@ -198,6 +199,7 @@ struct Resolver<'a> {
     now: DateTime<Local>,
     desk: Option<&'a Desk>,
     external: bool,
+    stage_name: Option<String>,
     budget: usize,
     left: usize,
     variables: Vec<String>,
@@ -358,6 +360,13 @@ impl Desk {
         let mut resolver = source.resolver(source.index, Local::now(), Some(self));
         resolver.external = true;
         Some(render(&mut resolver))
+    }
+    pub(crate) fn stage_dynamic_text(&self, text: &str, layout: &str) -> String {
+        self.for_external_text(|r| {
+            r.stage_name = Some(layout.to_owned());
+            r.text(text)
+        })
+        .unwrap_or_default()
     }
     pub(crate) fn dynamic_text(&self, text: &str) -> String {
         self.for_external_text(|r| r.text(text)).unwrap_or_default()

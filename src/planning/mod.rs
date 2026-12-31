@@ -568,14 +568,16 @@ impl Desk {
         let affects_output = match &action {
             ImportCalendar | Show(_) | ResetAll | PauseAll => true,
             Toggle(id) | Reset(id) | ConfirmTimer(id) => {
-                active == Some(id) || self.designer.uses_timer(Some(id))
+                active == Some(id) || self.displays.uses_timer(&self.designer, Some(id))
             }
             SaveTimer => {
                 active == Some(&p.timer_form.spec.id)
-                    || self.designer.uses_timer(Some(&p.timer_form.spec.id))
+                    || self
+                        .displays
+                        .uses_timer(&self.designer, Some(&p.timer_form.spec.id))
             }
             SaveEvent | ConfirmEvent(_) => {
-                self.designer.uses_timer(None)
+                self.displays.uses_timer(&self.designer, None)
                     || active
                         .and_then(|key| p.spec(key))
                         .is_some_and(|t| matches!(t.target, Target::Event(_)))

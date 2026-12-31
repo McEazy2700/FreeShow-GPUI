@@ -264,7 +264,11 @@ impl Resolver<'_> {
                 .or_else(|| self.snapshot(k, t))?,
             "outputs_locked" => self.desk?.locked.to_string(),
             "output_windows_active" => self.desk?.outputs.iter().any(Option::is_some).to_string(),
-            "stage_output_layout" => self.desk?.designer.dynamic_name().to_owned(),
+            "stage_output_layout" => self
+                .stage_name
+                .as_deref()
+                .unwrap_or(self.desk?.designer.dynamic_name())
+                .to_owned(),
             "active_styles" => self.active_styles(),
             "active_layers" => {
                 let d = self.desk?;

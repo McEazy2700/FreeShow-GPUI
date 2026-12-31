@@ -1,6 +1,6 @@
 //! Stable local output bindings. A removed display's index may later be
 //! reused, so scene files must use a persistent opaque ID instead.
-use super::{Manager, STAGE, title};
+use super::Manager;
 use anyhow::{Result, ensure};
 
 impl Manager {
@@ -9,11 +9,14 @@ impl Manager {
             .0
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i != STAGE)
-            .map(|(i, p)| (i, title(i), p.scene_id.as_deref()))
+            .filter(|(i, _)| !self.is_stage(*i))
+            .map(|(i, p)| (i, self.title(i), p.scene_id.as_deref()))
     }
     pub(crate) fn register_scene_target(&mut self, i: usize) -> Result<String> {
-        ensure!(i != STAGE && i < self.count(), "Select an audience output");
+        ensure!(
+            i < self.count() && !self.is_stage(i),
+            "Select an audience output"
+        );
         if let Some(key) = &self.config.0[i].scene_id {
             return Ok(key.clone());
         }

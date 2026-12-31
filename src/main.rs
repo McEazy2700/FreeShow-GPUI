@@ -829,7 +829,7 @@ impl Desk {
                                         .any(|l| l.widget.as_ref().is_some_and(|w| w.ticking()))
                                 })
                                 || d.page == "Stage"
-                                || d.outputs[1].is_some();
+                                || d.any_stage_open();
                         }
                         if repaint {
                             d.sync(cx);

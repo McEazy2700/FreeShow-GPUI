@@ -500,23 +500,12 @@ impl Desk {
                 "Save or import a text template in Templates to reuse it here.",
             ));
         }
-        if self.displays.count() > 2 {
+        if self.displays.scene_targets().nth(1).is_some() {
             panel = panel.child(
                 band().child(label("Copy style from")).children(
                     (0..self.displays.count())
-                        .filter(|&j| j != 1 && j != i)
-                        .map(|j| {
-                            btn(
-                                cx,
-                                if j == 0 {
-                                    "Audience".into()
-                                } else {
-                                    format!("Audience {j}")
-                                },
-                                A::Copy(j),
-                                false,
-                            )
-                        }),
+                        .filter(|&j| !self.displays.is_stage(j) && j != i)
+                        .map(|j| btn(cx, self.displays.title(j), A::Copy(j), false)),
                 ),
             );
         }
