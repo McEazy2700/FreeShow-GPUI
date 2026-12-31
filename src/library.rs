@@ -20,39 +20,8 @@ impl Player {
         Ok(())
     }
 }
-fn bible(path: &Path) -> Result<Vec<(String, String)>> {
-    let text = std::fs::read_to_string(path)?;
-    let xml = roxmltree::Document::parse(&text)?;
-    let mut verses = vec![];
-    for n in xml
-        .descendants()
-        .filter(|n| n.has_tag_name("VERS") || n.has_tag_name("v"))
-    {
-        let Some(ch) = n.parent_element() else {
-            continue;
-        };
-        let Some(book) = ch.parent_element() else {
-            continue;
-        };
-        let name = book
-            .attribute("bname")
-            .or(book.attribute("n"))
-            .unwrap_or("");
-        let chapter = ch.attribute("cnumber").or(ch.attribute("n")).unwrap_or("");
-        let verse = n.attribute("vnumber").or(n.attribute("n")).unwrap_or("");
-        let body = n
-            .descendants()
-            .filter(|v| v.is_text())
-            .filter_map(|v| v.text())
-            .collect::<String>();
-        verses.push((format!("{name} {chapter}:{verse}"), body));
-    }
-    ensure!(
-        !verses.is_empty(),
-        "Choose an OpenSong or Zefania XML Bible"
-    );
-    Ok(verses)
-}
+mod scripture;
+use scripture::bible;
 impl Desk {
     pub fn open(&mut self, kind: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
@@ -128,11 +97,15 @@ impl Desk {
                 Ok(Loaded::Project(project)) => {
                     self.archive_session()?;
                     p = project;
+                    let hidden = p.hidden_project_entries();
+                    if hidden > 0 {
+                        self.status = format!("{hidden} unsupported items retained for export");
+                    }
                     select = 0;
                     self.page = "Show";
                 }
                 Ok(Loaded::Show(mut s)) => {
-                    if !keys.insert(s.key.clone()) {
+                    while !keys.insert(s.key.clone()) {
                         s.key = id();
                     }
                     select = p.shows.len();
@@ -179,45 +152,78 @@ impl Desk {
         Ok(())
     }
     pub fn export(&self, project: bool, upstream: bool, cx: &mut Context<Self>) -> Result<()> {
-        let (name, bytes, ext) = if upstream {
-            (
-                &*self.project().name,
-                self.project().interchange()?,
-                "project",
-            )
+        let document = if upstream {
+            Export::Exchange(self.project().clone())
         } else if project {
-            (
-                &*self.project().name,
-                serde_json::to_vec(self.project())?,
-                "fsproject",
-            )
+            Export::Native(self.project().clone())
         } else {
-            (self.show().name(), self.show().export()?, "show")
+            Export::Show(self.project().shows[self.selection.show].clone())
         };
+        self.save_as(document, cx)
+    }
+    pub fn export_packed(&self, cx: &mut Context<Self>) -> Result<()> {
+        self.save_as(Export::Packed(self.project().clone()), cx)
+    }
+    fn save_as(&self, document: Export, cx: &mut Context<Self>) -> Result<()> {
+        let (name, ext) = document.name();
         let safe = name.replace(['/', '\\', ':', '?', '<', '>', '|', '*', '"'], "_");
         let dir = dirs::document_dir().unwrap_or_else(home);
         let rx = cx.prompt_for_new_path(&dir, Some(&format!("{safe}.{ext}")));
+        // Snapshot the exact project the operator intended to export, even if
+        // they edit it or start a new project before the dialog completes.
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let result = rx.await;
-            let _ = this.update(cx, |this, cx| {
-                this.status = match result {
-                    Ok(Ok(Some(mut path))) => {
-                        if path.extension().is_none() {
-                            path.set_extension(ext);
-                        }
-                        match save(&path, &bytes) {
-                            Ok(()) => format!("Saved {}", path.display()),
-                            Err(e) => e.to_string(),
-                        }
+            let status = match rx.await {
+                Ok(Ok(Some(mut path))) => {
+                    if path.extension().is_none() {
+                        path.set_extension(ext);
                     }
-                    Ok(Err(e)) => e.to_string(),
-                    _ => String::new(),
-                };
+                    let _ = this.update(cx, |desk, cx| {
+                        desk.status = "Exporting…".into();
+                        cx.notify();
+                    });
+                    executor
+                        .spawn(async move { document.write(&path) })
+                        .await
+                        .unwrap_or_else(|e| format!("Export failed • {e:#}"))
+                }
+                Ok(Err(e)) => e.to_string(),
+                _ => String::new(),
+            };
+            let _ = this.update(cx, |desk, cx| {
+                desk.status = status;
                 cx.notify();
             });
         })
         .detach();
         Ok(())
+    }
+}
+enum Export {
+    Native(Project),
+    Exchange(Project),
+    Packed(Project),
+    Show(Arc<Show>),
+}
+impl Export {
+    fn name(&self) -> (&str, &'static str) {
+        match self {
+            Self::Native(p) => (&p.name, "fsproject"),
+            Self::Exchange(p) | Self::Packed(p) => (&p.name, "project"),
+            Self::Show(s) => (s.name(), "show"),
+        }
+    }
+    fn write(&self, path: &Path) -> Result<String> {
+        match self {
+            Self::Packed(p) => {
+                let count = p.write_packed(path)?;
+                return Ok(format!("Saved {} with {count} media files", path.display()));
+            }
+            Self::Exchange(p) => save(path, &p.interchange()?)?,
+            Self::Native(p) => save(path, &serde_json::to_vec(&p)?)?,
+            Self::Show(s) => save(path, &s.export()?)?,
+        }
+        Ok(format!("Saved {}", path.display()))
     }
 }
 
@@ -283,7 +289,7 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
                     Loaded::Audio(path.clone())
                 }
                 "Scripture" => Loaded::Bible(bible(&path)?),
-                _ => Loaded::Show(Show::load(&path)?),
+                _ => Loaded::Show(crate::text::load(&path)?),
             })
         })();
         results.push(result.map_err(|e| {
