@@ -32,7 +32,7 @@ fn button(cx: &Context<Desk>, action: Button, label: &'static str) -> Stateful<D
                         d.api.notice = e.to_string()
                     }
                 }
-                Button::Stop => d.api.stop(),
+                Button::Stop => d.api.stop(w, cx),
                 Button::Generate => {
                     if d.api.server.is_none() {
                         d.api.password.update(cx, |f, cx| f.set_value(id(), w, cx));
@@ -64,7 +64,15 @@ impl Desk {
         if self.api.server.is_none() {
             return head;
         }
-        head.child(
+        let count = self.api.chat.unread();
+        head.when(count > 0, |h| {
+            h.child(
+                ui::button(cx, "", format!("Chat • {count}"), Page("Chat"))
+                    .h_full()
+                    .bg(rgb(0x72406f)),
+            )
+        })
+        .child(
             row()
                 .id("local-api-status")
                 .h_full()
@@ -96,7 +104,8 @@ impl Desk {
                 .child(
                     wrap()
                         .child(format!("Authenticated clients • {} of 4", api.clients))
-                        .child(button(cx, Button::Copy, "Copy password")),
+                        .child(button(cx, Button::Copy, "Copy password"))
+                        .child(ui::button(cx, "", "Operator chat", Page("Chat"))),
                 );
             if let Some(port) = server.rest_port {
                 panel = panel.child(format!("REST • http://127.0.0.1:{port}/"));

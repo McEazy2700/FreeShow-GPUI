@@ -12,15 +12,15 @@ use tungstenite::{
     client::{IntoClientRequest, client},
 };
 
-const PASSWORD: &str = "unit-test-only-secret";
-const WAIT: Duration = Duration::from_secs(3);
-fn connection(server: &Server) -> TcpStream {
+pub(super) const PASSWORD: &str = "unit-test-only-secret";
+pub(super) const WAIT: Duration = Duration::from_secs(3);
+pub(super) fn connection(server: &Server) -> TcpStream {
     let stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     stream.set_write_timeout(Some(WAIT)).unwrap();
     stream
 }
-fn read(socket: &mut WebSocket<TcpStream>) -> String {
+pub(super) fn read(socket: &mut WebSocket<TcpStream>) -> String {
     socket.read().unwrap().into_text().unwrap().to_string()
 }
 fn assert_closed(socket: &mut WebSocket<TcpStream>) {
@@ -354,7 +354,7 @@ fn global_groups_wrap_and_skip_disabled_occurrences() {
     assert!(group_target(s, None, "missing").is_err());
 }
 
-fn http(port: u16, method: &str, target: &str, headers: &str, body: &str) -> TcpStream {
+pub(super) fn http(port: u16, method: &str, target: &str, headers: &str, body: &str) -> TcpStream {
     use std::io::Write;
     let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
     socket.set_read_timeout(Some(WAIT)).unwrap();
@@ -366,7 +366,7 @@ fn http(port: u16, method: &str, target: &str, headers: &str, body: &str) -> Tcp
     .unwrap();
     socket
 }
-fn response(mut socket: TcpStream, status: u16) -> V {
+pub(super) fn response(mut socket: TcpStream, status: u16) -> V {
     use std::io::Read;
     let mut raw = String::new();
     socket.read_to_string(&mut raw).unwrap();

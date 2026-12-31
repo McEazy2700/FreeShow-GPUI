@@ -62,9 +62,31 @@ After the acknowledgement, each initial value and later change uses the normal d
 
 Available topics are `state`, `output`, `slide`, `next`, `selected`, `cleared`, `overlays`, `timers`, `video`, `audio` and `playlist`. Send `{"action":"unsubscribe"}` to remove every topic. Oversized feedback removes that topic. Send periodic WebSocket pings for raw clients that would otherwise be idle for five minutes.
 
+## Operator chat
+
+Enable the API, then open **Operator chat**. A count appears in the toolbar for unread messages. Operators can select one reply to a prompt, or type a message and press **Send** or Enter. Incoming names are supplied by clients. Verify the sender separately before acting on a request. Chat text is never interpreted as a command or link. It is absent from slides, stage feeds, subscriptions, LAN remotes and saved projects. The operator can clear the history. Stopping the API also clears the draft, history and pending replies.
+
+Send the following as a Socket.IO `data` event, raw WebSocket JSON or authenticated REST POST.
+
+```json
+{"action":"send_chat_message","id":"question-8","sender":"Lighting","text":"Ready for the cue?","options":["Ready","Wait"]}
+```
+
+Only `action` and `text` are required. The default sender is External. Missing IDs are generated locally. Socket.IO returns a `data` acknowledgment. Raw WebSockets and REST messages without options return the same object.
+
+```json
+{"id":"question-8","status":"received"}
+```
+
+- Socket.IO receives operator text on `chat_message` and choices on `chat_response`. Raw WebSockets receive `{"action":"chat_message","data":{...}}` or the corresponding `chat_response` envelope. All currently authenticated WebSocket clients receive operator messages and selected choices, including responses to REST prompts. Incoming message text is private to the operator. Clients joining later receive no replay.
+- Outgoing messages contain `id`, `sender` set to FreeShow, `direction` set to outgoing, `text` and `timestamp` in Unix milliseconds. Responses contain `messageId`, the original `sender`, the selected `value` and `timestamp`.
+- A REST request with options waits up to 60 seconds for the selected response. Expired or discarded prompts return `messageId` and `status` set to `timeout` or `cancelled`. One REST prompt can wait at a time. Additional waiting requests get HTTP 429. Ordinary commands remain available.
+- The session keeps the most recent 80 entries. Text accepts 2,048 UTF-8 bytes and 12 lines. Sender names accept 80 bytes. Up to eight distinct choices of 96 bytes each are allowed. IDs must be unique within retained history and contain at most 128 ASCII letters, numbers, dots, colons, underscores or hyphens. Send at most one incoming message per 150 ms across clients. Each socket has 16 outgoing chat slots. The operator sees how many clients accepted an item into their queue. Delivery is best effort.
+- Operator lock and Edit mode prevent incoming messages. Chat fields cannot supply callbacks, metadata, client identifiers or actions. The server does not contact external services.
+
 ## Boundaries
 
 - Operator lock and Edit mode block transport changes. An API client cannot release a local operator lock. Requests waiting more than 1.2 seconds for the desk expire.
 - Limits include 8 KiB per input message, 512 KiB per query reply and 64 KiB per event. Subscriptions coalesce missed intervals and retain only the latest sent value per topic.
-- The API exposes the active project, compiled arrangements and selected metadata. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project mutation, stored action execution, camera and screen startup, recording, broadcasting, chat, launching programs and third-party callbacks are unavailable.
+- The API exposes the active project, compiled arrangements and selected metadata. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project mutation, stored action execution, camera and screen startup, recording, broadcasting, launching programs and third-party callbacks are unavailable.
 - The native LAN remote is independently enabled. Its session link allows basic presentation controls, group navigation, text and background visibility, and clear. It does not grant access to the loopback API. Use it on trusted private networks.

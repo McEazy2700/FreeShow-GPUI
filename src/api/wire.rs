@@ -1,6 +1,10 @@
 //! Loopback-only, opt-in WebSockets. Support both direct JSON and the
 //! Engine.IO 4 websocket transport used by FreeShow's Socket.IO data event.
 //! No polling, browser origins, arbitrary namespaces, callbacks or redirects.
+#[path = "chat_bus.rs"]
+mod chat_bus;
+use chat_bus::Authenticated;
+pub(super) use chat_bus::{Delivery, Event, Waiter};
 #[path = "rest.rs"]
 mod rest;
 #[path = "subscription.rs"]
@@ -43,11 +47,14 @@ const AUTH_FIELDS: [&str; 8] = [
 
 pub(super) struct Call {
     pub data: V,
+    pub chat_waiter: Option<Waiter>,
     pub deadline: Instant,
     pub reply: SyncSender<Option<V>>,
 }
 #[derive(Default)]
 struct Shared {
+    chat: chat_bus::Bus,
+    rest_chat_busy: AtomicBool,
     stopped: AtomicBool,
     listening: AtomicBool,
     clients: AtomicUsize,
@@ -110,6 +117,9 @@ impl Server {
             shared,
         })
     }
+    pub fn publish(&self, event: Event) -> Delivery {
+        self.shared.chat.broadcast(event)
+    }
     pub fn clients(&self) -> usize {
         self.shared.clients.load(Ordering::Acquire)
     }
@@ -135,13 +145,6 @@ impl Drop for Connection {
         }
     }
 }
-struct Authenticated(Arc<Shared>);
-impl Drop for Authenticated {
-    fn drop(&mut self) {
-        self.0.clients.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Transport {
     WebSocket,
@@ -216,7 +219,7 @@ fn accept(
                         },
                     };
                     if ws {
-                        let _ = serve(socket, &guard.1, &sender, &digest);
+                        let _ = serve(socket, guard.0, &guard.1, &sender, &digest);
                     } else {
                         rest::serve(socket, &guard.1, &sender, &digest);
                     }
@@ -338,7 +341,15 @@ fn send(ws: &mut WebSocket<TcpStream>, text: impl Into<String>) -> Result<()> {
         }
     }
 }
-fn exchange(shared: &Shared, tx: &SyncSender<Call>, mut data: V) -> Result<Option<V>> {
+fn exchange(shared: &Shared, tx: &SyncSender<Call>, data: V) -> Result<Option<V>> {
+    request(shared, tx, data, None)
+}
+fn request(
+    shared: &Shared,
+    tx: &SyncSender<Call>,
+    mut data: V,
+    chat_waiter: Option<Waiter>,
+) -> Result<Option<V>> {
     ensure!(!shared.stopped.load(Ordering::Acquire), "Session ended");
     if let Some(obj) = data.as_object_mut() {
         for key in AUTH_FIELDS {
@@ -351,6 +362,7 @@ fn exchange(shared: &Shared, tx: &SyncSender<Call>, mut data: V) -> Result<Optio
     let (response, rx) = mpsc::sync_channel(1);
     tx.try_send(Call {
         data,
+        chat_waiter,
         deadline: Instant::now() + WAIT,
         reply: response,
     })
@@ -371,6 +383,7 @@ fn reply(ws: &mut WebSocket<TcpStream>, socket_io: bool, v: V) -> Result<()> {
 }
 fn serve(
     socket: TcpStream,
+    peer: usize,
     shared: &Arc<Shared>,
     tx: &SyncSender<Call>,
     digest: &[u8; 32],
@@ -391,8 +404,12 @@ fn serve(
     }
     while !shared.stopped.load(Ordering::Acquire) {
         if authorized && connected && session.is_none() {
-            shared.clients.fetch_add(1, Ordering::AcqRel);
-            session = Some(Authenticated(shared.clone()));
+            session = Some(Authenticated::register(peer, shared)?);
+        }
+        if let Some(client) = &session
+            && let Ok(event) = client.events.try_recv()
+        {
+            send(&mut ws, event.encode(socket_io))?;
         }
         if (!authorized || !connected) && Instant::now() >= deadline {
             break;
@@ -469,6 +486,9 @@ fn serve(
             break;
         }
         authorized = true;
+        if session.is_none() {
+            session = Some(Authenticated::register(peer, shared)?);
+        }
         if matches!(data["action"].as_str(), Some("subscribe" | "unsubscribe")) {
             let ack = watch
                 .configure(&data, Instant::now())

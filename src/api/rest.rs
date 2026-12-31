@@ -221,6 +221,45 @@ fn write_response(stream: &mut TcpStream, code: Code, body: &[u8]) -> io::Result
     stream.write_all(b"\r\n")?;
     stream.write_all(body)
 }
+// A REST choice prompt may wait on its own worker, never on the operator
+// thread. One slot maximum leaves the other connections free for controls.
+struct Waiting<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+fn choice(shared: &Shared, tx: &SyncSender<Call>, data: V) -> Checked<Option<V>> {
+    if shared.rest_chat_busy.swap(true, Ordering::AcqRel) {
+        return Err(Code::TOO_MANY_REQUESTS);
+    }
+    let _waiting = Waiting(&shared.rest_chat_busy);
+    let (answer, rx) = std::sync::mpsc::sync_channel(1);
+    let until = Instant::now() + super::chat_bus::RESPONSE_TIME;
+    let result = super::request(shared, tx, data, Some(super::Waiter { until, answer }))
+        .map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    let Some(ack) = result.as_ref().filter(|v| v["status"] == "received") else {
+        return Ok(result);
+    };
+    let id = ack["id"].as_str().ok_or(Code::BAD_REQUEST)?;
+    loop {
+        if shared.stopped.load(Ordering::Acquire) {
+            return Err(Code::SERVICE_UNAVAILABLE);
+        }
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(Some(json!({"messageId":id,"status":"timeout"})));
+        }
+        match rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
+            Ok(answer) => return Ok(Some(answer)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Ok(Some(json!({"messageId":id,"status":"cancelled"})));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
 fn response(
     stream: &mut TcpStream,
     shared: &Shared,
@@ -228,7 +267,13 @@ fn response(
     secret: &[u8; 32],
 ) -> Checked<(Code, Vec<u8>)> {
     let data = receive(stream, secret)?;
-    let answer = exchange(shared, tx, data).map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    let answer = if data["action"] == "send_chat_message"
+        && data["options"].as_array().is_some_and(|a| !a.is_empty())
+    {
+        choice(shared, tx, data)?
+    } else {
+        exchange(shared, tx, data).map_err(|_| Code::SERVICE_UNAVAILABLE)?
+    };
     let Some(value) = answer else {
         return Ok((Code::NO_CONTENT, vec![]));
     };

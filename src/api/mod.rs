@@ -1,6 +1,7 @@
 //! Optional, session-scoped FreeShow API. Only the local operator can enable
 //! the listener. A request comes from one live connection, never a document.
 use super::*;
+mod chat;
 mod command;
 mod panel;
 mod snapshot;
@@ -12,6 +13,7 @@ use wire::Server;
 use zeroize::Zeroizing;
 
 pub(super) struct Panel {
+    chat: chat::Chat,
     port: Field,
     password: Field,
     server: Option<Server>,
@@ -24,6 +26,7 @@ pub(super) struct Panel {
 impl Panel {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
+            chat: chat::Chat::new(w, cx),
             port: field("5505", "WebSocket port", 1, w, cx),
             password: cx.new(|cx| InputState::new(w, cx).masked(true).default_value(id())),
             server: None,
@@ -34,7 +37,8 @@ impl Panel {
             restore: None,
         }
     }
-    fn stop(&mut self) {
+    fn stop(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
+        self.chat = chat::Chat::new(w, cx);
         self.server = None;
         self.generation = self.generation.wrapping_add(1);
         self.clients = 0;
@@ -86,10 +90,13 @@ impl Desk {
             return false;
         };
         if !server.listening() {
-            self.api.stop();
+            self.api.stop(w, cx);
             self.api.notice = "Listener closed. Check the local port and restart.".into();
             cx.notify();
             return false;
+        }
+        if self.api.chat.poll(self.page == "Chat") {
+            cx.notify();
         }
         let clients = server.clients();
         if self.api.clients != clients {
@@ -104,7 +111,21 @@ impl Desk {
             if Instant::now() >= call.deadline {
                 continue;
             }
-            let result = self.api_request(&call.data, w, cx);
+            let result = if call.data["action"] == "send_chat_message" {
+                if self.locked || self.page == "Edit" {
+                    Err(anyhow::anyhow!("Operator chat unavailable"))
+                } else {
+                    self.api
+                        .chat
+                        .receive(&call.data, call.chat_waiter, self.page == "Chat")
+                        .map(|ack| {
+                            cx.notify();
+                            Some(ack)
+                        })
+                }
+            } else {
+                self.api_request(&call.data, w, cx)
+            };
             let answer = match result {
                 Ok(v) => v,
                 Err(e) => {
