@@ -146,6 +146,7 @@ impl crate::Desk {
                     0
                 );
                 self.handle(Stage(Add(Kind::Output)), w, cx);
+                self.handle(Stage(Add(Kind::Chat)), w, cx);
                 self.handle(Stage(Add(Kind::Label)), w, cx);
                 self.designer
                     .draft
@@ -158,6 +159,22 @@ impl crate::Desk {
             2 => {
                 self.handle(Stage(Save), w, cx);
                 assert!(self.designer.has_output(), "{}", self.status);
+                for text in ["First", "Next", "Then", "Last"] {
+                    self.designer
+                        .chat_draft
+                        .update(cx, |f, cx| f.set_value(text, w, cx));
+                    self.handle(Stage(SendChat), w, cx);
+                }
+                assert_eq!(
+                    self.stage_snapshot().unwrap().chat.as_ref(),
+                    "Next\nThen\nLast"
+                );
+                assert!(
+                    !std::fs::read_to_string(super::path())
+                        .unwrap()
+                        .contains("Last")
+                );
+                assert!(!self.screen.overlay.contains("Last"));
                 let book = Book::read(&super::path()).unwrap();
                 assert_eq!(book.active, Some(0));
                 assert_eq!(book.layouts[0].items.last().unwrap().label, "Stage only");
@@ -198,6 +215,7 @@ impl crate::Desk {
                     .as_ref()
                     .unwrap();
                 assert_ne!(primary.name(), extra.name());
+                assert!(primary.chat.is_empty() && extra.chat.is_empty());
                 assert!(!primary.has_output() && extra.has_output());
                 assert_eq!(
                     self.stage_dynamic_text("{stage_output_layout}", extra.name()),

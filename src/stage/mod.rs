@@ -22,6 +22,8 @@ use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    SendChat,
+    ClearChat,
     Builtin,
     Use(usize),
     New(bool),
@@ -273,6 +275,8 @@ impl Draft {
 }
 
 pub struct Designer {
+    chat_draft: Field,
+    posted: Arc<str>,
     book: Book,
     draft: Option<Draft>,
     confirm: bool,
@@ -308,7 +312,7 @@ impl Designer {
             .and_then(|n| self.book.layouts.get(n))
             .is_some_and(|l| l.has_output())
     }
-    pub fn new() -> Self {
+    pub fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         let (book, error) = match Book::read(&path()) {
             Ok(book) => (book, None),
             Err(e) => (
@@ -318,6 +322,8 @@ impl Designer {
         };
         Self {
             book,
+            chat_draft: field("", "Message for this stage layout", 1, w, cx),
+            posted: Arc::from(""),
             draft: None,
             confirm: false,
             error,
@@ -331,8 +337,33 @@ impl Designer {
         }
         book.assign_keys();
         book.write(&path())?;
+        self.clear_chat();
         self.book = book;
         Ok(())
+    }
+    pub(crate) fn clear_chat(&mut self) {
+        if !self.posted.is_empty() {
+            self.posted = Arc::from("");
+        }
+    }
+    fn accepts_chat(&self) -> bool {
+        self.book
+            .active
+            .and_then(|n| self.book.layouts.get(n))
+            .is_some_and(|l| l.items.iter().any(|i| i.visible && i.kind == Kind::Chat))
+    }
+    fn message_for(&self, layout: &Arc<Layout>) -> Arc<str> {
+        if self.posted.is_empty()
+            || self
+                .book
+                .active
+                .and_then(|n| self.book.layouts.get(n))
+                .is_some_and(|l| Arc::ptr_eq(layout, l))
+        {
+            self.posted.clone()
+        } else {
+            Arc::from("")
+        }
     }
     fn active(&self) -> Arc<Layout> {
         self.book
@@ -356,6 +387,34 @@ impl Desk {
         let d = &mut self.designer;
         let confirmed = std::mem::take(&mut d.confirm);
         match action {
+            SendChat | ClearChat => {
+                ensure!(
+                    self.page == "Stage" && d.draft.is_none(),
+                    "Open the Stage page"
+                );
+                if matches!(action, SendChat) {
+                    ensure!(
+                        !self.locked && d.accepts_chat(),
+                        "Unlock a layout with Stage chat first"
+                    );
+                    let draft = value(&d.chat_draft, cx);
+                    let message = draft.trim();
+                    ensure!(
+                        !message.is_empty()
+                            && message.chars().count() <= 240
+                            && !message.chars().any(char::is_control),
+                        "Enter 1–240 characters on one line"
+                    );
+                    let mut lines = d.posted.lines().rev().take(2).collect::<Vec<_>>();
+                    lines.reverse();
+                    lines.push(message);
+                    d.posted = Arc::from(lines.join("\n"));
+                } else {
+                    d.clear_chat();
+                }
+                d.chat_draft
+                    .update(cx, |state, cx| state.set_value("", w, cx));
+            }
             Builtin | Use(_) => {
                 let mut book = d.book.clone();
                 book.active = if let Use(i) = action { Some(i) } else { None };

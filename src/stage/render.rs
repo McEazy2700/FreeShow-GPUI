@@ -12,6 +12,7 @@ pub struct Cache(Rc<RefCell<Vec<Option<Layer>>>>);
 pub struct Snapshot {
     layout: Arc<Layout>,
     title: String,
+    pub(super) chat: Arc<str>,
     total: usize,
     sources: Arc<Sources>,
     clocks: std::collections::HashMap<Option<String>, crate::planning::LiveTimer>,
@@ -38,6 +39,7 @@ impl Desk {
                     .find(|s| s.key == *key)
                     .map(Arc::as_ref)
             });
+        let chat = self.designer.message_for(&layout);
         let mut layout = layout;
         if layout
             .items
@@ -69,6 +71,7 @@ impl Desk {
             }
         }
         Snapshot {
+            chat,
             clocks,
             sources: Arc::new(Sources::new(self, &layout, show)),
             layout,
@@ -96,6 +99,7 @@ impl Snapshot {
             Group => c.map_or("", |c| &c.group),
             NextGroup => next.map_or("", |c| &c.group),
             Message => &s.overlay,
+            Chat => &self.chat,
             Title => &self.title,
             Label => &item.label,
             Clock => return Cow::Owned(chrono::Local::now().format("%H:%M:%S").to_string()),

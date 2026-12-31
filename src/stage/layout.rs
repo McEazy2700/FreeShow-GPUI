@@ -24,10 +24,11 @@ pub enum Kind {
     Output,
     Label,
     Message,
+    Chat,
     Title,
 }
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Current,
         Self::Next,
         Self::Notes,
@@ -41,6 +42,7 @@ impl Kind {
         Self::Output,
         Self::Label,
         Self::Message,
+        Self::Chat,
         Self::Title,
     ];
     pub fn name(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Kind {
             Self::Output => "Output",
             Self::Label => "Text",
             Self::Message => "Message",
+            Self::Chat => "Stage chat",
             Self::Title => "Show title",
         }
     }
@@ -76,6 +79,7 @@ impl Kind {
             Position => ("slide_tracker", 0, ""),
             Output => ("current_output", 0, ""),
             Message => ("text", 0, "{message}"),
+            Chat => ("chat", 0, ""),
             Title => ("text", 0, "{show_name}"),
             Label => ("text", 0, ""),
         }
@@ -134,6 +138,7 @@ impl Item {
             Kind::Clock => ([1450, 24, 430, 88], 64, 0x70e6a0),
             Kind::Timer => ([1000, 24, 430, 88], 64, 0x70e6a0),
             Kind::Group | Kind::NextGroup | Kind::Title => ([40, 24, 860, 88], 64, 0x70e6a0),
+            Kind::Chat => ([60, 760, 1800, 270], 54, 0xffdc88),
             Kind::Output => ([480, 270, 960, 540], 48, 0xffffff),
             _ => ([480, 460, 960, 160], 64, 0xffffff),
         };
@@ -375,6 +380,7 @@ impl Layout {
                 ("clock", _) => Clock,
                 ("metronome", _) => Metronome,
                 ("current_output", _) => Output,
+                ("chat", _) => Chat,
                 ("text", _) if v["literal"] == true => Label,
                 ("text", _) => match layer.text.as_str() {
                     "{slide_group}" => Group,

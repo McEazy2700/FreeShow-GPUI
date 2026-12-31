@@ -86,7 +86,7 @@ impl Desk {
                     div()
                         .flex_1()
                         .min_w(px(125.))
-                        .child(Input::new(&draft.name)),
+                        .child(Input::new(&draft.name).w_full()),
                 )
                 .child(button(cx, "Undo", Undo).when(draft.undo.is_empty(), |b| b.opacity(0.5)))
                 .child(button(cx, "Redo", Redo).when(draft.redo.is_empty(), |b| b.opacity(0.5)))
@@ -142,6 +142,11 @@ impl Desk {
             }
             body = body
                 .child(layouts)
+                .when(d.accepts_chat(),|b|b
+                    .child(band().child(div().flex().flex_1().min_w(px(142.)).child(Input::new(&d.chat_draft).w_full()))
+                        .child(button(cx,"Send to stage",SendChat).bg(rgb(ACCENT)))
+                        .child(button(cx,"Clear chat",ClearChat)))
+                    .child(hint("Only stage windows using this layout receive these messages. The latest three are shown.")))
                 .child(row().justify_center().flex_none().child(preview))
                 .child(tools)
                 .child(self.additional_stages(cx))

@@ -556,11 +556,8 @@ impl Desk {
                 Trigger::Next => self.step(1, cx),
                 Trigger::Previous => self.step(-1, cx),
                 Trigger::Clear => {
-                    self.stop_motion(cx);
-                    self.player.stop();
-                    self.metronome.stop();
-                    self.screen = Screen::default();
-                    self.advance_on_end = false;
+                    self.macros.disarm();
+                    self.clear_program(cx);
                 }
                 Trigger::Show(id) => {
                     if let Some((show, cue)) = self

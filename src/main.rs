@@ -740,7 +740,7 @@ impl Desk {
             audio: audio::Library::new(w, cx),
             live: live::Live::default(),
             timeline: timeline::Sequencer::new(w, cx),
-            designer: stage::Designer::new(),
+            designer: stage::Designer::new(w, cx),
             planner: planning::Planner::new(w, cx),
             controls: controls::Panel::new(w, cx),
             prefs,
@@ -897,12 +897,7 @@ impl Desk {
                                 remote::Action::Next => d.step(1, cx),
                                 remote::Action::Clear => {
                                     d.macros.disarm();
-                                    d.stop_motion(cx);
-                                    d.captions.stop();
-                                    d.screen = Screen::default();
-                                    d.advance_on_end = false;
-                                    d.player.stop();
-                                    d.metronome.stop();
+                                    d.clear_program(cx);
                                 }
                             }
                             repaint = true;
@@ -1076,6 +1071,15 @@ impl Desk {
         }
         self.sync_displays(cx);
         cx.notify();
+    }
+    fn clear_program(&mut self, cx: &mut Context<Self>) {
+        self.stop_motion(cx);
+        self.captions.stop();
+        self.designer.clear_chat();
+        self.screen = Screen::default();
+        self.advance_on_end = false;
+        self.player.stop();
+        self.metronome.stop();
     }
     fn take(&mut self, n: usize, cx: &mut Context<Self>) {
         if self.locked {
@@ -1496,12 +1500,7 @@ impl Desk {
                     self.metronome.stop();
                 }
                 _ => {
-                    self.stop_motion(cx);
-                    self.captions.stop();
-                    self.screen = Screen::default();
-                    self.advance_on_end = false;
-                    self.player.stop();
-                    self.metronome.stop();
+                    self.clear_program(cx);
                 }
             },
             Lock => {

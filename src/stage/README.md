@@ -36,3 +36,9 @@ By default, stages open on the operator display. Automatic audience routing rese
 ## File compatibility
 
 The editor uses a 1920 × 1080 workspace. Imported pixel coordinates scale to the workspace and percentage coordinates remain relative to the canvas. A layout contains up to 64 items. There can be up to 128 layouts. Display-only import supports slide text and notes, clocks, timers, trackers, current output, variable links and text fields. Unsupported item types cause an import error. Imported actions, scripts, passwords, flash triggers and access controls are not part of the exported layout. Keep original files for use with other FreeShow features.
+
+## Stage chat
+
+Add **Stage chat** to a saved stage layout. On the Stage page type a short, single-line message and choose **Send to stage**. Up to three messages are held in memory. **Clear chat** removes them and the draft. Changing or saving the layout clears the posted messages. Lock blocks sending. Clear all stops the feed.
+
+Stage windows following this layout or pinned to the same saved layout share the messages. Other layouts and the audience do not receive them. The stage preview also displays them. Only the box and style are exported to `.fsstage`. Messages do not enter the public slide data, operator API chat or remote navigation. This is a local one-way message board. StageShow client replies and network chat synchronization remain unsupported.
