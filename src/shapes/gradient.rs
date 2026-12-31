@@ -175,6 +175,12 @@ impl Gradient {
         }
     }
     fn radial(&self, win: &mut Window, vertices: &[P], origin: P, [w, h]: P) {
+        // Separate paths antialias the two edges of a ring independently.
+        // On an opaque ramp the seam must blend with the gradient, never the
+        // slide behind it. A single underpaint avoids filling every disc.
+        if self.stops.iter().all(|(_, c)| c.a == 1.) {
+            polygon(win, vertices, &[], origin, self.sample(0.4).into());
+        }
         // Nested, disjoint rings keep transparent stops translucent. Both
         // line count and polygon complexity are bounded independently of zoom.
         let [rx, ry] = if self.circle {

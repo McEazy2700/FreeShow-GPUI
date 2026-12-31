@@ -60,7 +60,7 @@ pub(super) fn prepare(cue: &Arc<Cue>, show: Option<&Show>, item: &Item) -> Arc<C
         .layers
         .iter()
         .filter(allowed)
-        .filter(|l| o.keep_style || crate::table::plain(l).is_some())
+        .filter(|l| o.keep_style || crate::indicators::stage_text(l).is_some())
         .collect();
     if !o.keep_style && (!o.invert || o.number > 0) {
         selected.reverse();
@@ -73,7 +73,7 @@ pub(super) fn prepare(cue: &Arc<Cue>, show: Option<&Show>, item: &Item) -> Arc<C
             .collect();
     }
     if !o.keep_style && o.number == 0 {
-        selected.retain(|l| crate::table::plain(l).is_some_and(|s| !s.is_empty()));
+        selected.retain(|l| crate::indicators::stage_text(l).is_some_and(|s| !s.is_empty()));
     }
     let limit = if item.offset() == 0 {
         0
@@ -81,6 +81,7 @@ pub(super) fn prepare(cue: &Arc<Cue>, show: Option<&Show>, item: &Item) -> Arc<C
         o.lines as usize
     };
     if limit == 0
+        && !crate::indicators::present(cue)
         && selected.len() == cue.layers.len()
         && selected
             .iter()
@@ -112,7 +113,7 @@ pub(super) fn prepare(cue: &Arc<Cue>, show: Option<&Show>, item: &Item) -> Arc<C
     let mut copy = (**cue).clone();
     copy.text = layers
         .iter()
-        .filter_map(crate::table::plain)
+        .filter_map(crate::indicators::stage_text)
         .collect::<Vec<_>>()
         .join("\n")
         .into();

@@ -123,7 +123,7 @@ impl Layer {
             editable: source["lines"].is_array()
                 && !matches!(
                     string(&source["type"]),
-                    "clock" | "qr_code" | "table" | "chart"
+                    "clock" | "qr_code" | "table" | "chart" | "timer" | "slide_tracker" | "events"
                 ),
             panel: crate::decoration::Panel::read(box_style, bounds),
             fit: crate::decoration::Fit::read(source),
@@ -356,7 +356,14 @@ impl Show {
                                 || it["style"].is_string()
                                 || matches!(
                                     string(&it["type"]),
-                                    "clock" | "qr_code" | "table" | "chart" | "variable"
+                                    "clock"
+                                        | "qr_code"
+                                        | "table"
+                                        | "chart"
+                                        | "timer"
+                                        | "slide_tracker"
+                                        | "events"
+                                        | "variable"
                                 )
                         })
                         .filter_map(|(j, it)| {

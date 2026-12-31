@@ -19,6 +19,7 @@ mod dynamic;
 mod effects;
 mod formats;
 mod formatting;
+mod indicators;
 mod inline;
 mod library;
 mod live;
@@ -36,6 +37,7 @@ mod position;
 mod project;
 mod quickedit;
 mod remote;
+mod replace;
 mod reveal;
 mod rich;
 mod routing;
@@ -299,6 +301,8 @@ enum Cmd {
     Shape(shapes::Action),
     ShapeOrder(bool),
     Table(table::Action),
+    Indicator(Option<usize>, indicators::Change),
+    LoadIndicator(usize),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
     Widget(&'static str),
@@ -329,6 +333,7 @@ enum Cmd {
     CopyRemote,
     OpenController,
     Planning,
+    ReplaceText(replace::Change),
     Search,
     ResetSearch,
     Locate(usize, usize),
@@ -624,6 +629,7 @@ struct Desk {
     cycle: bool,
     drawing: drawing::Board,
     editor: Editor,
+    replacer: replace::Panel,
     finder: search::Finder,
     scenes: Option<scenes::State>,
     quick: Option<quickedit::Draft>,
@@ -632,6 +638,7 @@ struct Desk {
     overlay: Field,
     overlay_editor: Option<overlays::Editor>,
     overlay_page: usize,
+    indicator_inputs: indicators::Inputs,
     chart_grid: Field,
     chart_hole: Field,
     code: Field,
@@ -706,7 +713,9 @@ impl Desk {
             tool: "Groups",
             menu: "",
             grid: UniformListScrollHandle::new(),
+            replacer: replace::Panel::new(w, cx),
             finder: search::Finder::new(w, cx),
+            indicator_inputs: indicators::Inputs::new(w, cx),
             chart_grid: field("East: 50\nWest: 30\nNorth: 20", "Label: 30", 4, w, cx),
             chart_hole: field("0", "Ring hole %", 1, w, cx),
             code: field("", "QR text or link", 1, w, cx),
@@ -951,6 +960,9 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.page != "Replace" {
+            self.replacer.clear();
+        }
         self.broadcast_guard();
         self.microphone
             .guard(self.page == "Microphone" && !self.locked);
@@ -1052,7 +1064,8 @@ impl Desk {
                 .take(&self.selection.project.shows[self.selection.show], n);
             self.overlay_cue(n);
             self.planner.slide(
-                &self.selection.project.shows[self.selection.show],
+                &self.selection.project,
+                self.selection.show,
                 n,
                 &mut self.screen,
             );
@@ -1140,6 +1153,7 @@ impl Desk {
                     | Table(
                         table::Action::Select(_) | table::Action::Add | table::Action::Remove(_)
                     )
+                    | Indicator(_, _)
                     | Chart(_, _)
                     | Widget(_)
                     | RemoveWidget(_)
@@ -1254,7 +1268,10 @@ impl Desk {
                 self.reveal();
             }
             Stage(action) => self.stage_action(action, w, cx)?,
-            Plan(action) => self.plan(action, w, cx)?,
+            Plan(action) => {
+                self.plan(action, w, cx)?;
+                self.refresh_values(false);
+            }
             Variable(action) => self.variable_action(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
@@ -1474,6 +1491,7 @@ impl Desk {
                 self.screen.named_timer = None;
                 self.screen.timer = Some(Instant::now() + Duration::from_secs(min * 60));
             }
+            ReplaceText(action) => self.replace_action(action, w, cx)?,
             ResetSearch => {
                 self.organization.filter = organization::Filter::All;
                 self.finder.query.update(cx, |f, cx| f.set_value("", w, cx));
@@ -1494,6 +1512,13 @@ impl Desk {
             Scripture(action) => self.scripture_command(action, w, cx)?,
             StyleTemplate(action) => self.template_action(action, w, cx)?,
             Chords(a) => self.chord_action(a, w, cx)?,
+            LoadIndicator(i) => {
+                let item = &self.show().data["slides"][&self.cue().id]["items"][i];
+                ensure!(item["type"] == "events", "Select an event list");
+                self.indicator_inputs.load(&item["events"], w, cx);
+                self.status =
+                    "Dates loaded. Choose Apply dates on the event list to save changes.".into();
+            }
             LoadChart(i) => {
                 let data = &self.show().data["slides"][&self.cue().id]["items"][i]["chart"];
                 let grid = chart::edit_text(string(&data["data"]))?;
@@ -1649,6 +1674,12 @@ impl Desk {
                     );
                 }
                 match cmd {
+                    Indicator(i, op) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        indicators::write(items, i, op, self.indicator_inputs.values(cx))?;
+                    }
                     Chart(i, kind) => {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()
@@ -1693,9 +1724,14 @@ impl Desk {
                         ensure!(
                             items.get(k).is_some_and(|v| matches!(
                                 string(&v["type"]),
-                                "clock" | "qr_code" | "chart"
+                                "clock"
+                                    | "qr_code"
+                                    | "chart"
+                                    | "timer"
+                                    | "events"
+                                    | "slide_tracker"
                             ) && v["locked"] != true),
-                            "Select an unlocked QR code, clock or chart"
+                            "Select an unlocked live item, QR code, clock or chart"
                         );
                         items.remove(k);
                     }

@@ -24,6 +24,7 @@ pub struct Source {
     context: Option<Arc<fields::ProjectInfo>>,
     metadata: Option<Arc<V>>,
     variable_data: Option<Arc<V>>,
+    indicator_project: Option<Arc<Vec<Arc<Show>>>>,
     ticking: bool,
     current_dynamic: bool,
     next_dynamic: bool,
@@ -117,12 +118,29 @@ impl Source {
         ];
         let more =
             || chart_tokens(cue).chain(next.into_iter().flat_map(|k| chart_tokens(&show.cues[k])));
-        let current_dynamic = texts[0].contains('{') || chart_tokens(cue).next().is_some();
+        let current_dynamic = crate::indicators::present(cue)
+            || texts[0].contains('{')
+            || chart_tokens(cue).next().is_some();
         if !with_next && !current_dynamic {
             return None;
         }
         let next_dynamic = texts[1].contains('{')
-            || next.is_some_and(|k| chart_tokens(&show.cues[k]).next().is_some());
+            || next.is_some_and(|k| {
+                crate::indicators::present(&show.cues[k])
+                    || chart_tokens(&show.cues[k]).next().is_some()
+            });
+        let views = [Some(cue), next.map(|n| &show.cues[n])];
+        let indicator_project = views
+            .iter()
+            .flatten()
+            .any(|c| crate::indicators::needs_project(c))
+            .then(|| Arc::new(p.shows.clone()));
+        let indicators_tick = views.iter().flatten().any(|c| {
+            c.layers
+                .iter()
+                .filter_map(crate::indicators::from_layer)
+                .any(|v| v.ticks())
+        });
         Some(Self {
             show: show.clone(),
             index: n,
@@ -136,7 +154,8 @@ impl Source {
                 .then(|| Arc::new(fields::ProjectInfo::new(p, i))),
             metadata: p.interchange_data.clone(),
             variable_data: p.interchange_data.clone(),
-            ticking: texts.into_iter().chain(more()).any(ticking),
+            indicator_project,
+            ticking: indicators_tick || texts.into_iter().chain(more()).any(ticking),
             current_dynamic,
             next_dynamic,
         })
@@ -162,7 +181,10 @@ impl Source {
     }
     pub fn resolve(&self, index: usize, now: DateTime<Local>, desk: Option<&Desk>) -> Arc<Cue> {
         let original = &self.show.cues[index];
-        if !original.text.contains('{') && chart_tokens(original).next().is_none() {
+        if !original.text.contains('{')
+            && chart_tokens(original).next().is_none()
+            && !crate::indicators::present(original)
+        {
             return original.clone();
         }
         self.resolver(index, now, desk).cue(original)
@@ -281,6 +303,28 @@ impl Resolver<'_> {
     fn cue(&mut self, original: &Arc<Cue>) -> Arc<Cue> {
         let mut result = original.clone();
         for (i, l) in original.layers.iter().enumerate() {
+            if let Some(view) = crate::indicators::from_layer(l) {
+                let source = self.source;
+                let frame = crate::indicators::Frame {
+                    item: l.item,
+                    show: &source.show,
+                    index: self.index,
+                    project_index: source.project_index,
+                    project: source
+                        .indicator_project
+                        .as_deref()
+                        .map(Vec::as_slice)
+                        .or_else(|| self.desk.map(|d| d.project().shows.as_slice())),
+                    manifest: source
+                        .metadata
+                        .as_deref()
+                        .map_or(&V::Null, |m| &m["manifest"]),
+                    now: self.now,
+                    desk: self.desk,
+                };
+                let widget = view.resolve(frame, |s| self.text(s));
+                Arc::make_mut(&mut Arc::make_mut(&mut result).layers)[i].widget = Some(widget);
+            }
             if let Some(crate::widget::Widget::Chart(chart)) = l.widget.as_deref()
                 && let Some(widget) = chart.resolve(|s| self.text(s))
             {

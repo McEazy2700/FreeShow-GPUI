@@ -128,6 +128,7 @@ fn operator_windows() {
                             assert!(desk.read(cx).decoder.is_some(), "{}", desk.read(cx).status);
                             return false;
                         }
+                        if step == 190 && desk.read(cx).replacement_pending(){return false;}
                         if step == 19 && desk.read(cx).selection.cue != 4 {
                             return false;
                         }
@@ -163,6 +164,7 @@ fn operator_windows() {
                                         d.handle(Take(0), w, cx);
                                         d.dynamic_check();
                                         d.variables_check(w, cx);
+                                        d.indicators_check(w,cx);
                                     }
                                     2 => {
                                         assert!(d.outputs[0].is_some(), "{}", d.status);
@@ -420,7 +422,8 @@ fn operator_windows() {
                                         assert_eq!(d.cue().layers.last().unwrap().item,i);
                                     }
                                     184..=188 => d.exercise_shapes(step - 184, w, cx),
-                                189 => {
+                                    189..=191 => d.exercise_replace(step-189,w,cx),
+                                    192 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -430,7 +433,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 189 {
+                if step == 192 {
                     break;
                 }
                 if advance {

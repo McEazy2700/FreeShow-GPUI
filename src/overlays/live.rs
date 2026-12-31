@@ -106,7 +106,8 @@ impl Stack {
                 prior_ms: 0,
             }),
             card: card.clone(),
-            dynamic: card.cue.text.contains('{').then(|| card.cue.clone()),
+            dynamic: (card.cue.text.contains('{') || crate::indicators::present(&card.cue))
+                .then(|| card.cue.clone()),
             expires: card.duration().and_then(|t| now.checked_add(t)),
         };
         if let Some(i) = active.iter().position(|a| a.card.key == card.key) {
@@ -197,7 +198,7 @@ impl Desk {
                 continue;
             };
             let display = self.dynamic_overlay(original);
-            if display.text != item.card.cue.text {
+            if display.text != item.card.cue.text || crate::indicators::present(original) {
                 Arc::make_mut(&mut stack.0)[i].card.cue = display;
                 changed = true;
             }

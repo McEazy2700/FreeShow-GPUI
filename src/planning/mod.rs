@@ -3,6 +3,8 @@
 #[path = "../api/timers.rs"]
 mod api_timers;
 mod ical;
+#[path = "../indicators/planner.rs"]
+mod indicator_bridge;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -405,7 +407,14 @@ impl Planner {
         self.running.clear();
         screen.named_timer = None;
     }
-    pub fn slide(&mut self, show: &crate::show::Show, index: usize, screen: &mut Screen) {
+    pub fn slide(
+        &mut self,
+        project: &crate::Project,
+        show_index: usize,
+        index: usize,
+        screen: &mut Screen,
+    ) {
+        let show = &project.shows[show_index];
         if let Some(previous) = self.slide_timer.take()
             && screen
                 .named_timer
@@ -435,6 +444,24 @@ impl Planner {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{}-{}-{i}", show.key, cue.id));
+            let native = item["type"] == "timer";
+            // A reference to a saved timer is not a zero-length definition.
+            // Keep unbound "Auto" widgets following the active timer.
+            let saved = project
+                .interchange_data
+                .as_deref()
+                .and_then(|m| m["manifest"]["timers"].get(&key));
+            let raw = saved.filter(|d| d.is_object()).unwrap_or(raw);
+            if native
+                && self.spec(&key).is_none()
+                && (!raw["type"].is_string()
+                    && !raw["start"].is_number()
+                    && !raw["end"].is_number()
+                    || raw["startDynamic"].is_string()
+                    || raw["endDynamic"].is_string())
+            {
+                continue;
+            }
             if self.spec(&key).is_none() && raw.is_object() {
                 let target = match raw["type"].as_str() {
                     Some("clock") => Target::Clock(raw["time"].as_str().unwrap_or("00:00").into()),
@@ -461,7 +488,7 @@ impl Planner {
             if start {
                 self.start(&key, tick, true);
             }
-            if !shown {
+            if !shown && !native {
                 self.show(screen, &key, tick);
                 self.slide_timer = Some(key.clone());
                 shown = true;

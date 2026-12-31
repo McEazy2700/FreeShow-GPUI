@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from visual import OUT, grab, send, wait_for, window
 from startup import close_window
 
@@ -31,9 +32,11 @@ def exercise(binary, private):
         try:
             desk=wait_for(lambda:window("FreeShow GPUI"))
             wait_for(lambda:(private/"FreeShow-GPUI/session.json").exists())
+            time.sleep(1)
             send("Home")
             send("Control_L+o")
             audience=wait_for(lambda:window("FreeShow • Output"))
+            time.sleep(.9)
             # Compare actual coverage. A stale take, swapped wedge or opaque
             # ring center must fail even if labels are still readable.
             for i,name in enumerate(names):

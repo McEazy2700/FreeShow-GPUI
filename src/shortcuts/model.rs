@@ -52,6 +52,7 @@ catalog! {
     }
     "Project" => {
         Find: "Search" ["ctrl-f","ctrl-g"],
+        Replace: "Find and replace" ["ctrl-h"],
         New: "New show" ["ctrl-n"],
         Import: "Import shows" ["ctrl-i"],
         Save: "Save project or apply edits" ["ctrl-s"],

@@ -13,6 +13,7 @@ use std::{f32::consts::TAU, sync::Arc};
 #[derive(Debug)]
 pub enum Widget {
     Chart(crate::chart::Chart),
+    Indicator(crate::indicators::Indicator),
     Table(crate::table::Table),
     Code {
         size: u16,
@@ -26,6 +27,9 @@ pub enum Widget {
 impl Widget {
     pub fn read(v: &Value) -> Option<Arc<Self>> {
         match string(&v["type"]) {
+            "timer" | "slide_tracker" | "events" => crate::indicators::Indicator::read(v)
+                .map(Self::Indicator)
+                .map(Arc::new),
             "chart" => crate::chart::Chart::read(v).map(Self::Chart).map(Arc::new),
             "table" => crate::table::Table::read(v)
                 .ok()
@@ -95,9 +99,15 @@ impl Widget {
         }
     }
     pub fn ticking(&self) -> bool {
+        if let Self::Indicator(v) = self {
+            return v.ticks();
+        }
         !matches!(self, Self::Code { .. } | Self::Table(_) | Self::Chart(_))
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
+        if let Self::Indicator(indicator) = self.as_ref() {
+            return indicator.render(layer, box_view, width);
+        }
         if let Self::Chart(chart) = self.as_ref() {
             return chart.render(layer, box_view, width);
         }

@@ -610,7 +610,7 @@ impl Desk {
                         self.cue()
                             .layers
                             .iter()
-                            .filter(|l| l.widget.is_some() && !table::is_layer(l) && !matches!(l.widget.as_deref(),Some(widget::Widget::Chart(_))))
+                            .filter(|l| l.widget.is_some() && crate::indicators::from_layer(l).is_none() && !table::is_layer(l) && !matches!(l.widget.as_deref(),Some(widget::Widget::Chart(_))))
                             .map(|l| {
                                 let label = if matches!(
                                     l.widget.as_deref(),
@@ -623,6 +623,7 @@ impl Desk {
                                 button(cx, "delete", label, RemoveWidget(l.item))
                             }),
                     )
+                    .child(self.indicator_controls(cx))
                     .child(self.chart_tools(cx))
                     .child(title("Text box delay (seconds)"))
                     .child(
@@ -888,6 +889,7 @@ impl Desk {
         match self.page {
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
             "Scenes" => self.scenes_panel(main, width, cx),
+            "Replace" => self.replace_panel(main, cx),
             "Quick" => self.quick_panel(main, width, cx),
             "Organize" => self.organization_panel(main, cx),
             "Library" => self.catalog_panel(main, cx),
@@ -1027,6 +1029,7 @@ impl Desk {
         } else {
             layers.push(layer);
         }
+        self.indicator_preview(&mut preview);
         let box_buttons = row()
             .id("text-boxes")
             .overflow_x_scroll()
@@ -1724,6 +1727,7 @@ impl Render for Desk {
                         ("Undo", Undo(false)),
                         ("Redo", Undo(true)),
                         ("Edit slide", Page("Edit")),
+                        ("Find and replace…", Page("Replace")),
                         ("Quick edit…", Quick(quickedit::Action::Open(false))),
                         ("Add slide", Add),
                         ("Copy slide", CopySlide),

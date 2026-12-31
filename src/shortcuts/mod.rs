@@ -235,6 +235,7 @@ impl Desk {
             A::Stage => ToggleOutput(true),
             A::Fullscreen => Fullscreen,
             A::Find => Search,
+            A::Replace => Page("Replace"),
             A::New => New,
             A::Import => Open("Shows"),
             A::Save if self.page == "Draw" => Sketch(crate::drawing::Action::Save),
