@@ -183,7 +183,11 @@ fn accept(
                 Err(_) => return,
             };
             active = true;
-            if !addr.ip().is_loopback() {
+            // Winsock inherits nonblocking mode from the listener. REST
+            // reads and the shared-port HTTP peek need blocking I/O with
+            // deadlines, even when the client splits the body across packets.
+            // WebSocket upgrade enables nonblocking mode again after routing.
+            if !addr.ip().is_loopback() || socket.set_nonblocking(false).is_err() {
                 continue;
             }
             let (Ok(clone), Ok(mut sockets)) = (socket.try_clone(), shared.sockets.lock()) else {
