@@ -99,6 +99,17 @@ pub(super) struct Session {
     worker: Option<JoinHandle<Result<()>>>,
 }
 impl Session {
+    #[cfg(test)]
+    pub(super) fn synthetic() -> Self {
+        let control = Arc::new(Control::default());
+        control.running.store(true, Release);
+        control.gain.store(100, Release);
+        Self {
+            control,
+            worker: None,
+        }
+    }
+
     pub fn start(req: Request, gain: u32) -> Result<Self> {
         let control = Arc::new(Control::default());
         control.gain.store(gain.min(200), Release);

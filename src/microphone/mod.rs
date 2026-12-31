@@ -9,6 +9,7 @@ use std::{
 };
 mod device;
 mod signal;
+mod spectrum;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -24,6 +25,7 @@ pub(super) struct Panel {
     dialog: Option<u64>,
     serial: u64,
     review: Option<Request>,
+    review_visuals: bool,
     session: Option<Session>,
     peak: [u32; 2],
     message: String,
@@ -40,6 +42,7 @@ impl Default for Panel {
             dialog: None,
             serial: 0,
             review: None,
+            review_visuals: false,
             session: None,
             peak: [0; 2],
             message: String::new(),
@@ -62,8 +65,28 @@ enum Action {
     Pause,
     Stop,
     Disable,
+    ReviewVisuals,
+    ConfirmVisuals,
+    CancelVisuals,
+    DisableVisuals,
 }
 impl Panel {
+    fn source(&self) -> Option<&signal::Control> {
+        let c = &*self.session.as_ref()?.control;
+        (c.spectrum.enabled()
+            && c.running.load(Acquire)
+            && !c.stop.load(Acquire)
+            && !c.input_failed.load(Acquire)
+            && c.state.load(Acquire) & (PAUSE | MUTE) == 0)
+            .then_some(c)
+    }
+    pub(crate) fn visual_active(&self) -> bool {
+        self.source().is_some()
+    }
+    pub(crate) fn visual_bands(&self, now: std::time::Instant) -> Option<[f32; 128]> {
+        let c = self.source()?;
+        c.spectrum.read(c.state.load(Acquire), now)
+    }
     fn request(&self) -> Result<Request> {
         ensure!(
             self.session.is_none() && self.dialog.is_none() && self.scan.is_none(),
@@ -93,6 +116,7 @@ impl Panel {
     }
     pub(super) fn guard(&mut self, active: bool) {
         if !active {
+            self.review_visuals = false;
             self.dialog = None;
             self.review = None;
             if self.session.is_none() {
@@ -105,6 +129,8 @@ impl Panel {
         let Some(session) = self.session.take() else {
             return Ok(());
         };
+        self.review_visuals = false;
+        session.control.spectrum.set(false);
         let path = self.path.take();
         self.headphones = None;
         self.gain = 100;
@@ -144,7 +170,9 @@ impl Panel {
     }
     fn act(&mut self, action: Action, locked: bool, visible: bool) -> Result<()> {
         if matches!(action, Action::Stop) {
+            self.review_visuals = false;
             if let Some(session) = &self.session {
+                session.control.spectrum.set(false);
                 session.stop();
             }
             return Ok(());
@@ -154,7 +182,26 @@ impl Panel {
             let c = &session.control;
             ensure!(!c.stop.load(Acquire), "Microphone is stopping");
             let state = c.state.load(Acquire);
+            let confirm = std::mem::take(&mut self.review_visuals);
             match action {
+                Action::ReviewVisuals | Action::ConfirmVisuals => {
+                    ensure!(
+                        !locked
+                            && c.running.load(Acquire)
+                            && !c.input_failed.load(Acquire)
+                            && state & (MUTE | PAUSE) == 0,
+                        "Unlock and resume the microphone first"
+                    );
+                    ensure!(!c.spectrum.enabled(), "The visualizer is already active");
+                    if matches!(action, Action::ReviewVisuals) {
+                        self.review_visuals = true;
+                    } else {
+                        ensure!(confirm, "Review the visualizer first");
+                        c.spectrum.set(true);
+                    }
+                }
+                Action::DisableVisuals => c.spectrum.set(false),
+                Action::CancelVisuals => {}
                 Action::Disable => c.monitor.store(false, Release),
                 Action::Mute if !locked || state & MUTE == 0 => c.change(MUTE),
                 Action::Pause if !locked || state & PAUSE == 0 => c.change(PAUSE),
@@ -304,6 +351,47 @@ impl Desk {
 #[cfg(test)]
 mod guard_tests {
     use super::{Action, Panel, device::Endpoint, elapsed};
+
+    #[test]
+    fn visualizers_require_a_second_local_approval_and_never_replay_muted_audio() {
+        use std::time::Instant;
+        let session = super::device::Session::synthetic();
+        let mut callback = super::signal::capture::<i16>(session.control.clone(), 1, None, None);
+        let mut panel = Panel {
+            session: Some(session),
+            ..Panel::default()
+        };
+        let samples = [0, 12000, 0, -12000].repeat(64);
+        callback(&samples);
+        assert!(panel.visual_bands(Instant::now()).is_none());
+        assert!(panel.act(Action::ConfirmVisuals, false, true).is_err());
+        assert!(panel.act(Action::ReviewVisuals, false, false).is_err());
+        assert!(panel.act(Action::ReviewVisuals, true, true).is_err());
+        panel.act(Action::ReviewVisuals, false, true).unwrap();
+        panel.guard(false);
+        assert!(panel.act(Action::ConfirmVisuals, false, true).is_err());
+        panel.act(Action::ReviewVisuals, false, true).unwrap();
+        panel.act(Action::ConfirmVisuals, false, true).unwrap();
+        assert!(panel.visual_bands(Instant::now()).is_none());
+        for action in [Action::Mute, Action::Pause] {
+            callback(&samples);
+            assert!(panel.visual_bands(Instant::now()).unwrap()[64] > 0.1);
+            panel.act(action, true, true).unwrap();
+            callback(&samples);
+            assert!(!panel.visual_active());
+            assert!(panel.act(action, true, true).is_err());
+            panel.act(action, false, true).unwrap();
+            assert!(panel.visual_bands(Instant::now()).is_none());
+        }
+        panel.act(Action::DisableVisuals, true, true).unwrap();
+        callback(&samples);
+        assert!(!panel.visual_active());
+        panel.act(Action::ReviewVisuals, false, true).unwrap();
+        panel.act(Action::ConfirmVisuals, false, true).unwrap();
+        callback(&samples);
+        panel.act(Action::Stop, true, false).unwrap();
+        assert!(panel.visual_bands(Instant::now()).is_none());
+    }
 
     #[test]
     fn no_automatic_start_and_selection_review_is_single_use() {

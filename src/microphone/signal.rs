@@ -15,6 +15,7 @@ pub(super) const MUTE: u64 = 2;
 
 #[derive(Default)]
 pub(super) struct Control {
+    pub spectrum: super::spectrum::Tap,
     pub stop: AtomicBool,
     pub state: AtomicU64,
     pub gain: AtomicU32,
@@ -37,6 +38,9 @@ impl Control {
         // pair occurs between two consecutive output callbacks.
         let old = self.state.load(Acquire);
         self.state.store(old.wrapping_add(4) ^ bit, Release);
+        if self.spectrum.enabled() {
+            self.spectrum.set(true);
+        }
     }
 }
 #[derive(Clone)]
@@ -65,6 +69,7 @@ where
         }
         control.callbacks.fetch_add(1, Release);
         let stamp = Instant::now();
+        let token = control.spectrum.token();
         let gain = control.gain.load(Relaxed).min(200) as f32 / 100.;
         for input in data.chunks(SAMPLES / width * channels) {
             let state = control.state.load(Acquire);
@@ -103,6 +108,11 @@ where
                     p.fetch_max(value, Relaxed);
                 }
                 control.clipped.fetch_add(clipped, Relaxed);
+                if token & 1 != 0 {
+                    control
+                        .spectrum
+                        .feed(token, state, width, &b.pcm[..b.len], stamp);
+                }
             }
             if let Some(q) = &monitor
                 && state & MUTE == 0

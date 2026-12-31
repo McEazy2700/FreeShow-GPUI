@@ -21,3 +21,5 @@ Open **Live → Microphone**. Scanning, capture, recording and monitoring each r
 ## Checks before use
 
 Automated tests use synthetic samples and temporary files. They cover consent, channel selection, mute, pause, clipping, stale monitoring packets, queue loss, WAV timing, header updates and overwrite protection. They never open hardware. Rehearse with the actual OS, microphone, headphones and recording drive. Verify input permissions, monitor isolation, physical disconnect behavior and playback of a saved file before relying on the setup for an event.
+
+For optional microphone-driven graphics, see [Audio visualizer slide items](../visualizer/README.md). Separate approval is required for each microphone session.

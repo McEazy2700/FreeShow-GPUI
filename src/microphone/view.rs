@@ -12,7 +12,7 @@ fn key(cx: &Context<Desk>, label: &'static str, action: Action) -> Stateful<Div>
         .rounded_sm()
         .cursor_pointer()
         .hover(|d| d.bg(crate::theme::chrome(0x535a6b)))
-        .child(label)
+        .child(crate::locale::tr(label))
         .on_click(cx.listener(move |desk, _, w, cx| {
             w.focus(&desk.focus);
             let result = if matches!(action, Action::Choose) {
@@ -23,6 +23,11 @@ fn key(cx: &Context<Desk>, label: &'static str, action: Action) -> Stateful<Div>
             };
             if let Err(e) = result {
                 desk.microphone.message = e.to_string();
+            } else if matches!(
+                action,
+                Action::DisableVisuals | Action::Pause | Action::Mute | Action::Stop
+            ) {
+                desk.tick_visualizers(cx);
             }
             cx.notify();
         }))
@@ -82,6 +87,10 @@ impl Desk {
             "Mic paused • Stop"
         } else if state & MUTE != 0 {
             "Mic muted • Stop"
+        } else if s.control.spectrum.enabled() && m.path.is_some() {
+            "MIC REC + Visuals • Stop"
+        } else if s.control.spectrum.enabled() {
+            "Mic + Visuals • Stop"
         } else if m.path.is_some() {
             "MIC REC • Stop"
         } else if s.control.monitor.load(Acquire) {
@@ -190,6 +199,36 @@ impl Desk {
                 .child(meter(if channels > 1 { "Left" } else { "Mono" }, m.peak[0]));
             if channels > 1 {
                 panel = panel.child(meter("Right", m.peak[1]));
+            }
+            if c.spectrum.enabled() {
+                let label = if m.visual_active() {
+                    "Slide visualizers active"
+                } else {
+                    "Slide visualizers paused"
+                };
+                panel = panel.child(line().child(title(label)).child(key(
+                    cx,
+                    "Visualizers off",
+                    Action::DisableVisuals,
+                )));
+            } else if m.review_visuals {
+                const PERMISSION: &str = "All visualizer items can respond to this microphone, including on audience outputs and broadcasts. Only frequency levels drive the graphics. This applies until switched off or the microphone stops.";
+                panel = panel
+                    .child(div().text_color(rgb(0xffcb78)).child(PERMISSION))
+                    .child(
+                        line()
+                            .child(key(cx, "Cancel", Action::CancelVisuals))
+                            .child(
+                                key(cx, "Enable slide visualizers", Action::ConfirmVisuals)
+                                    .bg(rgb(0x245652)),
+                            ),
+                    );
+            } else if !self.locked && state & (MUTE | PAUSE) == 0 && c.running.load(Acquire) {
+                panel = panel.child(line().child(key(
+                    cx,
+                    "Drive slide visualizers…",
+                    Action::ReviewVisuals,
+                )));
             }
             let lost = c.lost.load(Acquire);
             let clipped = c.clipped.load(Acquire);
