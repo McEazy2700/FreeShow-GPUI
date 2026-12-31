@@ -23,6 +23,7 @@ mod library;
 mod live;
 mod locale;
 mod macros;
+mod microphone;
 mod obs;
 #[cfg(test)]
 mod operator;
@@ -216,6 +217,11 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                             }
                             if let Err(e) = d.writer.flush() {
                                 d.status = format!("{e} • Export a project copy before exiting.");
+                                cx.notify();
+                                return false;
+                            }
+                            if let Err(e) = d.microphone.close() {
+                                d.status = e.to_string();
                                 cx.notify();
                                 return false;
                             }
@@ -566,6 +572,7 @@ struct Selection {
 }
 struct Desk {
     broadcast: broadcast::Panel,
+    microphone: microphone::Panel,
     macros: macros::Deck,
     api: api::Panel,
     probe_frame: bool,
@@ -648,6 +655,7 @@ impl Desk {
         let mut d = Self {
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
+            microphone: Default::default(),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
@@ -728,6 +736,7 @@ impl Desk {
                         d.tick_audio(cx);
                         d.tick_obs(cx);
                         d.tick_broadcast(cx);
+                        d.tick_microphone(cx);
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
@@ -926,6 +935,8 @@ impl Desk {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.broadcast_guard();
+        self.microphone
+            .guard(self.page == "Microphone" && !self.locked);
         if self.drawer != "Player" {
             self.preview.close();
         }
@@ -1359,6 +1370,7 @@ impl Desk {
                 self.check_quick_edit(cx)?;
                 self.check_scene_draft(cx)?;
                 self.writer.flush()?;
+                self.microphone.close()?;
                 self.broadcast.stop();
                 w.remove_window();
             }

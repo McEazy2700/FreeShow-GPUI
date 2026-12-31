@@ -897,6 +897,7 @@ impl Desk {
             "API" => self.api_panel(main, cx),
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
+            "Microphone" => self.microphone_panel(main, cx),
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
@@ -1186,7 +1187,9 @@ impl Desk {
             }
             "Live" => {
                 let (head, content) = self.live_tray(cx);
-                controls = controls.child(head);
+                controls = controls
+                    .child(button(cx, "", "Microphone", Page("Microphone")))
+                    .child(head);
                 body = body.child(content);
             }
             "Variables" => {
@@ -1570,6 +1573,7 @@ impl Render for Desk {
                 .when(self.menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
             );
         }
+        head = self.microphone_badge(head, cx);
         head = self.camera_alert(head, cx);
         head = self.obs_badge(head, cx);
         head = self.macro_badge(head, cx);
