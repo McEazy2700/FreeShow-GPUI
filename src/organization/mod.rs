@@ -11,7 +11,7 @@ use crate::{
     value,
 };
 use anyhow::{Context as _, Result, ensure};
-pub(crate) use categories::{Filter, Kind, favorite};
+pub(crate) use categories::{Filter, Kind, Scope, favorite};
 use serde_json::{Value as V, json};
 use shelf::{Change, Shelf};
 use std::sync::Arc;
