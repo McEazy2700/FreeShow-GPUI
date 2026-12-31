@@ -173,10 +173,25 @@ def run(binary,private):
         previous_stage=None
         for i,name in enumerate(tests):
             if i:send("Right")
-            time.sleep(1.45 if name=="video" else .55)
+            take_time=time.monotonic()
+            time.sleep(.55)
             img=after_change(audience,name,previous)
             # In the first quarter of the stage header only the group name changes.
             previous_stage=after_change(stage,"stage-"+name,previous_stage,(0,0,215,49))
+            if name=="video":
+                # A text-only frame can arrive before the decoder. Require
+                # two distinct frames of the actual color-bar fixture.
+                def decoded(label, first=None):
+                    frame=grab(audience,label)
+                    pix=frame.resize((96,54))
+                    colors=pix.get_flattened_data() if hasattr(pix,"get_flattened_data") else pix.getdata()
+                    if sum(r>180 and g<120 and b<120 for r,g,b in colors)<100:
+                        return None
+                    if first is not None and frame.tobytes()==first.tobytes():
+                        return None
+                    return frame
+                img=wait_for(lambda:decoded("video"))
+                print(f"First verified color bars after {time.monotonic()-take_time:.2f} s including stage capture")
             if name=="blank":
                 def cleared():
                     shot=grab(audience,name)
@@ -217,7 +232,7 @@ def run(binary,private):
                 check(max(map(max,pixels))<60,"Clear background left output visible")
             elif name=="video":
                 time.sleep(.4)
-                other=grab(audience,"video-2")
+                other=wait_for(lambda:decoded("video-2",img))
                 check(img.tobytes()!=other.tobytes() and red>1000,"Motion background is static or missing")
             else:
                 check(white>70,name+" has no readable text")

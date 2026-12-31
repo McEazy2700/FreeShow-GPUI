@@ -49,6 +49,8 @@ Run `python3 scripts/soak.py /tmp/freeshow-load target/debug/freeshow-gpui 20` w
 
 On the Linux debug build with software graphics, the initial 100-key run verified 20 blocks and held at 21 threads. Resident memory went from 172.4 MiB after opening the output to 183.0 MiB after 100 keys. This short run cannot establish long-term stability or predict Windows GPU memory use.
 
+[The longer run](large-show-1000.json) used 200 blocks, 1,000 navigation keys and 5,000 layout references. In 452.42 seconds, all 200 OCR checks found the expected audience text and none detected the private note. The process stayed at 21 threads. Sampled resident memory started at 208.1 MiB, peaked at 210.6 MiB and ended at 199.4 MiB. This run used the Linux debug build on Xvfb with software rendering. OCR, window capture and key injection are included in the elapsed time.
+
 ## Remaining compatibility work
 
 The native client currently speaks a separate remote protocol. Check upstream API compatibility, provider and cloud sync, import and export formats, live capture, NDI, streaming integrations, translation coverage, accessibility, dynamic content, effects and per-item animation separately before relying on this port in a production event. The benchmarks in this repository do not establish end-to-end performance against the original application.
