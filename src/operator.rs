@@ -423,7 +423,8 @@ fn operator_windows() {
                                     }
                                     184..=188 => d.exercise_shapes(step - 184, w, cx),
                                     189..=191 => d.exercise_replace(step-189,w,cx),
-                                    192 => {
+                                    192..=196 => d.exercise_profiles(step - 192, w, cx),
+                                    197 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -433,7 +434,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 192 {
+                if step == 197 {
                     break;
                 }
                 if advance {

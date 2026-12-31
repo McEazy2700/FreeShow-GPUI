@@ -908,6 +908,7 @@ impl Desk {
             "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
+            "Profiles" => self.profiles_panel(main, cx),
             "Themes" => self.themes_panel(main, cx),
             "Language" => main.child(
                 col()
@@ -1136,6 +1137,7 @@ impl Desk {
             })
             .child(button(cx, "settings", "FreeShow API", Page("API")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
+            .child(self.profile_settings(cx))
             .child(button(cx, "paint", "Themes", Page("Themes")))
             .child(button(cx, "text", tr("Language"), Page("Language")))
             .child(title("Output displays"))
@@ -1652,6 +1654,7 @@ impl Render for Desk {
         head = self.macro_badge(head, cx);
         head = self.broadcast_badge(head, cx);
         head = self.api_badge(head, cx);
+        head = self.profile_badge(head, cx);
         if !self.status.is_empty() {
             head = head.child(
                 button(cx, "", self.status.clone(), Dismiss)

@@ -34,6 +34,7 @@ mod overlays;
 mod panes;
 mod planning;
 mod position;
+mod profiles;
 mod project;
 mod quickedit;
 mod remote;
@@ -107,13 +108,7 @@ fn col() -> Div {
     div().flex().flex_col()
 }
 fn home() -> PathBuf {
-    #[cfg(test)]
-    if let Some(dir) = operator::DATA.get() {
-        return dir.clone();
-    }
-    dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("FreeShow-GPUI")
+    profiles::home()
 }
 fn frame_milestone(message: &str) {
     if std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1") {
@@ -244,6 +239,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
 }
 #[derive(Clone, Debug)]
 enum Cmd {
+    Profile(profiles::Action),
     Stage(stage::Action),
     Plan(planning::Action),
     Variable(variables::Action),
@@ -589,6 +585,7 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    profiles: Option<profiles::Panel>,
     broadcast: broadcast::Panel,
     microphone: microphone::Panel,
     macros: macros::Deck,
@@ -663,6 +660,7 @@ impl Desk {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         locale::init();
         let (project, writer, status) = session::Writer::open(&home());
+        let status = profiles::initial_status(status);
         let show = 1.min(project.shows.len() - 1);
         let init = &project.shows[show];
         let editor = Editor::new(init, &init.cues[0], w, cx);
@@ -675,6 +673,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            profiles: None,
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
             microphone: Default::default(),
@@ -1242,7 +1241,11 @@ impl Desk {
                     .ok_or_else(|| anyhow::anyhow!("Language unavailable"))?;
                 locale::select(&lang.0)?;
             }
+            Profile(action) => self.profile_action(action, w, cx)?,
             Page(p) => {
+                if p == "Profiles" {
+                    self.open_profiles(w, cx);
+                }
                 if p == "Routing" {
                     self.scan_outputs(cx);
                 }
