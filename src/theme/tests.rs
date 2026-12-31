@@ -104,6 +104,13 @@ fn malformed_values_do_not_replace_the_last_readable_store() {
     b.active = 900;
     assert!(b.save(&path).is_err());
     assert_eq!(Book::load(&path).unwrap().active, 0);
+    // Wrappers are accepted during import only. The persisted registry
+    // must always be safe to consume directly when restoring selection.
+    let wrapper = json!({"theme":builtins()[2]});
+    assert_eq!(model::document(wrapper.clone()).unwrap(), builtins()[2]);
+    let bad = json!({"active":builtins().len(),"custom":[wrapper]});
+    std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    assert!(Book::load(&path).is_err());
 }
 
 impl Desk {

@@ -138,12 +138,16 @@ pub fn document(raw: V) -> Result<V> {
     } else {
         raw
     };
-    Palette::from_document(&doc)?;
+    validate_document(&doc)?;
+    Ok(doc)
+}
+fn validate_document(doc: &V) -> Result<()> {
+    Palette::from_document(doc)?;
     ensure!(
-        serde_json::to_vec(&doc)?.len() <= MAX_THEME,
+        serde_json::to_vec(doc)?.len() <= MAX_THEME,
         "Theme exceeds 64 KiB"
     );
-    Ok(doc)
+    Ok(())
 }
 pub fn read(path: &Path) -> Result<Vec<V>> {
     ensure!(crate::local_file(path), "Choose a local theme file");
@@ -167,7 +171,7 @@ pub fn read(path: &Path) -> Result<Vec<V>> {
 }
 pub fn export(path: &Path, doc: &V) -> Result<()> {
     ensure!(crate::local_file(path), "Choose a local destination");
-    document(doc.clone())?;
+    validate_document(doc)?;
     crate::show::save(path, &serde_json::to_vec_pretty(doc)?)
 }
 
@@ -187,7 +191,7 @@ impl Book {
         ensure!(self.custom.len() <= MAX_CUSTOM, "Up to 128 custom themes");
         self.get(self.active)?;
         for doc in &self.custom {
-            document(doc.clone())?;
+            validate_document(doc)?;
         }
         Ok(())
     }
