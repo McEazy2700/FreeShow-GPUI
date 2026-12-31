@@ -1,4 +1,7 @@
-use super::layout::*;
+use super::{
+    layout::*,
+    sources::{Sources, Strip},
+};
 use crate::{Desk, Layer, Screen, col};
 use gpui::{prelude::*, *};
 use std::{borrow::Cow, cell::RefCell, rc::Rc, sync::Arc};
@@ -10,6 +13,7 @@ pub struct Snapshot {
     layout: Arc<Layout>,
     title: String,
     total: usize,
+    sources: Arc<Sources>,
     clocks: std::collections::HashMap<Option<String>, crate::planning::LiveTimer>,
     cache: Cache,
 }
@@ -23,9 +27,17 @@ impl Desk {
     pub(super) fn stage_for(&self, layout: Arc<Layout>, cache: Cache) -> Snapshot {
         let show = self
             .screen
-            .position
+            .dynamic
             .as_ref()
-            .and_then(|(key, _)| self.project().shows.iter().find(|s| s.key == *key));
+            .map(|s| s.live_show())
+            .or_else(|| {
+                let key = &self.screen.position.as_ref()?.0;
+                self.project()
+                    .shows
+                    .iter()
+                    .find(|s| s.key == *key)
+                    .map(Arc::as_ref)
+            });
         let mut layout = layout;
         if layout
             .items
@@ -57,6 +69,7 @@ impl Desk {
         }
         Snapshot {
             clocks,
+            sources: Arc::new(Sources::new(self, &layout, show)),
             layout,
             cache,
             title: show.map(|s| s.name().to_owned()).unwrap_or_default(),
@@ -68,15 +81,13 @@ impl Snapshot {
     pub fn has_output(&self) -> bool {
         self.layout.has_output()
     }
-    fn text<'a>(&'a self, item: &'a Item, s: &'a Screen) -> Cow<'a, str> {
+    fn text<'a>(&'a self, i: usize, item: &'a Item, s: &'a Screen) -> Cow<'a, str> {
         use Kind::*;
         let c = s.current.as_deref();
         let next = s.next.as_deref();
         Cow::Borrowed(match item.kind {
-            Current => c.map_or("", |c| &c.text),
-            Next => next.map_or("", |c| &c.text),
-            Notes => c.map_or("", |c| &c.notes),
-            NextNotes => next.map_or("", |c| &c.notes),
+            Current | Next => self.sources.cues.get(&i).map_or("", |c| c.text.as_ref()),
+            Notes | NextNotes => self.sources.cues.get(&i).map_or("", |c| c.notes.as_ref()),
             Group => c.map_or("", |c| &c.group),
             NextGroup => next.map_or("", |c| &c.group),
             Message => &s.overlay,
@@ -122,25 +133,107 @@ impl Snapshot {
             .filter(|(_, v)| v.visible)
         {
             let [x, y, iw, ih] = item.rect.0.map(|v| v as f32 * scale);
-            let container = col()
+            let o = &item.options;
+            let mut container = col()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
                 .w(px(iw))
                 .h(px(ih))
-                .justify_center()
                 .overflow_hidden();
+            container = match o.vertical {
+                -1 => container.justify_start(),
+                1 => container.justify_end(),
+                _ => container.justify_center(),
+            };
+            if let Some(color) = o.panel {
+                container = container.bg(rgb(color));
+            }
+            let source = self.sources.cues.get(&i).map(Arc::as_ref);
+            let text = self.text(i, item, s);
+            if self.layout.labels.enabled
+                && (self.layout.labels.empty || !text.is_empty() || item.kind == Kind::Output)
+            {
+                let size = (item.size as f32 * 0.38).clamp(13., 30.) * scale;
+                container = container.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .text_size(px(size))
+                        .line_height(px(size * 1.1))
+                        .text_color(rgb(self.layout.labels.color))
+                        .child(item.name()),
+                );
+            }
             if item.kind == Kind::Output {
                 let content = s.frame(iw.min(ih * 16. / 9.), fonts);
                 root = root.child(container.items_center().child(content));
                 continue;
             }
+            if item.kind == Kind::Position {
+                if o.tracker_name() == "Bar" {
+                    let n = s.position.as_ref().map_or(0, |p| p.1 + 1);
+                    let extent = (n as f32 / self.total.max(1) as f32).clamp(0., 1.);
+                    root = root.child(
+                        container
+                            .bg(rgba(0xffffff30))
+                            .child(div().h_full().w(px(iw * extent)).bg(rgb(o.accent()))),
+                    );
+                    continue;
+                }
+                if let Some(strip) = self.sources.strips.get(&i) {
+                    root = root.child(container.child(strip.render(item, iw, ih, scale)));
+                    continue;
+                }
+            }
+            if let Some(widget) = self.sources.clocks.get(&i) {
+                let mut layer = Layer::blank(i);
+                layer.size = item.size as f32;
+                layer.fg = item.fg;
+                layer.bounds = item.rect.0.map(|v| v as f32);
+                root = root.child(widget.render(&layer, container, w));
+                continue;
+            }
+            if let Some(c) = source.filter(|_| matches!(item.kind, Kind::Current | Kind::Next)) {
+                if o.media {
+                    let visual = if item.offset() == 0 && !s.hide_bg {
+                        s.motion.as_ref().map(|im| img(im.clone()))
+                    } else {
+                        None
+                    }
+                    .or_else(|| c.image.as_ref().map(|path| img(path.clone())));
+                    if let Some(image) = visual {
+                        container = container.child(
+                            image
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .object_fit(ObjectFit::Cover),
+                        );
+                    }
+                }
+                if o.keep_style && !item.chords.enabled {
+                    let ww = iw.min(ih * 16. / 9.);
+                    let body = crate::screen::items(
+                        c,
+                        ww,
+                        Default::default(),
+                        false,
+                        !o.media,
+                        fonts,
+                        None,
+                        None,
+                    );
+                    root = root.child(
+                        container
+                            .items_center()
+                            .child(div().relative().w(px(ww)).h(px(ww * 9. / 16.)).child(body)),
+                    );
+                    continue;
+                }
+            }
             if item.chords.enabled {
-                let source = match item.kind {
-                    Kind::Current => s.current.as_deref(),
-                    Kind::Next => s.next.as_deref(),
-                    _ => None,
-                };
                 let frame = crate::chords::Frame {
                     width: iw,
                     height: ih,
@@ -155,8 +248,8 @@ impl Snapshot {
                     continue;
                 }
             }
-            let text = self.text(item, s);
             if text.is_empty() {
+                root = root.child(container);
                 continue;
             }
             let bounds = item.rect.0.map(|v| v as f32);
@@ -186,7 +279,7 @@ impl Snapshot {
                 layer.rich = crate::rich::Rich::plain(layer);
             }
             let (size, label) = layer.rich.label(layer, fonts);
-            let size = (size * scale).max(0.5);
+            let size = (if o.fixed { item.size as f32 } else { size } * scale).max(0.5);
             let align = match item.align.as_str() {
                 "left" => TextAlign::Left,
                 "right" => TextAlign::Right,
@@ -205,5 +298,63 @@ impl Snapshot {
             );
         }
         root
+    }
+}
+
+impl Strip {
+    fn render(&self, item: &Item, w: f32, h: f32, scale: f32) -> Div {
+        let vertical = h > w;
+        let size = (item.size as f32 * scale).min(h * 0.82).max(1.);
+        let len = self.items.len();
+        let selected = self
+            .items
+            .iter()
+            .position(|(_, active)| *active)
+            .unwrap_or(0);
+        let slots = if vertical {
+            (h / (size * 1.3)) as usize
+        } else {
+            (w / (size * 2.25)) as usize
+        };
+        let count = slots.clamp(1, len.max(1));
+        let first = selected
+            .saturating_sub(count / 2)
+            .min(len.saturating_sub(count));
+        let strip = if vertical { col() } else { crate::row() };
+        strip
+            .size_full()
+            .justify_center()
+            .gap(px(6. * scale))
+            .children(
+                self.items
+                    .iter()
+                    .skip(first)
+                    .take(count)
+                    .map(|(name, active)| {
+                        let fg = if *active {
+                            item.options.accent()
+                        } else {
+                            item.fg
+                        };
+                        let width = if vertical {
+                            w
+                        } else {
+                            w / count as f32 - 6. * scale
+                        };
+                        let font = size
+                            .min(width / (name.chars().count().max(1) as f32 * 0.61))
+                            .max(0.5);
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_center()
+                            .text_color(rgb(fg))
+                            .text_size(px(font))
+                            .line_height(px(font * 1.1))
+                            .when(*active, |v| v.font_weight(FontWeight::BOLD))
+                            .child(name.clone())
+                    }),
+            )
     }
 }

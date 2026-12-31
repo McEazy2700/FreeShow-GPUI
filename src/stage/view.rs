@@ -55,7 +55,7 @@ fn point_in_layout(p: Point<Pixels>, b: Bounds<Pixels>) -> [f32; 2] {
 }
 impl Desk {
     pub fn stage_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        use Action::*;
+        use super::Action::*;
         let d = &self.designer;
         let width = (width - 32.).max(100.);
         let mut body = col()
@@ -191,7 +191,7 @@ impl Desk {
                         .text_size(px(10.))
                         .line_height(px(13.))
                         .bg(rgba(0x121426c5))
-                        .child(item.kind.name()),
+                        .child(item.name()),
                 )
                 .when(selected, |b| {
                     b.child(
@@ -257,16 +257,16 @@ impl Desk {
         )
     }
     fn stage_tools(&self, draft: &Draft, cx: &Context<Self>) -> Div {
-        use Action::*;
+        use super::Action::*;
         let mut tools = col().w_full().gap_2().flex_none();
         let layers =
             band()
                 .child(hint("Layers"))
                 .children(draft.data.items.iter().enumerate().map(|(n, item)| {
                     let label = if item.visible {
-                        item.kind.name().to_owned()
+                        item.name()
                     } else {
-                        format!("○ {}", item.kind.name())
+                        format!("○ {}", item.name())
                     };
                     button(cx, label, Pick(n)).when(n == draft.selected, |b| b.bg(rgb(ACCENT)))
                 }));
@@ -284,6 +284,84 @@ impl Desk {
                     .child(button(cx, "Copy", Copy))
                     .child(button(cx, "Remove", Remove)),
             );
+            use super::options::Change as C;
+            let o = &item.options;
+            let control = |title: &str, change: C, active: bool| {
+                button(cx, title, Configure(change)).when(active, |b| b.bg(rgb(ACCENT)))
+            };
+            if matches!(
+                item.kind,
+                Kind::Current | Kind::Next | Kind::Notes | Kind::NextNotes
+            ) {
+                let mut source = band()
+                    .child(hint("Slide offset"))
+                    .child(control("−", C::Offset(-1), false))
+                    .child(hint(format!("{:+}", item.offset())))
+                    .child(control("+", C::Offset(1), false));
+                if matches!(item.kind, Kind::Current | Kind::Next) {
+                    source = source
+                        .child(hint("Text box"))
+                        .child(control("−", C::Box(-1), false))
+                        .child(hint(if o.number == 0 {
+                            "All".into()
+                        } else {
+                            o.number.to_string()
+                        }))
+                        .child(control("+", C::Box(1), false));
+                    if item.offset() != 0 {
+                        source = source
+                            .child(hint("Lines"))
+                            .child(control("−", C::Lines(-1), false))
+                            .child(hint(if o.lines == 0 {
+                                "All".into()
+                            } else {
+                                o.lines.to_string()
+                            }))
+                            .child(control("+", C::Lines(1), false));
+                    }
+                    source = source
+                        .child(control("Keep style", C::KeepStyle, o.keep_style))
+                        .child(control("Include media", C::Media, o.media));
+                    if !o.keep_style && o.number == 0 {
+                        source = source.child(control("Invert boxes", C::Invert, o.invert));
+                    }
+                }
+                tools = tools.child(source);
+            }
+            if item.kind == Kind::Clock {
+                tools = tools.child(band().child(hint("Clock")).child(control(
+                    o.clock_name(),
+                    C::Clock,
+                    false,
+                )));
+            }
+            if item.kind == Kind::Position {
+                let mut tracker = band()
+                    .child(hint("Progress"))
+                    .child(control(o.tracker_name(), C::Tracker, false))
+                    .child(control("Accent", C::Accent, false).text_color(rgb(o.accent())));
+                if o.tracker_name() == "Groups" {
+                    tracker = tracker
+                        .child(control(
+                            "Initials",
+                            C::Short,
+                            o.tracker["oneLetter"] == true,
+                        ))
+                        .child(control(
+                            "Child progress",
+                            C::Child,
+                            o.tracker["childProgress"] == true,
+                        ));
+                }
+                if o.tracker_name() == "Project" {
+                    tracker = tracker.child(control(
+                        o.tracker["projectMetadata"].as_str().unwrap_or("name"),
+                        C::Project,
+                        false,
+                    ));
+                }
+                tools = tools.child(tracker);
+            }
             if item.kind == Kind::Label {
                 tools = tools.child(Input::new(&draft.text));
             }
@@ -317,11 +395,38 @@ impl Desk {
                         .child(button(cx, "+", Size(4)))
                         .child(button(cx, "Bold", Bold).when(item.bold, |b| b.bg(rgb(ACCENT))))
                         .child(button(cx, format!("Align {}", item.align), Align))
+                        .child(control(o.vertical_name(), C::Vertical, false))
+                        .child(control(
+                            if o.fixed { "Fixed size" } else { "Fit text" },
+                            C::Fit,
+                            o.fixed,
+                        ))
+                        .child(control("Box color", C::Panel, o.panel.is_some()))
                         .child(palette(cx, true, item.fg)),
                 );
             }
         }
+        use super::options::Header as H;
+        let labels = &draft.data.labels;
         tools
+            .child(
+                band()
+                    .child(hint("Layout"))
+                    .child(
+                        button(cx, "Labels", Header(H::Labels))
+                            .when(labels.enabled, |b| b.bg(rgb(ACCENT))),
+                    )
+                    .when(labels.enabled, |bar| {
+                        bar.child(
+                            button(cx, "Label color", Header(H::Color))
+                                .text_color(rgb(labels.color)),
+                        )
+                        .child(
+                            button(cx, "Show on empty", Header(H::Empty))
+                                .when(labels.empty, |b| b.bg(rgb(ACCENT))),
+                        )
+                    }),
+            )
             .child(palette(cx, false, draft.data.background))
             .child(
                 band()

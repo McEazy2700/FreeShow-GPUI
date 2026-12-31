@@ -1,5 +1,6 @@
 //! Stage geometry is always in 1920 × 1080 design coordinates, independently
 //! of editor zoom, monitor DPI and the stage window's aspect ratio.
+use super::options::{Labels, Options};
 use crate::show::{Layer, color, id};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,8 @@ impl Rect {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     #[serde(default)]
+    pub(super) options: Options,
+    #[serde(default)]
     pub chords: crate::chords::Style,
     pub kind: Kind,
     pub rect: Rect,
@@ -133,6 +136,7 @@ impl Item {
         Self {
             kind,
             rect: Rect(rect),
+            options: Options::default(),
             size,
             bold: false,
             fg,
@@ -151,6 +155,8 @@ impl Item {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
+    #[serde(default)]
+    pub(super) labels: Labels,
     pub name: String,
     pub background: u32,
     pub items: Vec<Item>,
@@ -160,6 +166,7 @@ impl Default for Layout {
         use Kind::*;
         Self {
             name: "Confidence".into(),
+            labels: Labels::default(),
             background: 0x050509,
             items: [Group, Timer, Clock, Current, Notes, Next]
                 .into_iter()
@@ -170,9 +177,11 @@ impl Default for Layout {
 }
 impl Layout {
     pub fn has_output(&self) -> bool {
-        self.items
-            .iter()
-            .any(|i| i.visible && i.kind == Kind::Output)
+        self.items.iter().any(|i| {
+            i.visible
+                && (i.kind == Kind::Output
+                    || i.kind == Kind::Current && i.offset() == 0 && i.options.media)
+        })
     }
     pub fn split() -> Self {
         use Kind::*;
@@ -206,7 +215,10 @@ impl Layout {
             (1..=MAX_ITEMS).contains(&self.items.len()),
             "A stage requires 1–{MAX_ITEMS} items"
         );
-        ensure!(self.background <= 0xffffff, "Invalid stage background");
+        ensure!(
+            self.labels.color <= 0xffffff && self.background <= 0xffffff,
+            "Invalid stage background"
+        );
         for item in &self.items {
             ensure!(
                 item.rect.fit() == item.rect,
@@ -220,6 +232,7 @@ impl Layout {
                 matches!(item.align.as_str(), "left" | "right" | "center"),
                 "Invalid text alignment"
             );
+            item.options.validate()?;
             ensure!(item.label.len() <= 8192, "Stage text is too long");
         }
         Ok(())
@@ -227,6 +240,7 @@ impl Layout {
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let mut doc = json!({"id":id(),"name":self.name,"settings":{"color":format!("#{:06x}",self.background),"resolution":{"width":1920,"height":1080}},"items":{}});
+        self.labels.write(&mut doc["settings"]);
         let mut order = vec![];
         for item in &self.items {
             let key = id();
@@ -237,8 +251,16 @@ impl Layout {
                 "left: {x}px;top: {y}px;width: {w}px;height: {h}px;font-size: {}px;color: #{:06x};font-weight: {weight};",
                 item.size, item.fg
             );
-            let align = format!("text-align: {};align-items: center;", item.align);
+            let vertical = match item.options.vertical {
+                -1 => "flex-start",
+                1 => "flex-end",
+                _ => "center",
+            };
+            let align = format!("text-align: {};align-items: {vertical};", item.align);
+            let offset = item.options.offset.map_or(offset, i32::from);
             let mut entry = json!({"type":kind,"slideOffset":offset,"enabled":item.visible,"style":style,"align":align});
+            entry["alignX"] = json!(item.align);
+            item.options.write(&mut entry);
             if kind == "slide_text" {
                 entry["chords"] = item.chords.write();
             }
@@ -247,7 +269,19 @@ impl Layout {
             {
                 entry["timer"] = json!({"id":id});
             }
-            if kind == "text" {
+            if item.kind == Kind::Label
+                && let Some(key) = item
+                    .label
+                    .strip_prefix("{#var:")
+                    .and_then(|v| v.strip_suffix('}'))
+                && !key.is_empty()
+                && key.len() <= 230
+                && !key.contains(['{', '}', '|', '?'])
+                && !key.chars().any(char::is_control)
+            {
+                entry["type"] = json!("variable");
+                entry["variable"] = json!({"id": key});
+            } else if kind == "text" {
                 let text = if item.kind == Kind::Label {
                     item.label.as_str()
                 } else {
@@ -302,17 +336,38 @@ impl Layout {
             if !v.is_object() {
                 anyhow::bail!("Invalid stage item")
             }
+            // Legacy stage files encoded the binding in the item ID.
+            let mut legacy;
+            let v = if let Some(id) = key
+                .strip_prefix("variables#")
+                .filter(|_| v["type"].is_null())
+            {
+                legacy = v.clone();
+                legacy["type"] = json!("variable");
+                legacy["variable"] = json!({"id":id});
+                &legacy
+            } else {
+                v
+            };
             let layer = Layer::read(0, v);
             let tag = v["type"].as_str().unwrap_or(key);
-            let offset = v["slideOffset"].as_i64().unwrap_or(0);
+            let offset = if v["slideOffset"].is_null() {
+                0
+            } else {
+                v["slideOffset"]
+                    .as_i64()
+                    .or_else(|| v["slideOffset"].as_str()?.parse().ok())
+                    .context("Invalid stage offset")?
+            };
             use Kind::*;
             let kind = match (tag, offset) {
-                ("slide_text", 0) => Current,
                 ("slide_text", 1) => Next,
-                ("slide_notes", 0) => Notes,
+                ("slide_text", _) => Current,
                 ("slide_notes", 1) => NextNotes,
+                ("slide_notes", _) => Notes,
                 ("slide_tracker", _) => Position,
                 ("timer", _) => Timer,
+                ("variable", _) if crate::variables::linked_item(v).is_some() => Label,
                 ("clock", _) => Clock,
                 ("current_output", _) => Output,
                 ("text", _) if v["literal"] == true => Label,
@@ -356,6 +411,7 @@ impl Layout {
             items.push(Item {
                 kind,
                 rect,
+                options: Options::read(v, kind, offset)?,
                 chords: crate::chords::Style::read(v),
                 visible: v["enabled"] != false,
                 timer: v["timer"]["id"]
@@ -365,7 +421,7 @@ impl Layout {
                 fg: layer.fg,
                 size: scale(layer.size, sy).clamp(12, 400) as u16,
                 bold: layer.bold,
-                align: match layer.align.as_str() {
+                align: match v["alignX"].as_str().unwrap_or(layer.align.as_str()) {
                     "left" => "left",
                     "right" => "right",
                     _ => "center",
@@ -379,6 +435,7 @@ impl Layout {
             });
         }
         let layout = Self {
+            labels: Labels::read(settings),
             name: doc["name"].as_str().unwrap_or("Imported").into(),
             background: color(settings["color"].as_str().unwrap_or(""), 0),
             items,

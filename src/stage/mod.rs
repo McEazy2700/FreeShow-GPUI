@@ -3,7 +3,9 @@
 mod layout;
 #[path = "../migration/stage.rs"]
 mod migration;
+mod options;
 mod render;
+mod sources;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -38,6 +40,8 @@ pub enum Action {
     Move(i32),
     Copy,
     Color(u32),
+    Configure(options::Change),
+    Header(options::Header),
     ChordOption(crate::chords::Setting),
     ChooseTimer(Option<String>),
     Background(u32),
@@ -167,6 +171,10 @@ impl Draft {
                 Arc::make_mut(&mut self.data).items.push(item);
                 self.choose(self.data.items.len() - 1, w, cx);
             }
+            Header(op) => {
+                self.checkpoint();
+                Arc::make_mut(&mut self.data).header(op);
+            }
             Background(color) => {
                 self.checkpoint();
                 Arc::make_mut(&mut self.data).background = color;
@@ -187,6 +195,7 @@ impl Draft {
                         items.swap(n, next);
                         self.choose(next, w, cx);
                     }
+                    Configure(op) => item.change(op),
                     Hide => item.visible ^= true,
                     ChordOption(option) => item.chords.change(option),
                     ChooseTimer(id) => item.timer = id,

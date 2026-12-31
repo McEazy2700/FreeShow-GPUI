@@ -94,6 +94,9 @@ fn ticking(text: &str) -> bool {
     .any(|k| text.contains(k))
 }
 impl Source {
+    pub(crate) fn live_show(&self) -> &Show {
+        &self.show
+    }
     pub fn new(p: &Project, i: usize, n: usize, with_next: bool) -> Option<Self> {
         let show = p.shows.get(i)?;
         let cue = show.cues.get(n)?;

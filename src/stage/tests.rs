@@ -133,6 +133,16 @@ impl crate::Desk {
                     self.designer.draft.as_ref().unwrap().data.items[3].rect,
                     resized
                 );
+                self.handle(Stage(Configure(super::options::Change::Offset(-1))), w, cx);
+                assert_eq!(
+                    self.designer.draft.as_ref().unwrap().data.items[3].offset(),
+                    -1
+                );
+                self.handle(Stage(Undo), w, cx);
+                assert_eq!(
+                    self.designer.draft.as_ref().unwrap().data.items[3].offset(),
+                    0
+                );
                 self.handle(Stage(Add(Kind::Output)), w, cx);
                 self.handle(Stage(Add(Kind::Label)), w, cx);
                 self.designer
@@ -180,4 +190,132 @@ impl crate::Desk {
             _ => unreachable!(),
         }
     }
+}
+
+#[test]
+fn stage_variable_bindings_round_trip() {
+    let src = serde_json::json!({"name":"Scoreboard", "items":{
+        "points":{"type":"variable","variable":{"id":"a-1"}},
+        "variables#team":{}
+    }, "itemOrder":["points","variables#team"]});
+    let layout = Layout::decode(&serde_json::to_vec(&src).unwrap()).unwrap();
+    assert_eq!(layout.items[0].label, "{#var:a-1}");
+    assert_eq!(layout.items[1].label, "{#var:team}");
+    let encoded = layout.encode().unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    let first = &doc["items"][doc["itemOrder"][0].as_str().unwrap()];
+    assert_eq!(first["type"], "variable");
+    assert_eq!(first["variable"]["id"], "a-1");
+    assert_eq!(Layout::decode(&encoded).unwrap(), layout);
+}
+
+#[test]
+fn stage_offsets_skip_disabled_slides_and_clip_the_correct_edge() {
+    use super::{
+        options::Change::*,
+        sources::{index, prepare},
+    };
+    let mut show = crate::Show::new(
+        "Demo",
+        &[
+            ("Intro", "One\nTwo\nThree"),
+            ("Hidden", "Hidden"),
+            ("Verse", "Four"),
+            ("Chorus", "Five"),
+        ],
+    );
+    show.order()[1]["disabled"] = serde_json::json!(true);
+    show.compile().unwrap();
+    assert_eq!(index(&show, 0, 1), Some(2));
+    assert_eq!(index(&show, 3, -2), Some(0));
+    assert_eq!(index(&show, 3, 1), None);
+    assert_eq!(index(&show, 0, -1), None);
+    let mut item = Item::new(Kind::Current);
+    item.change(Offset(-1));
+    item.change(Lines(2));
+    let cue = &show.cues[0];
+    assert_eq!(prepare(cue, Some(&show), &item).text, "Two\nThree");
+    item.change(Offset(2));
+    assert_eq!(item.kind, Kind::Next);
+    assert_eq!(prepare(cue, None, &item).text, "One\nTwo");
+    assert_eq!(cue.text, "One\nTwo\nThree");
+}
+
+#[test]
+fn stage_box_filter_respects_bindings_and_upstream_order() {
+    use super::{options::Change::*, sources::prepare};
+    let mut show = crate::Show::new("Demo", &[("Verse", "")]);
+    let id = show.cues[0].id.clone();
+    let item = |s: &str| serde_json::json!({"lines":[{"text":[{"value":s}]}]});
+    let mut hidden = item("Audience");
+    hidden["bindings"] = serde_json::json!(["output"]);
+    show.data["slides"][&id]["items"] = serde_json::json!([item("First"), hidden, item("Last")]);
+    show.compile().unwrap();
+    let mut box_item = Item::new(Kind::Current);
+    let render = |it: &Item| prepare(&show.cues[0], Some(&show), it).text.to_string();
+    assert_eq!(render(&box_item), "Last\nFirst");
+    box_item.change(Invert);
+    assert_eq!(render(&box_item), "First\nLast");
+    box_item.change(Box(1));
+    assert_eq!(render(&box_item), "Last");
+    box_item.change(Box(2));
+    assert_eq!(render(&box_item), "");
+}
+
+#[test]
+fn stage_text_clock_and_tracker_options_round_trip() {
+    let src = serde_json::json!({"name":"Worship", "settings":{"labels":true,"labelColor":"#ff4400","showLabelIfEmptySlide":true}, "items":{
+        "a":{"type":"slide_text","slideOffset":-2,"lineCount":2,"alignX":"right","align":"flex-start","style":"background-color: #303040;","itemNumber":3,"keepStyle":true,"includeMedia":true,"textFit":"none"},
+        "b":{"type":"slide_tracker","tracker":{"type":"group","childProgress":true,"oneLetter":true,"accent":"#7abcde"}},
+        "c":{"type":"clock","clock":{"type":"analog","seconds":true}}
+    },"itemOrder":["a","b","c"]});
+    let layout = Layout::decode(&serde_json::to_vec(&src).unwrap()).unwrap();
+    assert_eq!(layout.labels.color, 0xff4400);
+    let a = &layout.items[0];
+    assert_eq!(a.offset(), -2);
+    assert_eq!(a.options.vertical, -1);
+    assert_eq!(a.options.panel, Some(0x303040));
+    assert_eq!(a.align, "right");
+    assert!(a.options.fixed && a.options.media && a.options.keep_style);
+    assert_eq!(layout.items[1].options.accent(), 0x7abcde);
+    assert_eq!(layout.items[2].options.clock_name(), "Analog");
+    assert_eq!(Layout::decode(&layout.encode().unwrap()).unwrap(), layout);
+    let mut bad = src;
+    bad["items"]["a"]["slideOffset"] = serde_json::json!(1001);
+    assert!(Layout::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+}
+
+#[test]
+fn tracker_follows_active_group_through_children_in_long_shows() {
+    let mut show = crate::Show::new("Set", &[("Verse", "Line"); 100]);
+    Arc::make_mut(&mut show.cues[53]).child = true;
+    Arc::make_mut(&mut show.cues[51]).disabled = true;
+    Arc::make_mut(&mut show.cues[52]).group = "Chorus".into();
+    let mut tracker = Item::new(Kind::Position);
+    tracker.change(super::options::Change::Short);
+    tracker.change(super::options::Change::Child);
+    let strip = super::sources::Strip::groups(&show, 53, &tracker);
+    assert_eq!(strip.items.len(), 31);
+    assert_eq!(strip.items[15], ("C.2".to_owned(), true));
+    assert_eq!(strip.items.iter().filter(|(_, active)| *active).count(), 1);
+}
+
+#[test]
+fn stage_follows_frozen_take_while_operator_edits_the_project() {
+    let mut p = crate::Project::empty();
+    p.shows[0] = Arc::new(crate::Show::new(
+        "Test",
+        &[
+            ("First", "First"),
+            ("Second", "Second"),
+            ("Third", "Live {slide_number}"),
+        ],
+    ));
+    let source = crate::dynamic::Source::new(&p, 0, 0, true).unwrap();
+    let edited = Arc::make_mut(&mut p.shows[0]);
+    edited.order().truncate(1);
+    edited.compile().unwrap();
+    assert_eq!(p.shows[0].cues.len(), 1);
+    let n = super::sources::index(source.live_show(), 0, 2).unwrap();
+    assert_eq!(source.resolve(n, chrono::Local::now(), None).text, "Live 3");
 }
