@@ -44,9 +44,10 @@ impl Desk {
             .iter()
             .any(|item| item.kind == Kind::Label && item.label.contains('{'))
         {
+            let name = layout.name.clone();
             for item in &mut Arc::make_mut(&mut layout).items {
                 if item.visible && item.kind == Kind::Label && item.label.contains('{') {
-                    item.label = self.dynamic_text(&item.label);
+                    item.label = self.stage_dynamic_text(&item.label, &name);
                 }
             }
         }
@@ -78,6 +79,10 @@ impl Desk {
     }
 }
 impl Snapshot {
+    #[cfg(test)]
+    pub(crate) fn name(&self) -> &str {
+        &self.layout.name
+    }
     pub fn has_output(&self) -> bool {
         self.layout.has_output()
     }

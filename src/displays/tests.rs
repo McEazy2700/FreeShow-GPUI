@@ -163,7 +163,9 @@ impl crate::Desk {
                 self.handle(Outputs(Preset(2, [800, 450])), w, cx);
                 self.handle(Outputs(Layer(2, super::model::Layer::Text)), w, cx);
                 self.handle(Outputs(Layer(2, super::model::Layer::Media)), w, cx);
+                self.handle(Outputs(AddStage), w, cx);
                 self.handle(Outputs(All(true)), w, cx);
+                assert!(self.outputs[3].is_none());
             }
             1 => {
                 assert!(
@@ -192,10 +194,18 @@ impl crate::Desk {
                 assert_eq!(loaded.0[2].hidden, Hidden::default());
                 let extra = self.outputs[2].unwrap().read(cx).unwrap();
                 assert_eq!(extra.scene.hide_text, self.screen.hide_text);
+                self.handle(Outputs(Toggle(3)), w, cx);
                 self.handle(Outputs(All(false)), w, cx);
+                assert!(self.outputs[3].is_some());
                 self.handle(Outputs(Remove(2)), w, cx);
             }
             3 => {
+                self.handle(Outputs(Confirm(2)), w, cx);
+                assert_eq!(self.outputs.len(), 3);
+                assert!(self.displays.is_stage(2));
+                assert!(self.outputs[2].unwrap().read(cx).unwrap().stage);
+                self.handle(Outputs(Stages(false)), w, cx);
+                self.handle(Outputs(Remove(2)), w, cx);
                 self.handle(Outputs(Confirm(2)), w, cx);
                 assert!(self.outputs.iter().all(Option::is_none));
                 assert_eq!(self.outputs.len(), 2);
@@ -204,4 +214,72 @@ impl crate::Desk {
             _ => unreachable!(),
         }
     }
+}
+
+#[test]
+fn independent_stages_reserve_all_explicit_monitors_and_reconnect_by_identity() {
+    use crate::stage::Target;
+    let mut config = Config::default();
+    let devices = [
+        monitor("operator", 0),
+        monitor("band", 1920),
+        monitor("speaker", 3840),
+        monitor("audience", -1920),
+    ];
+    config.0[STAGE].placement.monitor = Some("band".into());
+    config.0.push(Profile {
+        stage: Some(Target::Builtin),
+        ..Default::default()
+    });
+    config.0.push(Profile::default());
+    assert_eq!(config.title(2), "Stage 2");
+    assert_eq!(config.title(3), "Audience 2");
+    assert_eq!(
+        config
+            .resolve(2, &devices, Some("operator"), &[])
+            .unwrap()
+            .key,
+        "operator"
+    );
+    config.0[2].placement.monitor = Some("speaker".into());
+    let audience = config.resolve(0, &devices, Some("operator"), &[]).unwrap();
+    assert_eq!(audience.key, "audience");
+    let speaker = config.resolve(2, &devices, Some("operator"), &[]).unwrap();
+    assert_eq!(speaker.key, "speaker");
+    let disconnected = State::Open(speaker.clone()).reconcile(&devices[..2], false);
+    assert!(matches!(disconnected, State::Suspended(_)));
+    assert_eq!(
+        disconnected.reconcile(&devices, false),
+        State::Open(speaker)
+    );
+}
+
+#[test]
+fn stage_assignments_are_persistent_and_cannot_steal_audience_bindings() {
+    use crate::stage::Target;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("displays.json");
+    let mut c = Config::default();
+    let target = Target::Saved(crate::show::id());
+    c.0.push(Profile {
+        stage: Some(target.clone()),
+        ..Default::default()
+    });
+    c.save(&path).unwrap();
+    assert_eq!(
+        Config::load(&path, None, &[]).unwrap().target(2),
+        Some(&target)
+    );
+    c.0[2].scene_id = Some("gpui:scene".into());
+    assert!(c.save(&path).is_err());
+    c.0[2].scene_id = None;
+    c.0[2].stage = Some(Target::Saved("not a key".into()));
+    assert!(c.save(&path).is_err());
+    c.0[2].stage = None;
+    c.0[0].stage = Some(Target::Follow);
+    assert!(c.save(&path).is_err());
+    assert_eq!(
+        Config::load(&path, None, &[]).unwrap().target(2),
+        Some(&target)
+    );
 }

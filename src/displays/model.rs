@@ -1,5 +1,6 @@
 //! Persist the platform's stable monitor identity, never its current order.
 //! The first two slots are the primary audience and stage respectively.
+use crate::stage::Target;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -98,6 +99,9 @@ impl Hidden {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    // Slots 0 and 1 retain their original audience and operator stage
+    // roles. Only additional profiles explicitly opt into a stage target.
+    pub stage: Option<Target>,
     pub scene_id: Option<String>,
     pub placement: Placement,
     pub hidden: Hidden,
@@ -117,7 +121,14 @@ impl Config {
             "Expected 2 to {MAX_OUTPUTS} output profiles"
         );
         let mut keys = std::collections::HashSet::new();
-        for p in &self.0 {
+        for (i, p) in self.0.iter().enumerate() {
+            if let Some(target) = &p.stage {
+                ensure!(
+                    i > STAGE && p.scene_id.is_none(),
+                    "Invalid stage display binding"
+                );
+                target.validate()?;
+            }
             if let Some(id) = &p.scene_id {
                 ensure!(
                     id.starts_with("gpui:") && id.len() <= 128 && keys.insert(id),
@@ -202,14 +213,31 @@ impl State {
     }
 }
 
-pub fn title(i: usize) -> String {
-    match i {
-        0 => "Audience".into(),
-        STAGE => "Stage".into(),
-        _ => format!("Audience {i}"),
-    }
-}
 impl Config {
+    pub fn target(&self, i: usize) -> Option<&Target> {
+        if i == STAGE {
+            Some(&Target::Follow)
+        } else {
+            self.0.get(i)?.stage.as_ref()
+        }
+    }
+    pub fn title(&self, i: usize) -> String {
+        if i == 0 {
+            return "Audience".into();
+        }
+        if i == STAGE {
+            return "Stage".into();
+        }
+        let stage = self.target(i).is_some();
+        let rank = (0..=i)
+            .filter(|&n| self.target(n).is_some() == stage)
+            .count();
+        if stage {
+            format!("Stage {rank}")
+        } else {
+            format!("Audience {rank}")
+        }
+    }
     pub fn resolve(
         &self,
         i: usize,
@@ -223,7 +251,7 @@ impl Config {
             .or_else(|| devices.first().map(|d| d.key.as_str()));
         let target = if let Some(target) = &request.monitor {
             Some(target.as_str())
-        } else if i == STAGE {
+        } else if self.target(i).is_some() {
             local
         } else {
             // Automatic audience routing never claims the explicitly assigned stage.
@@ -231,7 +259,9 @@ impl Config {
                 .iter()
                 .find(|d| {
                     Some(d.key.as_str()) != local
-                        && self.0[STAGE].placement.monitor.as_ref() != Some(&d.key)
+                        && !self.0.iter().enumerate().any(|(n, p)| {
+                            self.target(n).is_some() && p.placement.monitor.as_ref() == Some(&d.key)
+                        })
                         && !states
                             .iter()
                             .enumerate()
@@ -244,7 +274,7 @@ impl Config {
         ensure!(
             devices.iter().any(|d| d.key == key),
             "{} display disconnected. Select a connected display",
-            title(i)
+            self.title(i)
         );
         let fullscreen = match request.mode {
             Mode::Fullscreen => true,
@@ -256,24 +286,24 @@ impl Config {
             fullscreen,
             requested: request.clone(),
         };
-        check_conflicts(i, &binding, states)?;
+        self.check_conflicts(i, &binding, states)?;
         Ok(binding)
     }
-}
-pub fn check_conflicts(i: usize, target: &Binding, states: &[State]) -> Result<()> {
-    for (n, state) in states.iter().enumerate() {
-        if n != i
-            && let State::Open(other) = state
-            && other.key == target.key
-        {
-            ensure!(
-                !target.fullscreen && !other.fullscreen,
-                "{} is already on this display. Choose another display or use windowed mode for both",
-                title(n)
-            );
+    pub fn check_conflicts(&self, i: usize, target: &Binding, states: &[State]) -> Result<()> {
+        for (n, state) in states.iter().enumerate() {
+            if n != i
+                && let State::Open(other) = state
+                && other.key == target.key
+            {
+                ensure!(
+                    !target.fullscreen && !other.fullscreen,
+                    "{} is already on this display. Choose another display or use windowed mode for both",
+                    self.title(n)
+                );
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 pub fn window_rect(display: [i32; 4], size: [u16; 2], slot: usize) -> [i32; 4] {
     let [x, y, w, h] = display;

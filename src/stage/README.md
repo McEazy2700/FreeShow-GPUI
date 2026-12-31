@@ -6,6 +6,22 @@ Choose **Confidence** or **Side by side** to create a layout. Select a box on th
 
 Editing a draft leaves the live stage window on its previous layout. **Save & use** updates the stage without taking another slide. **Cancel** discards the draft. Export a draft or a saved layout as a FreeShow `.fsstage` file.
 
+## Independent stage windows
+
+In **Settings**, choose **+ Stage output**. Pick a monitor and choose windowed or full screen. Each extra stage has its own layout choice.
+
+| Choice | What appears on that window |
+| --- | --- |
+| Follow | The active Stage design, including changes made with **Save & use** |
+| Default | The built-in confidence monitor |
+| Saved layout | The chosen design, even when the operator switches to another layout |
+
+The primary stage always follows the designer. A pinned window picks up edits to its own layout. Renaming a layout keeps the assignment. To delete a pinned layout, first switch those windows to a different layout or remove their output profiles. The field `{stage_output_layout}` in a stage text box uses that window's layout name.
+
+**Open stages** and **Close stages** affect only stage windows. **Open audiences** and **Close audiences** leave them alone. There can be up to 16 output profiles total, including the primary audience and primary stage. Additional stages do not participate in audience scene assignments, layer masks or audience style copying.
+
+By default, stages open on the operator display. Automatic audience routing reserves external monitors explicitly assigned to a stage. If a monitor disconnects, the app waits for its identity to reappear. **Cancel reconnect** stops waiting. If a saved layout goes missing, choose a replacement in Settings before reopening its window.
+
 ## Slide previews
 
 - **Slide offset** counts enabled slides relative to the live cue. Use −1 for the previous slide, 0 for the current slide or +2 for the slide after next. There is no wrap at either end of a show.

@@ -144,6 +144,7 @@ impl Desk {
                 .child(layouts)
                 .child(row().justify_center().flex_none().child(preview))
                 .child(tools)
+                .child(self.additional_stages(cx))
                 .child(
                     band()
                         .child(hint("New layout"))

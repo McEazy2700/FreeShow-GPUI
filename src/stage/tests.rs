@@ -104,7 +104,9 @@ impl crate::Desk {
         cx: &mut gpui::Context<Self>,
     ) {
         use super::Action::*;
-        use crate::Cmd::{Page, Stage, ToggleOutput};
+        use super::Target;
+        use crate::Cmd::{Outputs, Page, Stage, ToggleOutput};
+        use crate::displays::Action as Display;
         match step {
             0 => {
                 self.handle(Page("Stage"), w, cx);
@@ -162,11 +164,45 @@ impl crate::Desk {
                 self.handle(ToggleOutput(true), w, cx);
                 let output = self.outputs[1].unwrap().read(cx).unwrap();
                 assert!(output.snapshot.as_ref().unwrap().has_output());
+                self.handle(Outputs(Display::AddStage), w, cx);
+                self.handle(
+                    Outputs(Display::SetStage(2, Target::Saved(book.keys[0].clone()))),
+                    w,
+                    cx,
+                );
+                self.handle(Outputs(Display::Toggle(2)), w, cx);
+                let extra = self.outputs[2].unwrap().read(cx).unwrap();
+                assert!(extra.stage && extra.snapshot.as_ref().unwrap().has_output());
+                assert!(self.displays.style(2).is_err());
+                assert_eq!(self.displays.scene_targets().count(), 1);
+                assert!(self.displays.register_scene_target(2).is_err());
             }
             3 => {
                 self.handle(Stage(Duplicate), w, cx);
+                self.handle(Stage(Pick(6)), w, cx);
+                self.handle(Stage(Remove), w, cx);
                 self.handle(Stage(Save), w, cx);
                 assert_eq!(self.designer.book.active, Some(1));
+                let primary = self.outputs[1]
+                    .unwrap()
+                    .read(cx)
+                    .unwrap()
+                    .snapshot
+                    .as_ref()
+                    .unwrap();
+                let extra = self.outputs[2]
+                    .unwrap()
+                    .read(cx)
+                    .unwrap()
+                    .snapshot
+                    .as_ref()
+                    .unwrap();
+                assert_ne!(primary.name(), extra.name());
+                assert!(!primary.has_output() && extra.has_output());
+                assert_eq!(
+                    self.stage_dynamic_text("{stage_output_layout}", extra.name()),
+                    extra.name()
+                );
                 self.handle(Stage(Delete), w, cx);
                 self.handle(Stage(Confirm), w, cx);
                 assert!(!self.designer.has_output());
@@ -182,7 +218,24 @@ impl crate::Desk {
             4 => {
                 self.handle(ToggleOutput(true), w, cx);
                 assert!(self.outputs[1].is_none());
+                assert!(self.any_stage_open());
                 self.handle(Stage(Use(0)), w, cx);
+                self.handle(Stage(Delete), w, cx);
+                assert!(self.stage_action(Confirm, w, cx).is_err());
+                assert_eq!(self.designer.book.layouts.len(), 1);
+                self.handle(Outputs(Display::SetStage(2, Target::Builtin)), w, cx);
+                assert!(
+                    self.outputs[2]
+                        .unwrap()
+                        .read(cx)
+                        .unwrap()
+                        .snapshot
+                        .is_none()
+                );
+                self.handle(Outputs(Display::Remove(2)), w, cx);
+                self.handle(Outputs(Display::Confirm(2)), w, cx);
+                assert_eq!(self.outputs.len(), 2);
+                assert!(!self.any_stage_open());
                 self.handle(Stage(Delete), w, cx);
                 self.handle(Stage(Confirm), w, cx);
                 assert!(Book::read(&super::path()).unwrap().layouts.is_empty());
@@ -318,4 +371,24 @@ fn stage_follows_frozen_take_while_operator_edits_the_project() {
     assert_eq!(p.shows[0].cues.len(), 1);
     let n = super::sources::index(source.live_show(), 0, 2).unwrap();
     assert_eq!(source.resolve(n, chrono::Local::now(), None).text, "Live 3");
+}
+
+#[test]
+fn legacy_layouts_receive_stable_local_keys_independent_of_names_and_indices() {
+    let path = tempfile::tempdir().unwrap();
+    let path = path.path().join("stages.json");
+    let old = serde_json::json!({"active":0,"layouts":[Layout::default(),Layout::default()]});
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut book = Book::read(&path).unwrap();
+    assert_eq!(book.keys.len(), 2);
+    let pinned = book.keys[1].clone();
+    assert_ne!(pinned, book.keys[0]);
+    Arc::make_mut(&mut book.layouts[1]).name = "Renamed".into();
+    book.remove(0).unwrap();
+    book.write(&path).unwrap();
+    let mut restored = Book::read(&path).unwrap();
+    assert_eq!(restored.pinned(&pinned).unwrap().name, "Renamed");
+    restored.layouts.push(Arc::new(Layout::split()));
+    restored.keys.push(pinned);
+    assert!(restored.write(&path).is_err());
 }

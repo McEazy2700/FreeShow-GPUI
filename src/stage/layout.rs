@@ -447,10 +447,25 @@ impl Layout {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Book {
+    /// Local references survive edits, renames and reordering. Imported files
+    /// never get to choose their display binding or take over an existing ID.
+    #[serde(default)]
+    pub keys: Vec<String>,
     pub active: Option<usize>,
     pub layouts: Vec<Arc<Layout>>,
 }
 impl Book {
+    pub fn assign_keys(&mut self) {
+        while self.keys.len() < self.layouts.len() {
+            self.keys.push(id());
+        }
+    }
+    pub fn pinned(&self, key: &str) -> Option<&Arc<Layout>> {
+        self.keys
+            .iter()
+            .position(|k| k == key)
+            .and_then(|i| self.layouts.get(i))
+    }
     fn validate(&self) -> Result<()> {
         ensure!(
             self.layouts.len() <= MAX_LAYOUTS,
@@ -460,6 +475,17 @@ impl Book {
             self.active.is_none_or(|n| n < self.layouts.len()),
             "Active stage layout missing"
         );
+        ensure!(
+            self.keys.is_empty() || self.keys.len() == self.layouts.len(),
+            "Invalid stage references"
+        );
+        let mut seen = std::collections::HashSet::new();
+        for key in &self.keys {
+            ensure!(
+                key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) && seen.insert(key),
+                "Invalid stage layout identifier"
+            );
+        }
         for l in &self.layouts {
             l.validate()?;
         }
@@ -471,8 +497,9 @@ impl Book {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e.into()),
         };
-        let book: Self = serde_json::from_slice(&bytes)?;
+        let mut book: Self = serde_json::from_slice(&bytes)?;
         book.validate()?;
+        book.assign_keys();
         Ok(book)
     }
     pub fn write(&self, path: &Path) -> Result<()> {
@@ -482,6 +509,9 @@ impl Book {
     pub fn remove(&mut self, i: usize) -> Result<()> {
         ensure!(i < self.layouts.len(), "Stage layout missing");
         self.layouts.remove(i);
+        if i < self.keys.len() {
+            self.keys.remove(i);
+        }
         self.active = self.active.and_then(|n| {
             if n == i {
                 None

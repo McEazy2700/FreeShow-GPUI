@@ -6,6 +6,7 @@ mod panel;
 mod scene_bindings;
 #[cfg(test)]
 mod tests;
+use crate::stage::{Cache, Target};
 use crate::{Desk, Field, Output, Screen, field, home, value};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
@@ -18,6 +19,9 @@ use model::*;
 pub enum Action {
     Toggle(usize),
     Add,
+    AddStage,
+    SetStage(usize, Target),
+    Stages(bool),
     Remove(usize),
     Confirm(usize),
     Cancel,
@@ -33,6 +37,7 @@ pub enum Action {
 pub struct Manager {
     config: Config,
     states: Vec<State>,
+    stage_cache: Vec<Cache>,
     inputs: Vec<[Field; 2]>,
     monitors: Vec<Device>,
     operator: Option<String>,
@@ -91,6 +96,7 @@ impl Manager {
         Self {
             inputs: config.0.iter().map(|p| inputs(p, w, cx)).collect(),
             states: vec![State::Closed; config.0.len()],
+            stage_cache: (0..config.0.len()).map(|_| Cache::default()).collect(),
             config,
             error,
             monitors,
@@ -98,15 +104,44 @@ impl Manager {
             confirm: None,
         }
     }
+    pub(crate) fn is_stage(&self, i: usize) -> bool {
+        self.config.target(i).is_some()
+    }
+    pub(crate) fn title(&self, i: usize) -> String {
+        self.config.title(i)
+    }
+    pub(crate) fn assigned_stage(&self, key: &str) -> Option<String> {
+        self.config
+            .0
+            .iter()
+            .enumerate()
+            .find(|(_, p)| matches!(&p.stage,Some(Target::Saved(k)) if k==key))
+            .map(|(n, _)| self.title(n))
+    }
+    pub(crate) fn uses_timer(&self, designer: &crate::stage::Designer, id: Option<&str>) -> bool {
+        designer.uses_timer(id)
+            || self
+                .config
+                .0
+                .iter()
+                .filter_map(|p| p.stage.as_ref())
+                .any(|t| designer.pinned_timer(t, id))
+    }
     pub fn count(&self) -> usize {
         self.config.0.len()
     }
     pub(crate) fn style(&self, i: usize) -> Result<crate::styles::Style> {
-        ensure!(i != STAGE && i < self.count(), "Choose an audience display");
+        ensure!(
+            i < self.count() && !self.is_stage(i),
+            "Choose an audience display"
+        );
         Ok(self.config.0[i].style.clone())
     }
     pub(crate) fn save_style(&mut self, i: usize, style: crate::styles::Style) -> Result<()> {
-        ensure!(i != STAGE && i < self.count(), "Choose an audience display");
+        ensure!(
+            i < self.count() && !self.is_stage(i),
+            "Choose an audience display"
+        );
         let mut next = self.config.clone();
         next.0[i].style = style;
         self.commit(next)
@@ -156,10 +191,23 @@ fn close(handle: Option<Handle>, cx: &mut Context<Desk>) {
     }
 }
 impl Desk {
-    pub(crate) fn scene_for(&self, i: usize) -> Screen {
+    pub(crate) fn any_stage_open(&self) -> bool {
+        self.outputs
+            .iter()
+            .enumerate()
+            .any(|(i, out)| out.is_some() && self.displays.is_stage(i))
+    }
+    fn snapshot_for(&self, i: usize) -> Option<crate::stage::Snapshot> {
+        let target = self.displays.config.target(i)?;
         if i == STAGE {
+            return self.stage_snapshot();
+        }
+        self.stage_assignment(target, self.displays.stage_cache[i].clone())
+    }
+    pub(crate) fn scene_for(&self, i: usize) -> Screen {
+        if let Some(target) = self.displays.config.target(i) {
             let mut stage = self.screen.clone();
-            if stage.hide_bg || !self.designer.has_output() {
+            if stage.hide_bg || !self.designer.uses_motion(target) {
                 stage.motion = None;
             }
             stage
@@ -178,13 +226,13 @@ impl Desk {
             let Some(handle) = output else {
                 continue;
             };
-            if i == STAGE && !self.designer.has_output() {
-                continue;
-            }
-            if self.screen.hide_bg
-                || (i != STAGE && self.displays.config.0[i].hidden.media)
-                || !self.screen.scenes.motion(i, self.live.on_air())
-            {
+            let receives_video = if let Some(target) = self.displays.config.target(i) {
+                self.designer.uses_motion(target)
+            } else {
+                !self.displays.config.0[i].hidden.media
+                    && self.screen.scenes.motion(i, self.live.on_air())
+            };
+            if self.screen.hide_bg || !receives_video {
                 continue;
             }
             if handle
@@ -211,11 +259,20 @@ impl Desk {
                 .screen
                 .scenes
                 .style(i, &self.displays.config.0[i].style);
-            let snapshot = if i == STAGE {
-                self.stage_snapshot()
-            } else {
-                None
-            };
+            let snapshot = self.snapshot_for(i);
+            if self
+                .displays
+                .config
+                .target(i)
+                .is_some_and(|t| !self.designer.available(t))
+            {
+                self.stop_display(i, cx);
+                self.status = format!(
+                    "{} closed • Assigned stage layout unavailable",
+                    self.displays.title(i)
+                );
+                continue;
+            }
             if handle
                 .update(cx, move |o, _, cx| {
                     o.styles.set_style(style);
@@ -230,7 +287,16 @@ impl Desk {
         }
     }
     fn open_display(&mut self, i: usize, target: Binding, cx: &mut Context<Self>) -> Result<()> {
-        check_conflicts(i, &target, &self.displays.states)?;
+        self.displays
+            .config
+            .check_conflicts(i, &target, &self.displays.states)?;
+        if let Some(t) = self.displays.config.target(i) {
+            ensure!(
+                self.designer.available(t),
+                "{} layout unavailable. Choose a saved layout in Settings.",
+                self.displays.title(i)
+            );
+        }
         // Re-resolve the persisted UUID at creation time. GPUI's numeric
         // DisplayId on Windows is an enumeration index that can be reassigned.
         let device = cx
@@ -253,8 +319,8 @@ impl Desk {
                 size(px(w as f32), px(h as f32)),
             ))
         };
-        let stage = i == STAGE;
-        let snapshot = if stage { self.stage_snapshot() } else { None };
+        let stage = self.displays.is_stage(i);
+        let snapshot = self.snapshot_for(i);
         let scene = self.scene_for(i);
         let styles = crate::styles::Renderer::new(
             self.screen
@@ -264,7 +330,7 @@ impl Desk {
         let label = if i == 0 {
             "FreeShow • Output".to_owned()
         } else {
-            format!("FreeShow • {}", title(i))
+            format!("FreeShow • {}", self.displays.title(i))
         };
         let handle = cx.open_window(
             WindowOptions {
@@ -333,15 +399,17 @@ impl Desk {
                     self.displays.states[i] = State::Suspended(b);
                     self.status = format!(
                         "{} display disconnected • Waiting for reconnection",
-                        title(i)
+                        self.displays.title(i)
                     );
                 }
                 State::Closed => self.stop_display(i, cx),
                 State::Open(target) => match self.open_display(i, target, cx) {
-                    Ok(()) => self.status = format!("{} display reconnected", title(i)),
+                    Ok(()) => {
+                        self.status = format!("{} display reconnected", self.displays.title(i))
+                    }
                     Err(e) => {
                         self.displays.states[i] = State::Closed;
-                        self.status = format!("Cannot restore {} • {e}", title(i));
+                        self.status = format!("Cannot restore {} • {e}", self.displays.title(i));
                     }
                 },
             }
@@ -360,7 +428,11 @@ impl Desk {
         self.poll_displays(cx);
         let count = self.displays.count();
         match &a {
-            Add | All(_) | Cancel => {}
+            Add | AddStage | All(_) | Stages(_) | Cancel => {}
+            SetStage(i, _) => ensure!(
+                *i > STAGE && *i < count && self.displays.is_stage(*i),
+                "Choose an additional stage output"
+            ),
             Toggle(i)
             | Remove(i)
             | Confirm(i)
@@ -373,7 +445,11 @@ impl Desk {
             | Apply(i) => ensure!(*i < count, "Select an output"),
         }
         ensure!(
-            !self.locked || !matches!(a, Layer(..) | ResetLayers(_) | Apply(_) | Confirm(_)),
+            !self.locked
+                || !matches!(
+                    a,
+                    Layer(..) | ResetLayers(_) | Apply(_) | Confirm(_) | SetStage(..)
+                ),
             "Unlock output first"
         );
         match a {
@@ -389,9 +465,13 @@ impl Desk {
                 self.start_display(i, cx)?;
                 w.activate_window();
             }
-            All(open) => {
+            All(open) | Stages(open) => {
+                let stages = matches!(a, Stages(_));
                 let mut errors = vec![];
-                for i in (0..count).filter(|i| *i != STAGE) {
+                for i in 0..count {
+                    if self.displays.is_stage(i) != stages {
+                        continue;
+                    }
                     if !open {
                         self.stop_display(i, cx);
                     } else if matches!(self.displays.states[i], State::Closed)
@@ -403,11 +483,22 @@ impl Desk {
                 w.activate_window();
                 ensure!(errors.is_empty(), "{}", errors.join(" • "));
             }
-            Add => {
+            SetStage(i, target) => {
+                self.designer.ensure_saved(&target)?;
                 let mut next = self.displays.config.clone();
-                next.0.push(Profile::default());
+                next.0[i].stage = Some(target);
+                self.displays.commit(next)?;
+                self.displays.stage_cache[i] = Cache::default();
+            }
+            Add | AddStage => {
+                let mut next = self.displays.config.clone();
+                next.0.push(Profile {
+                    stage: matches!(a, AddStage).then_some(Target::Follow),
+                    ..Default::default()
+                });
                 self.displays.commit(next)?;
                 self.displays.states.push(State::Closed);
+                self.displays.stage_cache.push(Cache::default());
                 self.displays
                     .inputs
                     .push(inputs(&Profile::default(), w, cx));
@@ -430,11 +521,12 @@ impl Desk {
                 self.outputs.remove(i);
                 self.displays.inputs.remove(i);
                 self.displays.states.remove(i);
+                self.displays.stage_cache.remove(i);
                 self.style_editor = None;
                 for n in i..self.outputs.len() {
                     if let Some(h) = self.outputs[n] {
                         let _ = h.update(cx, |_, win, _| {
-                            win.set_window_title(&format!("FreeShow • {}", title(n)))
+                            win.set_window_title(&format!("FreeShow • {}", self.displays.title(n)))
                         });
                     }
                 }
@@ -442,6 +534,9 @@ impl Desk {
             Cancel => {}
             _ => {
                 let mut next = self.displays.config.clone();
+                if let Layer(i, _) | ResetLayers(i) = &a {
+                    ensure!(!self.displays.is_stage(*i), "Choose an audience output");
+                }
                 let mut resized = None;
                 match a {
                     Choose(i, key) => next.0[i].placement.monitor = key,

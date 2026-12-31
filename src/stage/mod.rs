@@ -1,6 +1,8 @@
 //! A stage draft is local to the operator until Save & use commits the layout.
 //! Switching layouts never changes the audience frame or advances the show.
+mod assignment;
 mod layout;
+pub(crate) use assignment::Target;
 #[path = "../migration/stage.rs"]
 mod migration;
 mod options;
@@ -14,7 +16,7 @@ use crate::{Desk, Field, field, home, value};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, PathPromptOptions, Window};
 use layout::*;
-use render::Cache;
+pub(crate) use render::Cache;
 pub use render::Snapshot;
 use std::{path::PathBuf, sync::Arc};
 
@@ -323,10 +325,11 @@ impl Designer {
             edit_cache: Cache::default(),
         }
     }
-    fn commit(&mut self, book: Book) -> Result<()> {
+    fn commit(&mut self, mut book: Book) -> Result<()> {
         if let Some(error) = &self.error {
             anyhow::bail!(error.clone());
         }
+        book.assign_keys();
         book.write(&path())?;
         self.book = book;
         Ok(())
@@ -396,7 +399,15 @@ impl Desk {
             Confirm => {
                 ensure!(confirmed, "Confirm deletion first");
                 let mut book = d.book.clone();
-                book.remove(book.active.context("Select a saved layout")?)?;
+                let i = book.active.context("Select a saved layout")?;
+                if let Some(key) = book.keys.get(i)
+                    && let Some(name) = self.displays.assigned_stage(key)
+                {
+                    anyhow::bail!(
+                        "Change the layout assigned to {name} in Settings before deleting it"
+                    );
+                }
+                book.remove(i)?;
                 d.commit(book)?;
             }
             Import => self.import_stage(w, cx),

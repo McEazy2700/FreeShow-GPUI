@@ -1,4 +1,5 @@
 use super::{Action, model::*};
+use crate::stage::Target;
 use crate::{Cmd, Desk, col, row};
 use gpui::{prelude::*, *};
 use gpui_component::input::Input;
@@ -41,9 +42,10 @@ impl Desk {
             );
         }
         panel=panel.child(band()
-            .when(m.count()<MAX_OUTPUTS,|b|b.child(control(cx,"+ Audience output",Action::Add).bg(crate::theme::chrome(ACTIVE)).text_color(crate::theme::accent_text())))
-            .child(control(cx,"Open audiences",Action::All(true))).child(control(cx,"Close audiences",Action::All(false))))
-            .child(label("Auto sends audience output to a free external display and keeps stage on the operator display. Layer changes are live. Apply other changes to an open window or reopen it."));
+            .when(m.count()<MAX_OUTPUTS,|b|b.child(control(cx,"+ Audience output",Action::Add).bg(crate::theme::chrome(ACTIVE)).text_color(crate::theme::accent_text())).child(control(cx,"+ Stage output",Action::AddStage)))
+            .child(control(cx,"Open audiences",Action::All(true))).child(control(cx,"Close audiences",Action::All(false)))
+            .child(control(cx,"Open stages",Action::Stages(true))).child(control(cx,"Close stages",Action::Stages(false))))
+            .child(label("Auto uses a free external display for the audience and the operator display for stages. Layout and layer changes go live immediately. Apply monitor and size changes to an open window or reopen it."));
         for i in 0..m.count() {
             panel = panel.child(self.output_profile(i, cx));
         }
@@ -72,7 +74,7 @@ impl Desk {
         };
         let dirty = state.binding().is_some_and(|b| b.requested != *request);
         let mut header = band()
-            .child(div().font_weight(FontWeight::BOLD).child(title(i)))
+            .child(div().font_weight(FontWeight::BOLD).child(m.title(i)))
             .child(label(status).when(matches!(state, State::Open(_)), |s| {
                 s.text_color(rgb(0x70e6a0))
             }))
@@ -175,7 +177,39 @@ impl Desk {
                     .child(control(cx, "Set size", Action::Custom(i))),
             );
         }
-        if i != STAGE {
+        if let Some(current) = m.config.target(i) {
+            let active = self.designer.dynamic_name();
+            let active = if active.is_empty() { "Default" } else { active };
+            if i == STAGE {
+                card = card.child(label(format!("Follows the Stage designer • {active}")));
+            } else {
+                let pick = |name: String, target: Target| {
+                    let selected = current == &target;
+                    control(cx, name, Action::SetStage(i, target)).when(selected, |b| {
+                        b.bg(crate::theme::chrome(ACTIVE))
+                            .text_color(crate::theme::accent_text())
+                    })
+                };
+                let mut options = band()
+                    .child(label("Stage layout"))
+                    .child(pick(format!("Follow • {active}"), Target::Follow))
+                    .child(pick("Default".into(), Target::Builtin));
+                for (n, (key, name)) in self.designer.choices().enumerate() {
+                    options = options.child(pick(
+                        format!("{}   {name}", n + 1),
+                        Target::Saved(key.to_owned()),
+                    ));
+                }
+                card = card.child(options);
+                if !self.designer.available(current) {
+                    card=card.child(label("The assigned layout is unavailable. Select a layout before opening this stage.").text_color(crate::theme::chrome(0xffca68)));
+                } else if self.designer.choices().next().is_none() {
+                    card = card.child(label(
+                        "Save a layout in Stage to assign it independently here.",
+                    ));
+                }
+            }
+        } else {
             card = card.child(self.style_controls(i, cx));
             card = card.child(
                 band()
@@ -199,5 +233,37 @@ impl Desk {
             );
         }
         card
+    }
+}
+
+impl Desk {
+    pub(crate) fn additional_stages(&self, cx: &Context<Self>) -> Div {
+        let mut links = band();
+        let m = &self.displays;
+        for i in 2..m.count() {
+            let Some(target) = m.config.target(i) else {
+                continue;
+            };
+            let name = match target {
+                Target::Follow => "Follow",
+                Target::Builtin => "Default",
+                Target::Saved(key) => self
+                    .designer
+                    .choices()
+                    .find(|(k, _)| *k == key)
+                    .map_or("Unavailable", |(_, name)| name),
+            };
+            let state = match m.states[i] {
+                State::Closed => "Open",
+                State::Open(_) => "Close",
+                State::Suspended(_) => "Cancel reconnect",
+            };
+            links = links.child(control(
+                cx,
+                format!("{state} {} • {name}", m.title(i)),
+                Action::Toggle(i),
+            ));
+        }
+        links.child(label("Assign additional stage windows in Settings."))
     }
 }
