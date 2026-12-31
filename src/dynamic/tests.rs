@@ -1,0 +1,264 @@
+use super::*;
+use crate::json;
+use chrono::TimeZone;
+#[test]
+fn dynamic_text_uses_take_snapshot_and_handles_non_ascii() {
+    let mut project = Project::empty();
+    let mut show = Show::new(
+        "Talk",
+        &[
+            (
+                "Intro",
+                "{show_name} {slide_number}/{layout_slides} {meta_author} {slide_group_next} {time_minutes+1} {$host} {meta_error?TBD} {literal}",
+            ),
+            ("Closing", "Thank you"),
+        ],
+    );
+    show.data["meta"]["author"] = json!("Mélanie");
+    project.shows[0] = Arc::new(show);
+    project.interchange_data = Some(Arc::new(
+        json!({"manifest":{"variables":{"h":{"name":"Host","text":"李"}}}}),
+    ));
+    let source = Source::new(&project, 0, 0, true).unwrap();
+    let now = Local.with_ymd_and_hms(2026, 5, 5, 12, 59, 0).unwrap();
+    Arc::make_mut(&mut project.shows[0]).data["name"] = json!("New name");
+    let resolved = source.resolve(0, now, None);
+    assert_eq!(
+        resolved.text,
+        "Talk 1/2 Mélanie Closing 00 李 TBD {literal}"
+    );
+    assert!(project.shows[0].cues[0].text.starts_with("{show_name}"));
+    assert!(Arc::ptr_eq(
+        &source.resolve(1, now, None),
+        &source.show.cues[1]
+    ));
+}
+fn at_noon() -> DateTime<Local> {
+    Local.with_ymd_and_hms(2026, 5, 5, 12, 0, 0).unwrap()
+}
+fn evaluate(p: &Project, index: usize, text: &str) -> String {
+    Source::new(p, 0, index, true)
+        .unwrap()
+        .resolver(index, at_noon(), None)
+        .text(text)
+}
+#[test]
+fn variables_allow_indexed_sets_history_and_bounded_recursion() {
+    let mut p = Project::empty();
+    p.interchange_data = Some(Arc::new(json!({"manifest":{"variables":{
+        "a":{"name":"Team","type":"text_set","activeTextSet":1,"textSetKeys":["Name","Role"],"textSets":[{"Name":"李","Role":"Host"},{"Name":"Alex","Role":"Welcome"}]},
+        "b":{"name":"Ticket","type":"random_number","number":8,"sets":[{"maxValue":125},{"maxValue":99999,"disabled":true}],"setName":"Blue","setLog":[{"name":"Blue","number":"004"}]},
+        "c":{"name":"Header","text":"{$team__name} • {time_hours}"},
+        "d":{"name":"cycle","text":"{$loop}"},"e":{"name":"loop","text":"{$cycle}"},
+        "f":{"name":"Box#3","text":"literal"},"g":{"name":"Muted","enabled":false,"text":"hidden"}
+    }}})));
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{$team__name} {$team__name#1} {variable_team__role#2} {$team__role#4|n/a}"
+        ),
+        "Alex 李 Welcome n/a"
+    );
+    assert_eq!(evaluate(&p, 0, "{$team}"), "李, Host\nAlex, Welcome");
+    assert_eq!(
+        evaluate(&p, 0, "{$ticket} {variable_set_ticket} {$ticket_history}"),
+        "008 Blue Blue: 004"
+    );
+    assert_eq!(
+        evaluate(&p, 0, "{$header} {$box#3} {$muted?blank} {$cycle}"),
+        "Alex • 12 literal blank {$cycle}"
+    );
+    let nested = Arc::make_mut(p.interchange_data.as_mut().unwrap());
+    nested["manifest"]["variables"]["e"]["text"] = json!("{$cycle}{$cycle}");
+    assert!(evaluate(&p, 0, "{$loop}").len() < LIMIT);
+}
+
+#[test]
+fn timer_parts_and_clocks_use_total_minutes_overflow_and_padded_values() {
+    let mut p = Project::empty();
+    p.interchange_data = Some(Arc::new(json!({"manifest":{"timers":{
+        "t":{"name":"Walk In","type":"counter","start":3785,"end":0},
+        "c":{"name":"Break","type":"clock","time":"12:02:03"},
+        "n":{"name":"Late","type":"counter","start":10,"value":-8,"end":0,"overflow":true}
+    }}})));
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{timer_walk_in} {timer_m_walk_in} {timer_s_walk_in} {timer_mp_walk_in} {timer_sp_walk_in} {timer_seconds_walk_in}"
+        ),
+        "01:03:05 63 5 63 05 3785"
+    );
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{timer_break} {timer_late} {timer_seconds_late} {timer_mp_late}:{timer_sp_late} {timer_missing|--}"
+        ),
+        "02:03 -00:08 -8 00:08 --"
+    );
+    assert_eq!(clock::timer_field("s", 61, true), "-61");
+    assert_eq!(clock::timer_field("mp", 61, true), "00");
+}
+
+#[test]
+fn scripture_passages_support_numbered_translations_and_final_reference() {
+    let mut p = Project::empty();
+    let mut s = Show::new(
+        "Test Book 1:1–2",
+        &[
+            ("Test Book 1:1", "Opening\nTest Book 1:1"),
+            ("Test Book 1:2", "Closing\nTest Book 1:2"),
+        ],
+    );
+    s.data["origin"] = json!("scripture");
+    s.data["meta"]["version"] = json!("Test Edition");
+    s.data["slideDynamicValues"] =
+        json!([{"scripture2_text":"Prueba","scripture2_name":"Español"}]);
+    p.shows[0] = Arc::new(s);
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{scripture_book} {scripture_chapter}:{scripture_verses} {scripture_name} {scripture1_text} • {scripture2_text} {scripture2_name}"
+        ),
+        "Test Book 1:1 Test Edition Opening • Prueba Español"
+    );
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{scripture_reference_last|pending} {scripture_reference_full}"
+        ),
+        "pending Test Book 1:1–2"
+    );
+    assert_eq!(
+        evaluate(&p, 1, "{scripture_text} • {scripture_reference_last}"),
+        "Closing • Test Book 1:1–2"
+    );
+    assert_eq!(
+        evaluate(&p, 1, "{scripture2_text} {scripture_number}"),
+        " 2"
+    );
+}
+
+#[test]
+fn project_offsets_include_sections_and_skip_disabled_slides() {
+    let mut p = Project::empty();
+    let mut s = Show::new(
+        "First",
+        &[("Start", "Intro"), ("Hidden", "Skip"), ("End", "Final")],
+    );
+    let id = s.cues[2].id.clone();
+    s.data["slides"][&id]["notes"] = json!("Finish");
+    s.data["slides"][&id]["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(crate::show::make_item("Part 2"));
+    s.order()[1]["disabled"] = json!(true);
+    s.compile().unwrap();
+    p.shows[0] = Arc::new(s);
+    p.shows.push(Arc::new(Show::new("Second", &[])));
+    p.shows.push(Arc::new(Show::new("Third", &[])));
+    p.set_section(0, Some("Welcome")).unwrap();
+    p.set_section(2, Some("Lunch")).unwrap();
+    let store = Arc::make_mut(p.interchange_data.as_mut().unwrap());
+    store["entries"][&p.shows[0].key]["before"][0]["notes"] = json!("Open doors");
+    store["entries"][&p.shows[2].key]["before"][0]["data"] = json!({"time":"12:04"});
+    let src = Source::new(&p, 0, 0, true).unwrap();
+    let mut r = src.resolver(0, at_noon(), None);
+    r.context = Some(Arc::new(fields::ProjectInfo::new(&p, 0)));
+    assert_eq!(r.text("{project_item_number}/{project_items_count} {project_section} {project_section_notes} {project_section+1} {project_section_time_until_next} {show_name+2}"),"2/5 Welcome Open doors Lunch 04:00 Third");
+    assert_eq!(r.text("{slide_group_next} {slide_group_upcoming} {slide_notes+1} {slide_text+1#2} {slide_text+1#5|gone}"),"End End Finish Part 2 gone");
+    assert_eq!(r.text("{slide_text+1}"), "Final\n\nPart 2");
+}
+
+#[test]
+fn snapshots_replace_dynamic_data_without_following_input_urls() {
+    let mut p = Project::empty();
+    let mut s = Show::new(
+        "Quiz",
+        &[(
+            "One",
+            "{interaction_question} {interaction_input_options#2}",
+        )],
+    );
+    s.data["dynamicValues"] = json!({"interaction_question":"Choose","interaction_input_options":["A or B","A","B"],"rss_local":"Announcement"});
+    s.data["media"]["img"] =
+        json!({"exif":{"image":{"Make":"Type","Model":"One"},"exif":{"ISO":800}}});
+    s.order()[0]["background"] = json!("img");
+    p.shows[0] = Arc::new(s);
+    let src = Source::new(&p, 0, 0, true).unwrap();
+    let resolved = src.resolve(0, at_noon(), None);
+    assert_eq!(resolved.text, "Choose B");
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{rss_local} {txt_unavailable?offline} {exif_device} {exif_iso} {strange}"
+        ),
+        "Announcement offline Type One 800 {strange}"
+    );
+}
+
+#[test]
+fn freeshow_custom_scripture_pairs_produce_native_text_and_keep_the_source() {
+    let mut p = Project::empty();
+    let mut s = Show::new(
+        "Combined",
+        &[(
+            "Item",
+            "{scripture1_text} / {scripture2_text} ({scripture_reference})",
+        )],
+    );
+    let id = s.cues[0].id.clone();
+    s.data["slides"][&id]["customDynamicValues"] = json!({
+        "scripture_text":[["1","<span>One</span>"],["2","Two<br>"],["0","Three"]],
+        "scripture2_text":[["0","Eine &amp; zwei"]],
+        "scripture_reference":"Sample 1:1–3"
+    });
+    p.shows[0] = Arc::new(s);
+    let source = Source::new(&p, 0, 0, true).unwrap();
+    let resolved = source.resolve(0, at_noon(), None);
+    assert_eq!(
+        resolved.text,
+        "1 One 2 Two\nThree / Eine & zwei (Sample 1:1–3)"
+    );
+    assert!(p.shows[0].cues[0].text.contains("{scripture1_text}"));
+}
+
+impl Desk {
+    pub(crate) fn dynamic_check(&mut self) {
+        assert!(crate::operator::DATA.get().is_some());
+        let saved = self.screen.clone();
+        let (id, name) = self.planner.timer_choices().next().expect("Default timer");
+        let (seconds, over) = self.planner.dynamic_timer(id).unwrap();
+        let token = format!("{{timer_seconds_{}}}", normalized(name));
+        let expected = clock::timer_field("seconds", seconds, over);
+        let source = self.screen.dynamic.as_deref().unwrap();
+        assert_eq!(self.dynamic_text("{show_name}"), source.show.name());
+        assert_eq!(self.dynamic_text(&token), expected);
+        self.screen.clear_overlays(true);
+        let n = self.selection.project.overlays.len();
+        self.selection
+            .project
+            .overlays
+            .push(crate::overlays::Card::message(&format!("{{slide_number}} · {token}")).unwrap());
+        self.toggle_overlay(n).unwrap();
+        self.refresh_dynamic_overlays();
+        assert_eq!(
+            self.screen.overlay,
+            format!(
+                "{} · {expected}",
+                self.screen.position.as_ref().unwrap().1 + 1
+            )
+        );
+        self.screen.dynamic = None;
+        self.refresh_dynamic_overlays();
+        assert_eq!(self.screen.overlay, format!(" · {expected}"));
+        assert_eq!(self.dynamic_text("{show_name|blank}"), "blank");
+        self.selection.project.overlays.pop();
+        self.screen = saved;
+    }
+}
