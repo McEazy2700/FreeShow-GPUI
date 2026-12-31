@@ -304,6 +304,7 @@ pub(crate) fn immediate(row: &V) -> bool {
                                 | "pause_timers"
                                 | "id_start_timer"
                                 | "name_start_timer"
+                                | "start_metronome"
                         )
                     )
                 })

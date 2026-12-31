@@ -125,12 +125,14 @@ impl Layer {
                     string(&source["type"]),
                     "icon"
                         | "visualizer"
+                        | "captions"
                         | "clock"
                         | "qr_code"
                         | "table"
                         | "chart"
                         | "timer"
                         | "slide_tracker"
+                        | "metronome"
                         | "events"
                 ),
             panel: crate::decoration::Panel::read(box_style, bounds),
@@ -373,12 +375,14 @@ impl Show {
                                     string(&it["type"]),
                                     "icon"
                                         | "visualizer"
+                                        | "captions"
                                         | "clock"
                                         | "qr_code"
                                         | "table"
                                         | "chart"
                                         | "timer"
                                         | "slide_tracker"
+                                        | "metronome"
                                         | "events"
                                         | "variable"
                                 )

@@ -12,11 +12,11 @@ pub fn video(path: &Path) -> bool {
         "mp4" | "webm" | "mkv" | "m4v" | "mov" | "avi" | "wmv"
     )
 }
-pub struct Decoder(pub Player);
+pub struct Decoder(pub Player, pub(crate) Arc<()>);
 impl Decoder {
     pub fn start(path: &Path, output: Option<freeshow_media::Endpoint>) -> Result<Self> {
         ensure!(local_file(path) && video(path), "Select a local video file");
-        Ok(Self(Player::open_on(path, true, output)?))
+        Ok(Self(Player::open_on(path, true, output)?, Arc::new(())))
     }
     pub fn poll(&self) -> Result<Option<Arc<RenderImage>>> {
         let Some(frame) = self.0.poll()? else {

@@ -14,8 +14,10 @@ use std::{f32::consts::TAU, sync::Arc};
 pub enum Widget {
     Icon(crate::symbols::Symbol),
     Visualizer(crate::visualizer::Visual),
+    Captions(crate::captions::Caption),
     Chart(crate::chart::Chart),
     Indicator(crate::indicators::Indicator),
+    Metronome,
     Table(crate::table::Table),
     Code {
         size: u16,
@@ -32,12 +34,14 @@ impl Widget {
             "timer" | "slide_tracker" | "events" => crate::indicators::Indicator::read(v)
                 .map(Self::Indicator)
                 .map(Arc::new),
+            "captions" => Some(Arc::new(Self::Captions(crate::captions::Caption::read(v)))),
             "visualizer" => Some(Arc::new(Self::Visualizer(crate::visualizer::Visual::read(
                 v,
             )))),
             "icon" => crate::symbols::Symbol::read(v)
                 .map(Self::Icon)
                 .map(Arc::new),
+            "metronome" => Some(Arc::new(Self::Metronome)),
             "chart" => crate::chart::Chart::read(v).map(Self::Chart).map(Arc::new),
             "table" => crate::table::Table::read(v)
                 .ok()
@@ -115,13 +119,21 @@ impl Widget {
             Self::Code { .. }
                 | Self::Table(_)
                 | Self::Chart(_)
+                | Self::Metronome
                 | Self::Icon(_)
                 | Self::Visualizer(_)
+                | Self::Captions(_)
         )
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
+        if let Self::Metronome = self.as_ref() {
+            return crate::metronome::render(box_view, layer.fg);
+        }
         if let Self::Indicator(indicator) = self.as_ref() {
             return indicator.render(layer, box_view, width);
+        }
+        if let Self::Captions(caption) = self.as_ref() {
+            return caption.render(layer, box_view, width);
         }
         if let Self::Visualizer(visual) = self.as_ref() {
             return visual.render(box_view);

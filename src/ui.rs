@@ -661,7 +661,9 @@ impl Desk {
                     )
                     .child(self.symbol_tools(cx))
                     .child(self.visualizer_tools(cx))
+                    .child(self.captions_tools(cx))
                     .child(self.indicator_controls(cx))
+                    .child(self.metronome_tools(cx))
                     .child(self.chart_tools(cx))
                     .child(title("Text box delay (seconds)"))
                     .child(
@@ -942,6 +944,7 @@ impl Desk {
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Microphone" => self.microphone_panel(main, cx),
+            "Captions" => self.caption_panel(main, cx),
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
@@ -1072,6 +1075,7 @@ impl Desk {
             layers.push(layer);
         }
         self.indicator_preview(&mut preview);
+        self.captions_preview(&mut preview);
         let box_buttons = row()
             .id("text-boxes")
             .overflow_x_scroll()
@@ -1298,6 +1302,9 @@ impl Desk {
             .px_2()
             .h(px(42.));
         match self.drawer {
+            "Metronome" => {
+                (controls, body) = self.metronome_controls(controls, body, cx);
+            }
             "Effects" => {
                 let (head, content) = self.effects_tray(cx);
                 controls = controls.child(head);
@@ -1312,6 +1319,7 @@ impl Desk {
                 let (head, content) = self.live_tray(cx);
                 controls = controls
                     .child(button(cx, "", "Microphone", Page("Microphone")))
+                    .child(button(cx, "text", "Captions", Page("Captions")))
                     .child(head);
                 body = body.child(content);
             }
@@ -1611,6 +1619,8 @@ impl Render for Desk {
             );
         }
         head = self.microphone_badge(head, cx);
+        head = self.metronome_badge(head, cx);
+        head = self.caption_badge(head, cx);
         head = self.camera_alert(head, cx);
         head = self.obs_badge(head, cx);
         head = self.macro_badge(head, cx);

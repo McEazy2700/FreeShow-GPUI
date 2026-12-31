@@ -115,7 +115,7 @@ impl Snapshot {
                     self.total
                 ));
             }
-            Position | Output => "",
+            Position | Output | Metronome => "",
         })
     }
     pub fn draw(&self, s: &Screen, width: f32, fonts: &WindowTextSystem) -> Div {
@@ -157,7 +157,9 @@ impl Snapshot {
             let source = self.sources.cues.get(&i).map(Arc::as_ref);
             let text = self.text(i, item, s);
             if self.layout.labels.enabled
-                && (self.layout.labels.empty || !text.is_empty() || item.kind == Kind::Output)
+                && (self.layout.labels.empty
+                    || !text.is_empty()
+                    || matches!(item.kind, Kind::Output | Kind::Metronome))
             {
                 let size = (item.size as f32 * 0.38).clamp(13., 30.) * scale;
                 container = container.child(
@@ -170,6 +172,10 @@ impl Snapshot {
                         .text_color(rgb(self.layout.labels.color))
                         .child(item.name()),
                 );
+            }
+            if item.kind == Kind::Metronome {
+                root = root.child(crate::metronome::render(container, item.fg));
+                continue;
             }
             if item.kind == Kind::Output {
                 let content = s.frame(iw.min(ih * 16. / 9.), fonts);

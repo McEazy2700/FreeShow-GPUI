@@ -164,6 +164,7 @@ fn operator_windows() {
                                         d.obs_check(w, cx);
                                         d.shortcuts_check(w, cx);
                                         d.api_check(w, cx);
+                                        d.captions_check(w, cx);
                                         d.macros_check(w, cx);
                                         d.handle(Take(0), w, cx);
                                         d.dynamic_check();
@@ -454,7 +455,8 @@ fn operator_windows() {
                                     211..=215 => d.exercise_selection(step - 211, w, cx),
                                     216..=218 => d.exercise_performance(step - 216, w, cx),
                                     219..=225 => d.exercise_context(step - 219, w, cx),
-                                    226 => {
+                                    226..=228 => d.exercise_metro(step - 226, w, cx),
+                                    229 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -464,7 +466,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 226 {
+                if step == 229 {
                     break;
                 }
                 if advance {

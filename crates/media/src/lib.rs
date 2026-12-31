@@ -52,6 +52,7 @@ struct Shared {
     status: Status,
 }
 pub struct Player {
+    caption_clock: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     send: SyncSender<Control>,
     shared: Arc<Mutex<Shared>>,
@@ -101,6 +102,8 @@ impl Player {
         let out = shared.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stopped = cancelled.clone();
+        let caption_clock = Arc::new(AtomicBool::new(false));
+        let subtitles = caption_clock.clone();
         let (send, rx) = mpsc::sync_channel::<Control>(32);
         std::thread::Builder::new()
             .name("freeshow-media".into())
@@ -144,7 +147,14 @@ impl Player {
                         }
                         let frame = backend.tick(&mut state)?;
                         if last_position.is_none_or(|i: Instant| {
-                            i.elapsed() >= Duration::from_millis(if precise { 16 } else { 200 })
+                            i.elapsed()
+                                >= Duration::from_millis(
+                                    if precise || subtitles.load(Ordering::Relaxed) {
+                                        16
+                                    } else {
+                                        200
+                                    },
+                                )
                         }) {
                             backend.position(&mut state);
                             last_position = Some(Instant::now());
@@ -189,6 +199,7 @@ impl Player {
             send,
             shared,
             cancelled,
+            caption_clock,
         })
     }
     pub fn control(&self, c: Control) -> Result<()> {
@@ -217,6 +228,10 @@ impl Player {
             anyhow::bail!("{e:#}");
         }
         Ok(slot.frame.take())
+    }
+    /// Measure actual playback position more often while following a subtitle track.
+    pub fn caption_clock(&self, enabled: bool) {
+        self.caption_clock.store(enabled, Ordering::Relaxed);
     }
     pub fn status(&self) -> Status {
         self.shared.lock().unwrap().status

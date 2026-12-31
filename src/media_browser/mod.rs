@@ -135,6 +135,9 @@ impl Desk {
     ) -> Div {
         let b = &self.media_browser;
         let audio = self.drawer == "Audio";
+        if audio {
+            controls = controls.child(button(cx, "timer", "Metronome", Drawer("Metronome")));
+        }
         let files = if audio {
             &self.project().audio
         } else {

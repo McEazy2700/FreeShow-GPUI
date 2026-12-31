@@ -558,6 +558,7 @@ impl Desk {
                 Trigger::Clear => {
                     self.stop_motion(cx);
                     self.player.stop();
+                    self.metronome.stop();
                     self.screen = Screen::default();
                     self.advance_on_end = false;
                 }

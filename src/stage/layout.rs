@@ -19,6 +19,7 @@ pub enum Kind {
     NextGroup,
     Timer,
     Clock,
+    Metronome,
     Position,
     Output,
     Label,
@@ -26,7 +27,7 @@ pub enum Kind {
     Title,
 }
 impl Kind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Current,
         Self::Next,
         Self::Notes,
@@ -35,6 +36,7 @@ impl Kind {
         Self::NextGroup,
         Self::Timer,
         Self::Clock,
+        Self::Metronome,
         Self::Position,
         Self::Output,
         Self::Label,
@@ -51,6 +53,7 @@ impl Kind {
             Self::NextGroup => "Next group",
             Self::Timer => "Timer",
             Self::Clock => "Clock",
+            Self::Metronome => "Metronome",
             Self::Position => "Progress",
             Self::Output => "Output",
             Self::Label => "Text",
@@ -68,6 +71,7 @@ impl Kind {
             Group => ("text", 0, "{slide_group}"),
             NextGroup => ("text", 1, "{slide_group_next}"),
             Clock => ("clock", 0, ""),
+            Metronome => ("metronome", 0, ""),
             Timer => ("timer", 0, ""),
             Position => ("slide_tracker", 0, ""),
             Output => ("current_output", 0, ""),
@@ -369,6 +373,7 @@ impl Layout {
                 ("timer", _) => Timer,
                 ("variable", _) if crate::variables::linked_item(v).is_some() => Label,
                 ("clock", _) => Clock,
+                ("metronome", _) => Metronome,
                 ("current_output", _) => Output,
                 ("text", _) if v["literal"] == true => Label,
                 ("text", _) => match layer.text.as_str() {

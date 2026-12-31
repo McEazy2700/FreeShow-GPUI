@@ -5,6 +5,7 @@ mod api;
 mod audio;
 mod bindings;
 mod broadcast;
+mod captions;
 mod catalog;
 mod chart;
 mod chords;
@@ -28,6 +29,7 @@ mod live;
 mod locale;
 mod macros;
 mod media_browser;
+mod metronome;
 mod microphone;
 mod multiselect;
 mod obs;
@@ -324,9 +326,12 @@ enum Cmd {
     Icons(i32),
     Symbol(symbols::Change),
     Visualizer(visualizer::Change),
+    Caption(captions::Change),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
     Widget(&'static str),
+    Metro(metronome::Action),
+    MetroCue(Option<bool>),
     RemoveWidget(usize),
     RemoveBox,
     Position(&'static str),
@@ -624,6 +629,7 @@ struct Desk {
     performance: performance::Panel,
     broadcast: broadcast::Panel,
     microphone: microphone::Panel,
+    captions: captions::Panel,
     macros: macros::Deck,
     api: api::Panel,
     s3: Option<s3::Panel>,
@@ -676,6 +682,7 @@ struct Desk {
     overlay_editor: Option<overlays::Editor>,
     overlay_page: usize,
     indicator_inputs: indicators::Inputs,
+    metronome: metronome::Panel,
     symbols: symbols::Panel,
     chart_grid: Field,
     chart_hole: Field,
@@ -719,6 +726,7 @@ impl Desk {
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
             microphone: Default::default(),
+            captions: captions::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
@@ -761,6 +769,7 @@ impl Desk {
             media_browser: media_browser::Browser::new(w, cx),
             finder: search::Finder::new(w, cx),
             indicator_inputs: indicators::Inputs::new(w, cx),
+            metronome: metronome::Panel::new(w, cx),
             symbols: Default::default(),
             chart_grid: field("East: 50\nWest: 30\nNorth: 20", "Label: 30", 4, w, cx),
             chart_hole: field("0", "Ring hole %", 1, w, cx),
@@ -810,6 +819,7 @@ impl Desk {
                         d.tick_broadcast(cx);
                         d.tick_microphone(cx);
                         let visual_motion = d.tick_visualizers(cx);
+                        let visual_motion = visual_motion | d.metronome_motion(cx);
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
@@ -886,9 +896,11 @@ impl Desk {
                                 remote::Action::Clear => {
                                     d.macros.disarm();
                                     d.stop_motion(cx);
+                                    d.captions.stop();
                                     d.screen = Screen::default();
                                     d.advance_on_end = false;
                                     d.player.stop();
+                                    d.metronome.stop();
                                 }
                             }
                             repaint = true;
@@ -899,6 +911,8 @@ impl Desk {
                             repaint = true;
                         }
                         repaint |= d.tick_draws();
+                        repaint |= d.metronome_poll();
+                        repaint |= d.tick_captions(cx);
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             d.performance_tick(cx);
@@ -1021,6 +1035,7 @@ impl Desk {
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
         self.sync_marks();
+        self.tick_captions(cx);
         self.sync_context();
         if self.page != "Replace" {
             self.replacer.clear();
@@ -1079,6 +1094,7 @@ impl Desk {
                 linked.is_some() && self.decoder.as_ref().is_some_and(|d| d.0.status().ended);
             if a.clear_audio {
                 self.player.stop();
+                self.metronome.stop();
             }
             if a.clear_overlays {
                 self.screen.clear_overlays(false);
@@ -1129,6 +1145,7 @@ impl Desk {
             self.screen
                 .take(&self.selection.project.shows[self.selection.show], n);
             self.overlay_cue(n);
+            self.metronome_take(n);
             self.planner.slide(
                 &self.selection.project,
                 self.selection.show,
@@ -1222,8 +1239,10 @@ impl Desk {
                     | Indicator(_, _)
                     | Symbol(_)
                     | Visualizer(_)
+                    | Caption(_)
                     | Chart(_, _)
                     | Widget(_)
+                    | MetroCue(_)
                     | RemoveWidget(_)
                     | AddBox
                     | AddShape
@@ -1294,6 +1313,7 @@ impl Desk {
                 cmd,
                 Motion(_)
                     | Playback(_, _)
+                    | MetroCue(_)
                     | Audio(_)
                     | Clear(_)
                     | Move(_)
@@ -1307,6 +1327,7 @@ impl Desk {
         }
         match cmd {
             Appearance(a) => self.theme_action(a, w, cx)?,
+            Metro(op) => self.metronome_command(op, w, cx)?,
             Language(index) => {
                 let lang = locale::choices()
                     .get(index)
@@ -1461,12 +1482,17 @@ impl Desk {
                     self.screen.advance = None;
                     self.advance_on_end = false;
                 }
-                "Audio" => self.player.stop(),
+                "Audio" => {
+                    self.player.stop();
+                    self.metronome.stop();
+                }
                 _ => {
                     self.stop_motion(cx);
+                    self.captions.stop();
                     self.screen = Screen::default();
                     self.advance_on_end = false;
                     self.player.stop();
+                    self.metronome.stop();
                 }
             },
             Lock => {
@@ -1778,6 +1804,12 @@ impl Desk {
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
                         indicators::write(items, i, op, self.indicator_inputs.values(cx))?;
                     }
+                    Caption(action) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        captions::apply(items, action)?;
+                    }
                     Visualizer(action) => {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()
@@ -1802,11 +1834,22 @@ impl Desk {
                             &value(&self.chart_hole, cx),
                         )?;
                     }
+                    MetroCue(mode) => {
+                        self.metronome.attach(&mut s, c, mode)?;
+                        self.status = if mode.is_some() {
+                            "Visual metronome linked to selected slide"
+                        } else {
+                            "Metronome link removed"
+                        }
+                        .into();
+                    }
                     Widget(kind) => {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
-                        let item = if kind == "qr_code" {
+                        let item = if kind == "metronome" {
+                            metronome::item()
+                        } else if kind == "qr_code" {
                             let text = value(&self.code, cx);
                             ensure!(
                                 !text.trim().is_empty() && text.len() <= 2953,
@@ -1840,6 +1883,7 @@ impl Desk {
                                     | "timer"
                                     | "events"
                                     | "slide_tracker"
+                                    | "metronome"
                             ) && v["locked"] != true),
                             "Select an unlocked live item, QR code, clock or chart"
                         );
