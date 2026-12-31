@@ -4,6 +4,7 @@
 mod form;
 mod model;
 mod panel;
+mod reveal;
 #[cfg(test)]
 mod tests;
 mod trigger;
@@ -54,6 +55,7 @@ pub(crate) enum Action {
     History(String),
 }
 pub(super) struct Panel {
+    draws: Vec<reveal::Reveal>,
     query: Field,
     filter: String,
     page: usize,
@@ -64,6 +66,7 @@ pub(super) struct Panel {
 impl Panel {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
+            draws: vec![],
             query: field("", "Find by name or tag", 1, w, cx),
             filter: String::new(),
             page: 0,
@@ -88,9 +91,22 @@ impl Desk {
     pub(crate) fn trigger_variable(&mut self, data: &V) -> Result<()> {
         ensure!(!self.locked, "Unlock output to change variables");
         let (key, before) = trigger::locate(self.project(), data)?;
+        let drawing =
+            before["type"] == "random_number" && matches!(trigger::action(data), "randomize" | "");
+        ensure!(
+            !drawing || self.variables.reveal(before).is_none(),
+            "Wait for this draw to finish"
+        );
         let next = trigger::change(before, data, |s| self.dynamic_text(s))?;
         if next != *before {
+            let reveal = (drawing && next["animate"] == true)
+                .then(|| reveal::Reveal::new(key, before, &next, std::time::Instant::now()));
             let p = replace(self.project(), key, Some(before), Some(next), false)?;
+            if before["type"] == "random_number" {
+                let id = key.to_owned();
+                self.variables.draws.retain(|d| d.key != id);
+                self.variables.draws.extend(reveal);
+            }
             self.install_variables(p);
         }
         Ok(())

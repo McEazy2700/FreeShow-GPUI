@@ -308,10 +308,10 @@ pub fn draw(v: &mut V, pick: impl FnOnce(u64) -> u64) -> Result<()> {
     let mut used = HashMap::<String, BTreeSet<i64>>::new();
     if v["eachNumberOnce"] == true {
         for item in history {
-            let raw = string(&item["number"]).trim_start_matches('0');
-            if let Ok(n) = raw
-                .parse::<i64>()
-                .or_else(|_| string(&item["number"]).parse::<i64>())
+            // Older exports may store a JSON number instead of a
+            // zero-padded string, both represent the same ticket.
+            if !item["number"].is_null()
+                && let Ok(n) = integer(&item["number"], 0)
             {
                 used.entry(string(&item["name"]).to_owned())
                     .or_default()

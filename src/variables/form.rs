@@ -4,6 +4,8 @@ use model::*;
 #[derive(Debug, Clone)]
 pub(crate) enum Edit {
     Flag,
+    Animate,
+    Linear,
     Disabled,
     Active,
     Previous,
@@ -25,6 +27,9 @@ pub(super) struct Form {
     pub kind: Kind,
     pub name: Field,
     pub tags: Field,
+    pub animate: bool,
+    pub linear: bool,
+    pub duration: Field,
     pub flag: bool,
     pub disabled: bool,
     pub headers: Vec<Field>,
@@ -111,6 +116,9 @@ impl Form {
         let mut form = Self {
             key,
             old: (!fresh).then(|| base.clone()),
+            animate: base["animate"] == true,
+            linear: base["animateTowardsResult"] == true,
+            duration: field(&reveal::seconds(&base).to_string(), "Seconds", 1, w, cx),
             base,
             kind,
             name,
@@ -194,6 +202,14 @@ impl Form {
     pub fn edit(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Desk>) -> Result<()> {
         use Edit::*;
         match edit {
+            Animate => {
+                self.animate = !self.animate;
+                return Ok(());
+            }
+            Linear => {
+                self.linear = !self.linear;
+                return Ok(());
+            }
             Flag => {
                 self.flag = !self.flag;
                 return Ok(());
@@ -286,6 +302,18 @@ impl Form {
                 rows[self.row] = current;
                 v["sets"] = json!(rows);
                 v["eachNumberOnce"] = json!(self.flag);
+                if self.animate || v["animate"] == true {
+                    v["animate"] = json!(self.animate);
+                    if self.animate {
+                        let duration = number(&json!(value(&self.duration, cx)), 3.)?;
+                        ensure!(
+                            (0.1..=10.).contains(&duration),
+                            "Draw duration must be 0.1 to 10 seconds"
+                        );
+                        v["animationDuration"] = numeric(duration);
+                        v["animateTowardsResult"] = json!(self.linear);
+                    }
+                }
             }
             Kind::Rows => {
                 let mut rows = self.rows.clone();

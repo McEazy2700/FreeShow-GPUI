@@ -88,7 +88,7 @@ pub fn arguments(spec: &str) -> Result<V> {
     validate_action(&data)?;
     Ok(data)
 }
-fn action(v: &V) -> &str {
+pub(super) fn action(v: &V) -> &str {
     v["variableAction"]
         .as_str()
         .filter(|s| !s.is_empty())

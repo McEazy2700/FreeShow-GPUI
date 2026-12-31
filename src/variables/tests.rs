@@ -89,6 +89,14 @@ fn random_draws_select_only_unused_numbers_and_reset_cleanly() {
     v["sets"] = json!([{"name":"Wide","minValue":0,"maxValue":1000000000}]);
     draw(&mut v, |n| n - 1).unwrap();
     assert_eq!(v["number"], 1000000000);
+    v["sets"] = json!([{"name":"Wide","minValue":-1,"maxValue":1}]);
+    v["setLog"] = json!([{"name":"Wide","number":0},{"name":"Wide","number":"-01"}]);
+    draw(&mut v, |count| {
+        assert_eq!(count, 1);
+        0
+    })
+    .unwrap();
+    assert_eq!(v["number"], 1);
 }
 
 #[test]
@@ -178,6 +186,37 @@ impl Desk {
         self.variable_action(Action::Delete(key.clone()), w, cx)
             .unwrap();
         assert!(store(self.project()).get(&key).is_none());
+
+        // The animation is a transient display value. A second draw is
+        // blocked, the winning set stays hidden, and the undo stack only
+        // records the committed draw.
+        self.variable_action(Action::New(Kind::Random), w, cx)
+            .unwrap();
+        let f = self.variables.form.as_ref().unwrap();
+        let ticket = f.key.clone();
+        f.name.update(cx, |f, cx| f.set_value("Test Ticket", w, cx));
+        for cell in &f.cells[1..3] {
+            cell.update(cx, |f, cx| f.set_value("8", w, cx));
+        }
+        self.variable_action(Action::Change(Edit::Animate), w, cx)
+            .unwrap();
+        self.variable_action(Action::Change(Edit::Linear), w, cx)
+            .unwrap();
+        self.variable_action(Action::Save, w, cx).unwrap();
+        let draw = Action::Trigger(ticket.clone(), "randomize");
+        self.variable_action(draw.clone(), w, cx).unwrap();
+        let history = self.undo.len();
+        assert_eq!(store(self.project())[&ticket]["number"], 8);
+        assert!(self.variables.drawing());
+        let fields = "{$test_ticket}|{variable_set_test_ticket}|{$test_ticket_history}";
+        assert_eq!(self.dynamic_text(fields), "0||");
+        assert!(self.variable_action(draw, w, cx).is_err());
+        assert!(self.variables.tick_at(
+            &self.selection.project,
+            std::time::Instant::now() + std::time::Duration::from_secs(4)
+        ));
+        assert_eq!(self.dynamic_text(fields), "8|Set 1|8");
+        assert_eq!(self.undo.len(), history);
         (
             self.selection,
             self.screen,

@@ -115,6 +115,22 @@ fn form(f: &Form, cx: &Context<Desk>) -> (Div, Div) {
                 },
                 Edit::Flag,
             ));
+        values = values.child(edit(
+            if f.animate { "✓ Animate" } else { "Animate" },
+            Edit::Animate,
+        ));
+        if f.animate {
+            values = values
+                .child(edit(
+                    if f.linear {
+                        "Count to result"
+                    } else {
+                        "Roll digits"
+                    },
+                    Edit::Linear,
+                ))
+                .child(control("Seconds", &f.duration, 88.));
+        }
     } else {
         first = first.child(edit("Add column", Edit::Column)).child(edit(
             if f.row == f.active {
@@ -188,7 +204,7 @@ fn caption(v: &V, kind: Kind) -> String {
         .take(120)
         .collect()
 }
-fn card(key: &str, v: &V, kind: Kind, cx: &Context<Desk>) -> Div {
+fn card(key: &str, v: &V, kind: Kind, reveal: Option<&str>, cx: &Context<Desk>) -> Div {
     let op = |title: &str, trigger: &'static str| {
         button(
             cx,
@@ -264,7 +280,7 @@ fn card(key: &str, v: &V, kind: Kind, cx: &Context<Desk>) -> Div {
                 .truncate()
                 .text_size(px(19.))
                 .line_height(px(26.))
-                .child(caption(v, kind)),
+                .child(reveal.map_or_else(|| caption(v, kind), str::to_owned)),
         )
         .child(note(format!("{{${}}}", normalized(name))).truncate())
         .child(buttons)
@@ -302,6 +318,7 @@ impl Desk {
                 .child(button(cx, "Back", Action::Cancel))
                 .child(format!("{} • Draw history", string(&v["name"])));
             let log = array(&v["setLog"]);
+            let log = &log[usize::from(panel.reveal(v).is_some()).min(log.len())..];
             let pages = log.len().div_ceil(PAGE).max(1);
             let page = (*n).min(pages - 1);
             if pages > 1 {
@@ -365,7 +382,7 @@ impl Desk {
                 list.into_iter()
                     .skip(page * PAGE)
                     .take(PAGE)
-                    .map(|(_, k, v, kind)| card(k, v, kind, cx)),
+                    .map(|(_, k, v, kind)| card(k, v, kind, panel.reveal(v), cx)),
             )
         };
         (

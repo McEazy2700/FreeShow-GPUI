@@ -29,6 +29,9 @@ fn number_digits(v: &V) -> usize {
 }
 
 impl Resolver<'_> {
+    fn drawing(&self, v: &V) -> Option<&str> {
+        self.desk?.variables.reveal(v)
+    }
     pub(super) fn exact_variable(&self, key: &str) -> bool {
         find(self.source, id(key)).is_some()
     }
@@ -45,6 +48,7 @@ impl Resolver<'_> {
         if let Some(name) = key.strip_prefix("variable_set_") {
             return Some(
                 find(self.source, name)
+                    .filter(|v| self.drawing(v).is_none())
                     .map(|v| scalar(&v["setName"]))
                     .unwrap_or_default(),
             );
@@ -58,7 +62,11 @@ impl Resolver<'_> {
         {
             let multiple = v["sets"].as_array().is_some_and(|a| a.len() > 1);
             let mut list = String::new();
-            for item in array(&v["setLog"]).iter().take(4096) {
+            for item in array(&v["setLog"])
+                .iter()
+                .skip(usize::from(self.drawing(v).is_some()))
+                .take(4096)
+            {
                 if !list.is_empty() {
                     list.push('\n');
                 }
@@ -133,6 +141,9 @@ impl Resolver<'_> {
             return t.fallback.map(|_| String::new());
         }
         if v["type"] == "random_number" {
+            if let Some(frame) = self.drawing(v) {
+                return Some(frame.to_owned());
+            }
             let n = v["number"].as_i64().unwrap_or(0);
             return Some(format!("{n:0width$}", width = number_digits(v)));
         }
