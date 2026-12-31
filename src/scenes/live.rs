@@ -142,6 +142,7 @@ impl Take {
         }
         if !l.background {
             out.motion = None;
+            out.camera_item = None;
             out.hide_bg = true;
         }
         if l.live && d.live.on_air() && !d.screen.hide_bg {

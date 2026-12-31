@@ -665,6 +665,7 @@ impl Desk {
                     .child(self.indicator_controls(cx))
                     .child(self.metronome_tools(cx))
                     .child(self.chart_tools(cx))
+                    .child(self.camera_boxes(cx))
                     .child(title("Text box delay (seconds)"))
                     .child(
                         row()
@@ -1586,7 +1587,7 @@ impl Render for Desk {
             });
             w.request_animation_frame();
         }
-        self.presented.update(&self.screen.motion, w);
+        self.presented.update(self.screen.program_frame(), w);
         self.live.retire(w);
         self.preview.retire(w);
         self.screen.animate(w);

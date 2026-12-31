@@ -168,6 +168,7 @@ impl Hidden {
         copy.hide_bg |= self.media;
         if copy.hide_bg {
             copy.motion = None;
+            copy.camera_item = None;
         }
         if self.message {
             copy.effect = None;
@@ -207,6 +208,7 @@ impl Desk {
     pub(crate) fn scene_for(&self, i: usize) -> Screen {
         if let Some(target) = self.displays.config.target(i) {
             let mut stage = self.screen.clone();
+            stage.camera_item = None;
             if stage.hide_bg || !self.designer.uses_motion(target) {
                 stage.motion = None;
             }
@@ -241,6 +243,9 @@ impl Desk {
                     // on a frame tick, without a separate operator command.
                     o.scene.hide_bg = false;
                     o.scene.motion = self.screen.motion.clone();
+                    if !o.stage {
+                        o.scene.camera_item = self.screen.camera_item.clone();
+                    }
                     cx.notify();
                 })
                 .is_err()

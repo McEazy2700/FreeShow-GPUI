@@ -60,6 +60,7 @@ pub struct Layer {
     pub editable: bool,
     pub panel: Option<Arc<crate::decoration::Panel>>,
     pub fit: crate::decoration::Fit,
+    pub camera: Option<Arc<crate::camera_item::Plate>>,
     pub click_reveal: bool,
     pub line_reveal: bool,
     pub rich: crate::rich::Rich,
@@ -85,6 +86,7 @@ impl Layer {
     pub(crate) fn read(item: usize, source: &V) -> Self {
         let binding = crate::variables::linked_item(source);
         let source = binding.as_ref().unwrap_or(source);
+        let input = crate::camera_item::input(source);
         let box_style = string(&source["style"]);
         let first = &source["lines"][0];
         let style = string(&first["text"][0]["style"]);
@@ -115,14 +117,24 @@ impl Layer {
             bound("height", 904., 1080.).max(1.),
         ];
         let mut layer = Self {
-            button: crate::macros::output::Binding::read(&source["button"]),
+            button: if input {
+                None
+            } else {
+                crate::macros::output::Binding::read(&source["button"])
+            },
             scrolling: crate::animation::Marquee::read(&source["scrolling"]),
             timing: source["actions"]
                 .is_object()
                 .then(|| Arc::new(crate::timing::Timing::read(&source["actions"]))),
-            chords: crate::chords::Sheet::read(source),
+            chords: if input {
+                None
+            } else {
+                crate::chords::Sheet::read(source)
+            },
             widget: crate::widget::Widget::read(source),
-            editable: source["lines"].is_array()
+            camera: crate::camera_item::Plate::read(source),
+            editable: !input
+                && source["lines"].is_array()
                 && !matches!(
                     string(&source["type"]),
                     "icon"
@@ -143,7 +155,11 @@ impl Layer {
             line_reveal: source["lineReveal"] == true,
             rich: Default::default(),
             item,
-            text: text_of(source),
+            text: if input {
+                String::new()
+            } else {
+                text_of(source)
+            },
             fg: color(attr("color").unwrap_or(""), 0xffffff),
             size: attr("font-size")
                 .and_then(num)
@@ -160,11 +176,20 @@ impl Layer {
             family: attr("font-family")
                 .and_then(|v| v.split(',').next())
                 .map(|f| f.trim_matches([' ', '\'', '"']).to_owned()),
-            image: source["src"].as_str().map(PathBuf::from).filter(|p| {
-                local_file(p) && matches!(ext(p).as_str(), "png" | "jpeg" | "jpg" | "gif" | "webp")
-            }),
+            image: source["src"]
+                .as_str()
+                .filter(|_| !input)
+                .map(PathBuf::from)
+                .filter(|p| {
+                    local_file(p)
+                        && matches!(ext(p).as_str(), "png" | "jpeg" | "jpg" | "gif" | "webp")
+                }),
         };
-        layer.rich = crate::rich::Rich::parse(&layer, source);
+        // Imported input metadata is never caption text. Parsing spans
+        // against an intentionally empty label would leave invalid ranges.
+        if !input {
+            layer.rich = crate::rich::Rich::parse(&layer, source);
+        }
         layer
     }
     pub fn blank(item: usize) -> Self {
@@ -370,7 +395,8 @@ impl Show {
                                 && css(style, "visibility") != Some("hidden")
                         })
                         .filter(|(_, it)| {
-                            it["lines"].is_array()
+                            crate::camera_item::input(it)
+                                || it["lines"].is_array()
                                 || it["src"].is_string()
                                 || it["style"].is_string()
                                 || matches!(
@@ -391,7 +417,8 @@ impl Show {
                         })
                         .filter_map(|(j, it)| {
                             let l = Layer::read(j, it);
-                            (l.image.is_some()
+                            (l.camera.is_some()
+                                || l.image.is_some()
                                 || l.panel.is_some()
                                 || l.editable
                                 || l.widget.is_some())

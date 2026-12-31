@@ -456,7 +456,8 @@ fn operator_windows() {
                                     216..=218 => d.exercise_performance(step - 216, w, cx),
                                     219..=225 => d.exercise_context(step - 219, w, cx),
                                     226..=228 => d.exercise_metro(step - 226, w, cx),
-                                    229 => {
+                                    229..=231 => d.exercise_camera_item(step - 229, w, cx),
+                                    232 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -466,7 +467,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 229 {
+                if step == 232 {
                     break;
                 }
                 if advance {

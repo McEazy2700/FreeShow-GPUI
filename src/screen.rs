@@ -21,6 +21,7 @@ pub struct Screen {
     previous_clock: Option<Instant>,
     was_hidden: [bool; 2],
     pub motion: Option<Arc<RenderImage>>,
+    pub camera_item: Option<Arc<RenderImage>>,
     pub current: Option<Arc<Cue>>,
     pub reveal: Option<crate::reveal::Reveal>,
     pub next: Option<Arc<Cue>>,
@@ -199,6 +200,7 @@ impl Screen {
                 true,
                 self.hide_bg,
                 self.motion.clone(),
+                self.camera_item.as_ref(),
                 fonts,
                 Some(&self.overlay_layers),
                 self.effect.as_ref(),
@@ -227,6 +229,7 @@ impl Screen {
                 self.hide_text,
                 self.hide_bg,
                 self.motion.clone(),
+                self.camera_item.as_ref(),
                 fonts,
                 Some(&self.overlay_layers),
                 self.effect.as_ref(),
@@ -275,7 +278,7 @@ impl Screen {
                 self.previous_clock,
             ));
         }
-        view = view.child(items(
+        view = view.child(items_with_camera(
             new,
             w,
             canvas,
@@ -284,6 +287,7 @@ impl Screen {
             fonts,
             Some((change, ms, true)),
             self.item_clock,
+            self.camera_item.as_ref(),
         ));
         view
     }
@@ -463,6 +467,7 @@ pub fn slide(
         hide_text,
         hide_bg,
         None,
+        None,
         fonts,
         None,
         None,
@@ -476,6 +481,7 @@ fn render_slide(
     hide_text: bool,
     hide_bg: bool,
     motion: Option<Arc<RenderImage>>,
+    camera: Option<&Arc<RenderImage>>,
     fonts: &WindowTextSystem,
     overlays: Option<&crate::overlays::Stack>,
     effect: Option<&crate::effects::Running>,
@@ -497,7 +503,9 @@ fn render_slide(
         view = overlays.draw(view, true, w, canvas, fonts);
     }
     if let Some(c) = c {
-        view = view.child(items(c, w, canvas, hide_text, hide_bg, fonts, None, clock));
+        view = view.child(items_with_camera(
+            c, w, canvas, hide_text, hide_bg, fonts, None, clock, camera,
+        ));
     }
     view
 }
@@ -570,6 +578,21 @@ pub(crate) fn items(
     progress: Option<(Change, u32, bool)>,
     clock: Option<Instant>,
 ) -> Div {
+    items_with_camera(
+        c, w, canvas, hide_text, hide_bg, fonts, progress, clock, None,
+    )
+}
+fn items_with_camera(
+    c: &Cue,
+    w: f32,
+    canvas: OutputCanvas,
+    hide_text: bool,
+    hide_bg: bool,
+    fonts: &WindowTextSystem,
+    progress: Option<(Change, u32, bool)>,
+    clock: Option<Instant>,
+    camera: Option<&Arc<RenderImage>>,
+) -> Div {
     let mut view = plane(w, canvas);
     let global = progress.map_or(Some(Pose::REST), |(change, ms, enter)| {
         let (a, b) = change.text.poses(ms);
@@ -596,7 +619,7 @@ pub(crate) fn items(
         for (dx, dy, opacity) in crate::animation::samples(pose, w / 1920.) {
             let x = x + dx;
             let y = y + dy;
-            let hidden = if layer.image.is_some() {
+            let hidden = if layer.image.is_some() || layer.camera.is_some() {
                 hide_bg
             } else {
                 hide_text
@@ -619,6 +642,12 @@ pub(crate) fn items(
             } else {
                 container
             };
+            if let Some(plate) = &layer.camera {
+                if !hide_bg {
+                    view = view.child(plate.draw(container, layer.fit.mode(), camera));
+                }
+                continue;
+            }
             if let Some(path) = &layer.image {
                 if !hide_bg {
                     view = view.child(
@@ -691,7 +720,7 @@ impl Render for Output {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         crate::performance::frames::output(self.stage);
         if !self.stage || self.snapshot.as_ref().is_some_and(|v| v.has_output()) {
-            self.presented.update(&self.scene.motion, window);
+            self.presented.update(self.scene.program_frame(), window);
             self.scene.animate(window);
         } else {
             self.presented.update(&None, window);

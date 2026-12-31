@@ -154,6 +154,7 @@ impl Renderer {
         if self.style.bg.is_some() {
             scene.hide_bg = true;
             scene.motion = None;
+            scene.camera_item = None;
         }
         scene.current = Self::cue(
             &self.style,

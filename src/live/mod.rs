@@ -1,6 +1,8 @@
 //! Video preview and the presentation use distinct render images. A manual
 //! take switches at a fresh frame boundary so an old preview is never aired.
 //! Capture state belongs to the operator window. Nothing is persisted.
+#[path = "../camera_item/live.rs"]
+mod boxes;
 mod ndi;
 use super::*;
 use freeshow_media::{
@@ -53,6 +55,7 @@ enum Button {
     Preview,
     ConfirmPreview,
     Take,
+    TakeBoxes,
     Stop,
     Emergency,
 }
@@ -66,6 +69,9 @@ pub(super) struct Live {
     kind: Kind,
     dropped: u64,
     camera: Option<Camera>,
+    boxes: bool,
+    #[cfg(test)]
+    test_pattern: bool,
     mode: Mode,
     preview: Option<Arc<RenderImage>>,
     presented: video::Presented,
@@ -90,6 +96,11 @@ impl Live {
         self.ndi = ndi::Input::default();
         self.dropped = 0;
         self.camera = None;
+        self.boxes = false;
+        #[cfg(test)]
+        {
+            self.test_pattern = false;
+        }
         self.preview = None;
         self.resolution.clear();
         self.message.clear();
@@ -247,7 +258,12 @@ impl Desk {
                 live.mode = Mode::Preview;
                 live.message = "Waiting for a video frame…".into();
             }
-            Button::Take => {
+            Button::Take | Button::TakeBoxes => {
+                let boxes = matches!(b, Button::TakeBoxes);
+                ensure!(
+                    !boxes || live.local_camera() && self.screen.camera_count() > 0,
+                    "Present a slide with a camera box first"
+                );
                 ensure!(self.page == "Camera" && !self.locked, "Output is locked");
                 ensure!(
                     live.mode == Mode::Preview && live.preview.is_some(),
@@ -262,12 +278,14 @@ impl Desk {
                 } else if live.ndi.visible() {
                     live.ndi.discard_preview()?;
                 }
+                live.boxes = boxes;
                 live.mode = Mode::Pending;
                 live.message = "Waiting for the next frame…".into();
             }
             Button::Stop | Button::Emergency => {
                 if live.on_air() {
                     self.screen.motion = None;
+                    self.screen.camera_item = None;
                 }
                 live.stop();
             }
@@ -316,6 +334,7 @@ impl Desk {
                 let air = self.live.on_air();
                 if air {
                     self.screen.motion = None;
+                    self.screen.camera_item = None;
                 }
                 let network = self.live.ndi.active();
                 let kind = self.live.kind;
@@ -358,7 +377,11 @@ impl Desk {
             live.resolution = format!("{width} × {height}");
         }
         if live.mode == Mode::Pending {
-            if self.locked || self.page != "Camera" {
+            if self.locked
+                || self.page != "Camera"
+                || live.boxes && (!live.local_camera() || self.screen.camera_count() == 0)
+            {
+                live.boxes = false;
                 live.mode = Mode::Preview;
                 live.message = "Take canceled".into();
             } else {
@@ -372,7 +395,14 @@ impl Desk {
             }
         }
         if live.on_air() {
-            self.screen.motion = Some(rendered);
+            if live.boxes {
+                ensure!(live.local_camera(), "Camera source changed");
+                self.screen.motion = None;
+                self.screen.camera_item = Some(rendered);
+            } else {
+                self.screen.camera_item = None;
+                self.screen.motion = Some(rendered);
+            }
             Ok(true)
         } else {
             if live.preview.is_none() {
@@ -461,7 +491,7 @@ impl Desk {
             return self.ndi_panel(main, width, height, cx);
         }
         let frame = if l.on_air() {
-            &self.screen.motion
+            self.screen.program_frame()
         } else {
             &l.preview
         };
@@ -479,6 +509,7 @@ impl Desk {
             Mode::Consent => "Review selection",
             Mode::Preview => "Private preview",
             Mode::Pending => "Taking live",
+            Mode::OnAir if l.boxes => "Live in slide boxes",
             Mode::OnAir => "Live background",
         };
         let size = (width - 42.)
@@ -640,6 +671,16 @@ impl Desk {
         if l.mode == Mode::Preview && l.preview.is_some() && !self.locked {
             actions = actions
                 .child(button(cx, "Take live", Button::Take).bg(crate::theme::chrome(0xc60876)));
+            if l.local_camera() {
+                let count = self.screen.camera_count();
+                if count > 0 {
+                    actions = actions
+                        .child(button(cx, "Take to boxes", Button::TakeBoxes))
+                        .child(format!(
+                            "Routes to {count} camera box(es) on this slide until the next take."
+                        ));
+                }
+            }
         }
         if l.running() {
             let stop = match l.kind {

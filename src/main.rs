@@ -5,6 +5,7 @@ mod api;
 mod audio;
 mod bindings;
 mod broadcast;
+mod camera_item;
 mod captions;
 mod catalog;
 mod chart;
@@ -329,6 +330,7 @@ enum Cmd {
     Caption(captions::Change),
     LoadChart(usize),
     Chart(Option<usize>, &'static str),
+    CameraBox(camera_item::Action),
     Widget(&'static str),
     Metro(metronome::Action),
     MetroCue(Option<bool>),
@@ -1031,9 +1033,11 @@ impl Desk {
         self.decoder = None;
         self.linked_motion = None;
         self.screen.motion = None;
+        self.screen.camera_item = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
+        self.guard_boxes();
         self.sync_marks();
         self.tick_captions(cx);
         self.sync_context();
@@ -1084,6 +1088,7 @@ impl Desk {
             if self.take_overlay_entry(n) {
                 return;
             }
+            self.stop_boxes();
             let c = &self.show().cues[n];
             let a = actions::Actions::read(self.show(), c);
             let linked = c.motion.clone();
@@ -1241,6 +1246,7 @@ impl Desk {
                     | Visualizer(_)
                     | Caption(_)
                     | Chart(_, _)
+                    | CameraBox(_)
                     | Widget(_)
                     | MetroCue(_)
                     | RemoveWidget(_)
@@ -1474,7 +1480,10 @@ impl Desk {
             Clear(layer) => match layer {
                 "Text" => self.screen.toggle_text(),
                 "Media" if self.live.on_air() => self.stop_motion(cx),
-                "Media" => self.screen.hide_bg = !self.screen.hide_bg,
+                "Media" => {
+                    self.stop_boxes();
+                    self.screen.hide_bg = !self.screen.hide_bg;
+                }
                 "Overlays" => self.screen.clear_overlays(false),
                 "Timer" => {
                     self.screen.named_timer = None;
@@ -1842,6 +1851,12 @@ impl Desk {
                             "Metronome link removed"
                         }
                         .into();
+                    }
+                    CameraBox(action) => {
+                        let items = s.data["slides"][&c.id]["items"]
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
+                        camera_item::write(items, action)?;
                     }
                     Widget(kind) => {
                         let items = s.data["slides"][&c.id]["items"]
