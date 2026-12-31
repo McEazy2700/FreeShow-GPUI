@@ -191,3 +191,97 @@ fn invalid_edits_and_corruption_do_not_overwrite_valid_data() {
     assert!(Library::load(&p).is_err());
     assert_eq!(std::fs::read_to_string(p).unwrap(), "{bad");
 }
+
+// Enter the forms through the same GPUI command path as a real operator.
+impl crate::Desk {
+    pub fn exercise_planner(
+        &mut self,
+        step: usize,
+        w: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use super::Action::*;
+        use crate::Cmd::{Page, Plan};
+        match step {
+            0 => {
+                self.handle(Plan(NewTimer), w, cx);
+                let form = &self.planner.timer_form;
+                form.name
+                    .update(cx, |f, cx| f.set_value("Native counter", w, cx));
+                form.start.update(cx, |f, cx| f.set_value("00:00", w, cx));
+                form.end.update(cx, |f, cx| f.set_value("01:00", w, cx));
+                self.handle(Plan(Bar), w, cx);
+            }
+            1 => {
+                self.handle(Plan(SaveTimer), w, cx);
+                let book = Library::load(&super::path()).unwrap();
+                let t = book
+                    .timers
+                    .iter()
+                    .find(|t| t.name == "Native counter")
+                    .unwrap();
+                assert_eq!((t.start, t.end), (0, 60));
+                self.handle(Plan(Toggle(t.id.clone())), w, cx);
+                self.handle(Plan(Show(t.id.clone())), w, cx);
+                assert!(self.planner.running[&t.id].running());
+                assert!(self.screen.named_timer.as_ref().unwrap().progress.is_some());
+            }
+            2 => {
+                let id = self.screen.named_timer.as_ref().unwrap().id.clone();
+                self.handle(Plan(Toggle(id.clone())), w, cx);
+                assert!(!self.planner.running[&id].running());
+                self.handle(Plan(Reset(id.clone())), w, cx);
+                assert_eq!(self.screen.clock(), "00:00");
+                self.handle(Plan(DeleteTimer(id.clone())), w, cx);
+                self.handle(Plan(ConfirmTimer(id)), w, cx);
+                assert!(self.screen.named_timer.is_none());
+                self.handle(Page("Calendar"), w, cx);
+            }
+            3 => {
+                self.handle(Plan(Day(date("2097-10-05").unwrap())), w, cx);
+                self.handle(Plan(NewEvent), w, cx);
+                self.planner
+                    .event_form
+                    .as_ref()
+                    .unwrap()
+                    .name
+                    .update(cx, |f, cx| f.set_value("Sunday service", w, cx));
+                self.handle(Plan(Repeat), w, cx);
+                self.handle(Plan(Repeat), w, cx);
+            }
+            4 => {
+                self.handle(Plan(SaveEvent), w, cx);
+                let book = Library::load(&super::path()).unwrap();
+                let e = book
+                    .events
+                    .iter()
+                    .find(|e| e.name == "Sunday service")
+                    .unwrap();
+                assert_eq!(e.frequency, Frequency::Weekly);
+                self.handle(Plan(EventTimer(e.id.clone())), w, cx);
+                self.handle(Plan(SaveTimer), w, cx);
+                let t = self
+                    .planner
+                    .library
+                    .timers
+                    .iter()
+                    .find(|t| t.target == Target::Event(e.id.clone()))
+                    .unwrap();
+                self.handle(Plan(Show(t.id.clone())), w, cx);
+                assert_ne!(self.screen.clock(), "—");
+            }
+            5 => {
+                let id = self.screen.named_timer.as_ref().unwrap().id.clone();
+                self.handle(Plan(DeleteTimer(id.clone())), w, cx);
+                self.handle(Plan(ConfirmTimer(id)), w, cx);
+                let id = self.planner.library.events[0].id.clone();
+                self.handle(Page("Calendar"), w, cx);
+                self.handle(Plan(DeleteEvent(id.clone())), w, cx);
+                self.handle(Plan(ConfirmEvent(id)), w, cx);
+                assert!(Library::load(&super::path()).unwrap().events.is_empty());
+                self.handle(Page("Show"), w, cx);
+            }
+            _ => unreachable!(),
+        }
+    }
+}

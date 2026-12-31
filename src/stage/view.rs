@@ -1,0 +1,329 @@
+use super::{Action, Draft, layout::*};
+use crate::{Cmd, Desk, col, row};
+use gpui::{prelude::*, *};
+use gpui_component::input::Input;
+use std::{cell::Cell, rc::Rc};
+
+const ACCENT: u32 = 0xbc1667;
+const MUTED: u32 = 0xa2acbe;
+const COLORS: [u32; 9] = [
+    0xffffff, 0xbbbfd2, 0xffcd62, 0x70e6a0, 0x6abfff, 0xf35cad, 0xff4c5d, 0x19223a, 0x050509,
+];
+fn button(cx: &Context<Desk>, label: impl Into<String>, a: Action) -> Stateful<Div> {
+    let key = SharedString::from(format!("stage-{a:?}"));
+    row()
+        .id(key)
+        .flex_none()
+        .h(px(28.))
+        .px_2()
+        .bg(rgb(0x34364a))
+        .cursor_pointer()
+        .hover(|d| d.bg(rgb(0x515468)))
+        .active(|d| d.bg(rgb(ACCENT)))
+        .child(div().truncate().max_w(px(160.)).child(label.into()))
+        .on_click(cx.listener(move |d, _, w, cx| d.handle(Cmd::Stage(a.clone()), w, cx)))
+}
+fn band() -> Div {
+    row().w_full().gap_1().flex_wrap().flex_none()
+}
+fn hint(text: impl Into<String>) -> Div {
+    div().text_color(rgb(MUTED)).child(text.into())
+}
+fn palette(cx: &Context<Desk>, foreground: bool, chosen: u32) -> Div {
+    row()
+        .flex_wrap()
+        .gap_1()
+        .child(hint(if foreground { "Text" } else { "Background" }))
+        .children(COLORS.map(|c| {
+            let action = if foreground {
+                Action::Color(c)
+            } else {
+                Action::Background(c)
+            };
+            button(cx, "", action)
+                .size(px(19.))
+                .bg(rgb(c))
+                .when(chosen == c, |s| s.border_2().border_color(rgb(0xee167c)))
+        }))
+}
+fn point_in_layout(p: Point<Pixels>, b: Bounds<Pixels>) -> [f32; 2] {
+    let factor = 1920. / f32::from(b.size.width).max(1.);
+    [
+        f32::from(p.x - b.origin.x) * factor,
+        f32::from(p.y - b.origin.y) * factor,
+    ]
+}
+impl Desk {
+    pub fn stage_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        use Action::*;
+        let d = &self.designer;
+        let width = (width - 32.).max(100.);
+        let mut body = col()
+            .id("stage-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_2();
+        if let Some(message) = &d.error {
+            body = body.child(div().text_color(rgb(0xffcd62)).child(message.clone()));
+        }
+        let open = row()
+            .id("stage-window")
+            .h(px(28.))
+            .px_2()
+            .cursor_pointer()
+            .bg(rgb(ACCENT))
+            .child(if self.outputs[1].is_some() {
+                "Close stage window"
+            } else {
+                "Open stage window"
+            })
+            .on_click(cx.listener(|d, _, w, cx| d.handle(Cmd::ToggleOutput(true), w, cx)));
+        if let Some(draft) = &d.draft {
+            let w = width.min((height - 276.).max(164.) * 16. / 9.);
+            let top = band()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(125.))
+                        .child(Input::new(&draft.name)),
+                )
+                .child(button(cx, "Undo", Undo).when(draft.undo.is_empty(), |b| b.opacity(0.5)))
+                .child(button(cx, "Redo", Redo).when(draft.redo.is_empty(), |b| b.opacity(0.5)))
+                .child(button(cx, "Export", Export))
+                .child(button(cx, "Cancel", Cancel))
+                .child(button(cx, "Save & use", Save).bg(rgb(ACCENT)));
+            body = body
+                .child(top)
+                .child(
+                    row()
+                        .flex_none()
+                        .justify_center()
+                        .child(self.stage_canvas(draft, w, cx)),
+                )
+                .child(
+                    band()
+                        .child(hint("Drag to move. Drag the lower right corner to resize."))
+                        .child(
+                            button(cx, if draft.grid { "Snap 20 px" } else { "Snap off" }, Grid)
+                                .when(draft.grid, |b| b.bg(rgb(ACCENT))),
+                        ),
+                )
+                .child(self.stage_tools(draft, cx));
+        } else {
+            let mut layouts = band().child(
+                button(cx, "Default", Builtin).when(d.book.active.is_none(), |b| b.bg(rgb(ACCENT))),
+            );
+            for (i, l) in d.book.layouts.iter().enumerate() {
+                layouts = layouts.child(
+                    button(cx, l.name.clone(), Use(i))
+                        .when(d.book.active == Some(i), |b| b.bg(rgb(ACCENT))),
+                );
+            }
+            let w = width.min((height - 145.).max(120.) * 16. / 9.);
+            let preview = match self.stage_snapshot() {
+                Some(v) => v.draw(&self.screen, w, &self.fonts),
+                None => self.screen.stage(w, &self.fonts),
+            };
+            let mut tools = band()
+                .child(open)
+                .child(button(cx, "Edit", Edit))
+                .child(button(cx, "Duplicate", Duplicate))
+                .child(button(cx, "Import", Import))
+                .child(button(cx, "Export", Export));
+            if d.book.active.is_some() {
+                tools = if d.confirm {
+                    tools
+                        .child(button(cx, "Cancel", Cancel))
+                        .child(button(cx, "Confirm delete", Confirm).bg(rgb(0x91263f)))
+                } else {
+                    tools.child(button(cx, "Delete", Delete))
+                };
+            }
+            body = body
+                .child(layouts)
+                .child(row().justify_center().flex_none().child(preview))
+                .child(tools)
+                .child(
+                    band()
+                        .child(hint("New layout"))
+                        .child(button(cx, "+ Confidence", New(false)))
+                        .child(button(cx, "+ Side by side", New(true))),
+                );
+        }
+        main.child(body)
+    }
+    fn stage_canvas(&self, draft: &Draft, w: f32, cx: &Context<Self>) -> impl IntoElement {
+        let scale = w / 1920.;
+        let data = draft.snapshot(cx);
+        let scene = self.stage_for(data.clone(), self.designer.edit_cache.clone());
+        let mut area = scene
+            .draw(&self.screen, w, &self.fonts)
+            .id("stage-canvas")
+            .cursor_crosshair();
+        for (i, item) in data
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.visible)
+        {
+            let [x, y, iw, ih] = item.rect.0.map(|v| v as f32 * scale);
+            let selected = i == draft.selected;
+            let border = div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(iw))
+                .h(px(ih))
+                .overflow_hidden()
+                .border_1()
+                .border_color(if selected {
+                    rgba(0xfa248cff)
+                } else {
+                    rgba(0xffffff5f)
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .px_1()
+                        .text_size(px(10.))
+                        .line_height(px(13.))
+                        .bg(rgba(0x121426c5))
+                        .child(item.kind.name()),
+                )
+                .when(selected, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .bottom_0()
+                            .size(px(11.))
+                            .bg(rgb(0xfa248c)),
+                    )
+                });
+            area = area.child(border);
+        }
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let start = bounds.clone();
+        let moving = bounds.clone();
+        area.child(
+            canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |d, ev: &MouseDownEvent, w, cx| {
+                if let Some(e) = &mut d.designer.draft {
+                    e.press(
+                        point_in_layout(ev.position, start.get()),
+                        14. / scale,
+                        w,
+                        cx,
+                    );
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(move |d, ev: &MouseMoveEvent, _, cx| {
+            if let Some(e) = &mut d.designer.draft
+                && e.drag.is_some()
+            {
+                if ev.pressed_button == Some(MouseButton::Left) {
+                    e.drag(point_in_layout(ev.position, moving.get()));
+                    cx.notify();
+                } else {
+                    e.drag = None;
+                }
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|d, _, _, _| {
+                if let Some(e) = &mut d.designer.draft {
+                    e.drag = None;
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|d, _, _, _| {
+                if let Some(e) = &mut d.designer.draft {
+                    e.drag = None;
+                }
+            }),
+        )
+    }
+    fn stage_tools(&self, draft: &Draft, cx: &Context<Self>) -> Div {
+        use Action::*;
+        let mut tools = col().w_full().gap_2().flex_none();
+        let layers =
+            band()
+                .child(hint("Layers"))
+                .children(draft.data.items.iter().enumerate().map(|(n, item)| {
+                    let label = if item.visible {
+                        item.kind.name().to_owned()
+                    } else {
+                        format!("○ {}", item.kind.name())
+                    };
+                    button(cx, label, Pick(n)).when(n == draft.selected, |b| b.bg(rgb(ACCENT)))
+                }));
+        tools = tools.child(layers);
+        if let Some(item) = draft.data.items.get(draft.selected) {
+            let [x, y, w, h] = item.rect.0;
+            tools = tools.child(
+                band()
+                    .child(hint(format!("{x}, {y}    {w} × {h}")))
+                    .child(button(cx, "Center", Center))
+                    .child(button(cx, "Fill", Expand))
+                    .child(button(cx, "Back", Move(-1)))
+                    .child(button(cx, "Forward", Move(1)))
+                    .child(button(cx, if item.visible { "Hide" } else { "Show" }, Hide))
+                    .child(button(cx, "Copy", Copy))
+                    .child(button(cx, "Remove", Remove)),
+            );
+            if item.kind == Kind::Label {
+                tools = tools.child(Input::new(&draft.text));
+            }
+            if item.kind == Kind::Timer {
+                let mut options = band().child(hint("Timer")).child(
+                    button(cx, "Auto", ChooseTimer(None))
+                        .when(item.timer.is_none(), |b| b.bg(rgb(ACCENT))),
+                );
+                let mut missing = item.timer.is_some();
+                for (id, name) in self.planner.timer_choices() {
+                    let active = item.timer.as_deref() == Some(id);
+                    missing &= !active;
+                    options = options.child(
+                        button(cx, name, ChooseTimer(Some(id.to_owned())))
+                            .when(active, |b| b.bg(rgb(ACCENT))),
+                    );
+                }
+                if missing {
+                    options = options.child(hint("Select a replacement timer"));
+                }
+                tools = tools.child(options);
+            }
+            if item.kind != Kind::Output {
+                tools = tools.child(
+                    band()
+                        .child(button(cx, "−", Size(-4)))
+                        .child(hint(format!("{} px", item.size)))
+                        .child(button(cx, "+", Size(4)))
+                        .child(button(cx, "Bold", Bold).when(item.bold, |b| b.bg(rgb(ACCENT))))
+                        .child(button(cx, format!("Align {}", item.align), Align))
+                        .child(palette(cx, true, item.fg)),
+                );
+            }
+        }
+        tools
+            .child(palette(cx, false, draft.data.background))
+            .child(
+                band()
+                    .child(hint("Add"))
+                    .children(Kind::ALL.map(|k| button(cx, format!("+ {}", k.name()), Add(k)))),
+            )
+    }
+}

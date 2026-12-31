@@ -264,6 +264,34 @@ impl Planner {
     fn timers(&self) -> impl Iterator<Item = &TimerSpec> {
         self.library.timers.iter().chain(self.imported.iter())
     }
+    pub fn timer_choices(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.timers().map(|t| (t.id.as_str(), t.name.as_str()))
+    }
+    pub fn stage_clock(&self, id: Option<&str>) -> Option<LiveTimer> {
+        // Auto picks the first running counter, a paused one, then a clock.
+        // A stage selection never changes the audience's timer overlay.
+        let tick = self.tick();
+        let id = id.or_else(|| {
+            self.timers()
+                .filter_map(|t| {
+                    let rank = if t.target != Target::Counter {
+                        2
+                    } else if let Some(run) = self.running.get(&t.id) {
+                        if run.running() && !t.finished(run, tick) {
+                            0
+                        } else {
+                            1
+                        }
+                    } else {
+                        return None;
+                    };
+                    Some((rank, t.id.as_str()))
+                })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, id)| id)
+        })?;
+        self.display(id, tick)
+    }
     fn spec(&self, id: &str) -> Option<&TimerSpec> {
         self.timers().find(|t| t.id == id)
     }
@@ -519,11 +547,19 @@ impl Desk {
         let active = self.screen.named_timer.as_ref().map(|t| t.id.as_str());
         let affects_output = match &action {
             Show(_) | ResetAll | PauseAll => true,
-            Toggle(id) | Reset(id) | ConfirmTimer(id) => active == Some(id),
-            SaveTimer => active == Some(&p.timer_form.spec.id),
-            SaveEvent | ConfirmEvent(_) => active
-                .and_then(|key| p.spec(key))
-                .is_some_and(|t| matches!(t.target, Target::Event(_))),
+            Toggle(id) | Reset(id) | ConfirmTimer(id) => {
+                active == Some(id) || self.designer.uses_timer(Some(id))
+            }
+            SaveTimer => {
+                active == Some(&p.timer_form.spec.id)
+                    || self.designer.uses_timer(Some(&p.timer_form.spec.id))
+            }
+            SaveEvent | ConfirmEvent(_) => {
+                self.designer.uses_timer(None)
+                    || active
+                        .and_then(|key| p.spec(key))
+                        .is_some_and(|t| matches!(t.target, Target::Event(_)))
+            }
             _ => false,
         };
         ensure!(!self.locked || !affects_output, "Unlock output first");
