@@ -33,6 +33,8 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/settings.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/slide_buttons.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/camera_item.py "$1"
+/usr/bin/python3 scripts/stage_chat.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/weather.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/remote.py "$1" target/debug/freeshow-gpui
 if [[ -n "${FREESHOW_EXCHANGE:-}" ]]; then
