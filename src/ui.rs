@@ -664,6 +664,7 @@ impl Desk {
                     .child(self.captions_tools(cx))
                     .child(self.indicator_controls(cx))
                     .child(self.metronome_tools(cx))
+                    .child(self.weather_tools(cx))
                     .child(self.chart_tools(cx))
                     .child(self.camera_boxes(cx))
                     .child(title("Text box delay (seconds)"))

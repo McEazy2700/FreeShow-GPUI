@@ -18,6 +18,7 @@ pub enum Widget {
     Chart(crate::chart::Chart),
     Indicator(crate::indicators::Indicator),
     Metronome,
+    Weather(crate::weather::Weather),
     Table(crate::table::Table),
     Code {
         size: u16,
@@ -42,6 +43,7 @@ impl Widget {
                 .map(Self::Icon)
                 .map(Arc::new),
             "metronome" => Some(Arc::new(Self::Metronome)),
+            "weather" => Some(Arc::new(Self::Weather(crate::weather::Weather::read(v)))),
             "chart" => crate::chart::Chart::read(v).map(Self::Chart).map(Arc::new),
             "table" => crate::table::Table::read(v)
                 .ok()
@@ -120,12 +122,16 @@ impl Widget {
                 | Self::Table(_)
                 | Self::Chart(_)
                 | Self::Metronome
+                | Self::Weather(_)
                 | Self::Icon(_)
                 | Self::Visualizer(_)
                 | Self::Captions(_)
         )
     }
     pub fn render(self: &Arc<Self>, layer: &Layer, box_view: Div, width: f32) -> Div {
+        if let Self::Weather(data) = self.as_ref() {
+            return data.render(layer, box_view, width);
+        }
         if let Self::Metronome = self.as_ref() {
             return crate::metronome::render(box_view, layer.fg);
         }

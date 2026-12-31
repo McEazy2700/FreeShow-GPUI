@@ -147,6 +147,7 @@ impl Layer {
                         | "timer"
                         | "slide_tracker"
                         | "metronome"
+                        | "weather"
                         | "events"
                 ),
             panel: crate::decoration::Panel::read(box_style, bounds),
@@ -411,6 +412,7 @@ impl Show {
                                         | "timer"
                                         | "slide_tracker"
                                         | "metronome"
+                                        | "weather"
                                         | "events"
                                         | "variable"
                                 )

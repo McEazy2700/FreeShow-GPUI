@@ -75,6 +75,7 @@ mod variables;
 mod video;
 mod views;
 mod visualizer;
+mod weather;
 mod widget;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -334,6 +335,8 @@ enum Cmd {
     Widget(&'static str),
     Metro(metronome::Action),
     MetroCue(Option<bool>),
+    Weather(usize, weather::Edit),
+    WeatherRequest(usize, weather::Request),
     RemoveWidget(usize),
     RemoveBox,
     Position(&'static str),
@@ -685,6 +688,7 @@ struct Desk {
     overlay_page: usize,
     indicator_inputs: indicators::Inputs,
     metronome: metronome::Panel,
+    weather: weather::Panel,
     symbols: symbols::Panel,
     chart_grid: Field,
     chart_hole: Field,
@@ -772,6 +776,7 @@ impl Desk {
             finder: search::Finder::new(w, cx),
             indicator_inputs: indicators::Inputs::new(w, cx),
             metronome: metronome::Panel::new(w, cx),
+            weather: weather::Panel::new(w, cx),
             symbols: Default::default(),
             chart_grid: field("East: 50\nWest: 30\nNorth: 20", "Label: 30", 4, w, cx),
             chart_hole: field("0", "Ring hole %", 1, w, cx),
@@ -913,6 +918,7 @@ impl Desk {
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             d.performance_tick(cx);
+                            d.weather_tick(cx);
                             repaint |= d.poll_displays(cx);
                             repaint |= d.tick_plan(cx);
                             repaint |= d.refresh_values(false);
@@ -1032,6 +1038,7 @@ impl Desk {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
+        self.weather_guard();
         self.guard_boxes();
         self.sync_marks();
         self.tick_captions(cx);
@@ -1253,6 +1260,7 @@ impl Desk {
                     | CameraBox(_)
                     | Widget(_)
                     | MetroCue(_)
+                    | Weather(_, _)
                     | RemoveWidget(_)
                     | AddBox
                     | AddShape
@@ -1338,6 +1346,7 @@ impl Desk {
         match cmd {
             Appearance(a) => self.theme_action(a, w, cx)?,
             Metro(op) => self.metronome_command(op, w, cx)?,
+            WeatherRequest(i, op) => self.weather_request(i, op, w, cx)?,
             Language(index) => {
                 let lang = locale::choices()
                     .get(index)
@@ -1842,6 +1851,7 @@ impl Desk {
                             &value(&self.chart_hole, cx),
                         )?;
                     }
+                    Weather(i, op) => self.weather.edit(&mut s, c, i, op, cx)?,
                     MetroCue(mode) => {
                         self.metronome.attach(&mut s, c, mode)?;
                         self.status = if mode.is_some() {
@@ -1861,7 +1871,9 @@ impl Desk {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()
                             .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
-                        let item = if kind == "metronome" {
+                        let item = if kind == "weather" {
+                            weather::item()
+                        } else if kind == "metronome" {
                             metronome::item()
                         } else if kind == "qr_code" {
                             let text = value(&self.code, cx);
@@ -1898,6 +1910,7 @@ impl Desk {
                                     | "events"
                                     | "slide_tracker"
                                     | "metronome"
+                                    | "weather"
                             ) && v["locked"] != true),
                             "Select an unlocked live item, QR code, clock or chart"
                         );
