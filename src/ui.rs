@@ -310,6 +310,7 @@ impl Desk {
                                                 .get(*i)
                                                 .is_some_and(|live| live.index == cue.index)))
                             });
+                            let marked = d.marks.contains(n);
                             let caption = row()
                                 .w(px(tw))
                                 .h(px(24.))
@@ -337,6 +338,8 @@ impl Desk {
                                     .border_2()
                                     .border_color(crate::theme::chrome(if active {
                                         PINK
+                                    } else if marked {
+                                        0x67dcff
                                     } else {
                                         DARK
                                     }))
@@ -398,6 +401,20 @@ impl Desk {
                                                 ),
                                         )
                                     })
+                                    .relative()
+                                    .when(marked, |v| {
+                                        v.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .right_0()
+                                                .bg(rgb(0x67dcff))
+                                                .text_color(rgb(0x131621))
+                                                .px_1()
+                                                .font_weight(FontWeight::BOLD)
+                                                .child("✓"),
+                                        )
+                                    })
                                     .on_drag(DragSlide(n, cue.group.clone()), |info, _, _, cx| {
                                         cx.new(|_| info.clone())
                                     })
@@ -408,12 +425,7 @@ impl Desk {
                                         d.handle(Reorder(slide.0, n), w, cx)
                                     }))
                                     .on_click(cx.listener(move |d, e: &ClickEvent, w, cx| {
-                                        if e.click_count() == 2 || e.modifiers().shift {
-                                            d.selection.cue = n;
-                                            d.handle(Page("Edit"), w, cx)
-                                        } else {
-                                            d.handle(Take(n), w, cx)
-                                        }
+                                        d.grid_click(n, e, w, cx)
                                     })),
                             );
                         }
@@ -434,37 +446,40 @@ impl Desk {
                     }),
             );
         }
-        col()
+        let grid = col()
             .size_full()
             .bg(crate::theme::chrome(DARK))
-            .child(div().pt_1().flex_1().min_h_0().child(list))
-            .child(
-                row()
-                    .h(px(36.))
-                    .flex_none()
-                    .bg(crate::theme::chrome(LIGHT))
-                    .child(tabs)
-                    .child(button(cx, "add", "", AddLayout))
-                    .child(button(
-                        cx,
-                        "text",
-                        if width >= 600. { "Quick edit" } else { "" },
-                        Quick(quickedit::Action::Open(false)),
-                    ))
-                    .child(
-                        button(cx, "grid", mode.label(), ViewMode(mode.next()))
-                            .border_l_1()
-                            .border_color(crate::theme::chrome(DARK)),
-                    )
-                    .child(button(cx, "remove", "", Zoom(1)))
-                    .child(button(cx, "add", "", Zoom(-1)))
-                    .child(
-                        div()
-                            .px_2()
-                            .text_color(crate::theme::chrome(MUTED))
-                            .child(format!("{}%", 100 / cols)),
-                    ),
-            )
+            .child(div().pt_1().flex_1().min_h_0().child(list));
+        if self.marks.active() {
+            return grid.child(self.selection_bar(cx));
+        }
+        grid.child(
+            row()
+                .h(px(36.))
+                .flex_none()
+                .bg(crate::theme::chrome(LIGHT))
+                .child(tabs)
+                .child(button(cx, "add", "", AddLayout))
+                .child(button(
+                    cx,
+                    "text",
+                    if width >= 600. { "Quick edit" } else { "" },
+                    Quick(quickedit::Action::Open(false)),
+                ))
+                .child(
+                    button(cx, "grid", mode.label(), ViewMode(mode.next()))
+                        .border_l_1()
+                        .border_color(crate::theme::chrome(DARK)),
+                )
+                .child(button(cx, "remove", "", Zoom(1)))
+                .child(button(cx, "add", "", Zoom(-1)))
+                .child(
+                    div()
+                        .px_2()
+                        .text_color(crate::theme::chrome(MUTED))
+                        .child(format!("{}%", 100 / cols)),
+                ),
+        )
     }
     fn right(&self, side: f32, cx: &Context<Self>) -> Div {
         let s = self.show();
@@ -1152,7 +1167,7 @@ impl Desk {
         main.child(list)
     }
     fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
-        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").when(cfg!(all(windows,target_arch="x86_64")),|s|s.child(broadcast::credit(cx))).child(button(cx,"back","Back",Page("Show")))
+        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Ctrl-click to select slides. Ctrl+Shift-click selects a range. Escape ends selection.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").when(cfg!(all(windows,target_arch="x86_64")),|s|s.child(broadcast::credit(cx))).child(button(cx,"back","Back",Page("Show")))
     }
     pub(super) fn transport(
         &self,
@@ -1643,12 +1658,14 @@ impl Render for Desk {
                         ("Quit", Quit),
                     ],
                 ),
+                "Edit" if self.marks.active() => (42., self.selection_menu()),
                 "Edit" => (
                     42.,
                     vec![
                         ("Undo", Undo(false)),
                         ("Redo", Undo(true)),
                         ("Edit slide", Page("Edit")),
+                        ("Select all slides", Bulk(multiselect::Action::All)),
                         ("Find and replace…", Page("Replace")),
                         ("Quick edit…", Quick(quickedit::Action::Open(false))),
                         ("Add slide", Add),

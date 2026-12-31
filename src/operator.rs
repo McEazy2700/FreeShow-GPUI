@@ -448,7 +448,8 @@ fn operator_windows() {
                                         d.handle(Menu("File"),w,cx);
                                         assert_eq!(d.menu,"File");
                                     }
-                                    211 => {
+                                    211..=215 => d.exercise_selection(step - 211, w, cx),
+                                    216 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -458,7 +459,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 211 {
+                if step == 216 {
                     break;
                 }
                 if advance {

@@ -63,6 +63,8 @@ catalog! {
         Undo: "Undo" ["ctrl-z"],
         Redo: "Redo" ["ctrl-y","ctrl-shift-z"],
         Add: "Add slide" [],
+        SelectSlides: "Select all slides" ["ctrl-a"],
+        RemoveSelection: "Remove selected slides" ["delete"],
         CopySlide: "Copy slide" ["ctrl-c"],
         CutSlide: "Cut slide" ["ctrl-x"],
         PasteSlide: "Paste slide" ["ctrl-v"],
@@ -292,7 +294,13 @@ impl Map {
         ensure!(data.len() <= 65536, "Shortcut file exceeds 64 KiB");
         let mut map: Self = serde_json::from_slice(&data)?;
         // Upgrade existing keymaps without reclaiming reassigned keys.
-        for action in [Action::CopySlide, Action::CutSlide, Action::PasteSlide] {
+        for action in [
+            Action::CopySlide,
+            Action::CutSlide,
+            Action::PasteSlide,
+            Action::SelectSlides,
+            Action::RemoveSelection,
+        ] {
             if !map.bindings.contains_key(&action) {
                 let mut keys = map.preset.keys(action);
                 keys.retain(|k| !map.bindings.values().any(|assigned| assigned.contains(k)));

@@ -159,6 +159,8 @@ impl Desk {
             }
             let command = if !self.menu.is_empty() {
                 Dismiss
+            } else if self.marks.active() {
+                Bulk(multiselect::Action::Done)
             } else if !self.drawer.is_empty() {
                 Drawer(self.drawer)
             } else if self.page != "Show" {
@@ -248,6 +250,15 @@ impl Desk {
             A::Undo => Undo(false),
             A::Redo => Undo(true),
             A::Add => Add,
+            A::SelectSlides
+                if self.page == "Show" && (self.drawer.is_empty() || self.marks.active()) =>
+            {
+                Bulk(multiselect::Action::All)
+            }
+            A::RemoveSelection if self.page == "Show" && self.marks.active() => {
+                Bulk(multiselect::Action::Ask)
+            }
+            A::SelectSlides | A::RemoveSelection => return None,
             A::CopySlide => CopySlide,
             A::CutSlide => CutSlide,
             A::PasteSlide => PasteSlide,

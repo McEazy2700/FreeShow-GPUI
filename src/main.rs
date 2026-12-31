@@ -28,6 +28,7 @@ mod locale;
 mod macros;
 mod media_browser;
 mod microphone;
+mod multiselect;
 mod obs;
 #[cfg(test)]
 mod operator;
@@ -264,6 +265,7 @@ enum Cmd {
     Select(usize),
     Section(bool),
     Fold(usize),
+    Bulk(multiselect::Action),
     Take(usize),
     Move(i32),
     Clear(&'static str),
@@ -641,6 +643,7 @@ struct Desk {
     focus: FocusHandle,
     grid: UniformListScrollHandle,
     rows: views::Rows,
+    marks: multiselect::Marks,
     copied: Option<clip::Slide>,
     pane_drag: Option<panes::Drag>,
     prefs: views::Preferences,
@@ -741,6 +744,7 @@ impl Desk {
             tool: "Groups",
             menu: "",
             grid: UniformListScrollHandle::new(),
+            marks: Default::default(),
             replacer: replace::Panel::new(w, cx),
             media_browser: media_browser::Browser::new(w, cx),
             finder: search::Finder::new(w, cx),
@@ -1002,6 +1006,7 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.sync_marks();
         if self.page != "Replace" {
             self.replacer.clear();
         }
@@ -1265,6 +1270,7 @@ impl Desk {
         }
         let oldmenu = self.menu;
         self.menu = "";
+        let cmd = self.marked_command(cmd)?;
         if self.locked
             && matches!(
                 cmd,
@@ -1376,7 +1382,9 @@ impl Desk {
                 self.changed(w, cx);
             }
             Fold(i) => self.order.toggle(&self.selection.project, i),
+            Bulk(action) => self.bulk_action(action, w, cx)?,
             Select(i) => {
+                self.marks = Default::default();
                 ensure!(i < self.project().shows.len(), "Show no longer available");
                 self.order.name = field(
                     self.project().section(i).unwrap_or(""),
