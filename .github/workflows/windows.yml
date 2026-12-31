@@ -53,7 +53,13 @@ jobs:
         env:
           RUST_MIN_STACK: 16777216
           RUST_BACKTRACE: 1
-        run: cargo test --locked --release operator_windows -- --ignored --nocapture --test-threads=1
+        shell: pwsh
+        run: |
+          cargo test --locked --release operator_windows -- --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath operator.log
+          if ($LASTEXITCODE) {
+            Get-Content operator.log | Select-String -Pattern 'Operator step|panicked|error:|assertion|failed|left:|right:' | Select-Object -Last 14 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
       - name: Check Windows GUI startup and shutdown
         shell: pwsh
         timeout-minutes: 2
@@ -115,7 +121,15 @@ jobs:
           cargo test --workspace --locked
       - name: Exercise native operator and inspect rendered output
         run: |
-          xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results
+          set -o pipefail
+          mkdir -p visual-results
+          if ! timeout -k 5s 240s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
+            tail -n 16 visual-results/desktop.log | cut -c1-240 | sed 's/^/::error::/'
+            if [ -f visual-results/process.log ]; then
+              tail -n 8 visual-results/process.log | cut -c1-240 | sed 's/^/::error::/'
+            fi
+            exit 1
+          fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:

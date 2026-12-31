@@ -27,3 +27,28 @@ impl Decoder {
         Ok(Some(Arc::new(RenderImage::new([Frame::new(image)]))))
     }
 }
+
+/// Track images that actually reached each window. GPUI may queue atlas
+/// uploads before presenting, particularly when input and video interleave.
+/// Removing such an image on the decoder tick can invalidate the pending
+/// texture. Retire it on its own display, after the replacement has presented.
+#[derive(Default)]
+pub struct Presented(Option<Arc<RenderImage>>);
+impl Presented {
+    pub fn update(&mut self, frame: &Option<Arc<RenderImage>>, window: &gpui::Window) {
+        if let (Some(a), Some(b)) = (&self.0, frame)
+            && Arc::ptr_eq(a, b)
+        {
+            return;
+        }
+        if let Some(old) = std::mem::replace(&mut self.0, frame.clone()) {
+            window.on_next_frame(move |w, _| {
+                w.on_next_frame(move |w, _| {
+                    w.on_next_frame(move |w, _| {
+                        let _ = w.drop_image(old);
+                    });
+                });
+            });
+        }
+    }
+}

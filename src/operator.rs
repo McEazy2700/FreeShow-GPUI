@@ -81,6 +81,7 @@ fn operator_windows() {
                             match step {
                                 0 => {
                                     assert_eq!(d.show().cues.len(), 5);
+                                    d.controls_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {
@@ -174,7 +175,35 @@ fn operator_windows() {
                                     d.handle(ToggleOutput(false), w, cx);
                                     assert!(d.outputs.iter().all(Option::is_none));
                                 }
-                                21 => {
+                                21..=27 => {
+                                    let mode = crate::views::Mode::ALL[step - 21];
+                                    d.handle(ViewMode(mode), w, cx);
+                                    assert_eq!(crate::views::Preferences::read().mode, mode);
+                                    assert_eq!(live(d), Some(4));
+                                }
+                                28..=34 => {
+                                    let page = [
+                                        "Stage", "Draw", "Settings", "Controls", "Calendar",
+                                        "Timers", "Show",
+                                    ][step - 28];
+                                    d.handle(Page(page), w, cx);
+                                    assert_eq!(d.page, page);
+                                }
+                                35..=41 => {
+                                    let drawer = [
+                                        "Shows",
+                                        "Media",
+                                        "Audio",
+                                        "Overlays",
+                                        "Templates",
+                                        "Scripture",
+                                        "Timers",
+                                    ][step - 35];
+                                    d.handle(Drawer(drawer), w, cx);
+                                    assert_eq!(d.drawer, drawer);
+                                    assert_eq!(live(d), Some(4));
+                                }
+                                42 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -184,7 +213,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 21 {
+                if step == 42 {
                     break;
                 }
                 if advance {

@@ -65,6 +65,22 @@ fn run(l: &Layer, style: &str, len: usize) -> TextRun {
     }
 }
 impl Rich {
+    pub fn prefix(&self, mut len: usize) -> Self {
+        let mut runs = vec![];
+        for run in self.runs.iter() {
+            if len == 0 {
+                break;
+            }
+            let mut piece = run.clone();
+            piece.len = piece.len.min(len);
+            len -= piece.len;
+            runs.push(piece);
+        }
+        Self {
+            runs: Arc::new(runs),
+            size: Default::default(),
+        }
+    }
     pub fn parse(layer: &Layer, item: &Value) -> Self {
         let mut runs = vec![];
         for (i, line) in item["lines"].as_array().into_iter().flatten().enumerate() {

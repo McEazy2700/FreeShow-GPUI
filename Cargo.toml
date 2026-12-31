@@ -6,6 +6,7 @@ license = "GPL-3.0-only"
 
 [dependencies]
 freeshow-media = { path = "crates/media" }
+freeshow-controls = { path = "crates/controls" }
 gpui = "0.2.2"
 gpui-component = "0.5.1"
 gpui-component-assets = "0.5.1"
@@ -34,5 +35,5 @@ strip = true
 panic = "abort"
 
 [workspace]
-members = ["crates/media"]
+members = ["crates/media", "crates/controls"]
 resolver = "3"

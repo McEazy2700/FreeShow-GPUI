@@ -1,12 +1,15 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod actions;
 mod controller;
+mod controls;
 mod formatting;
 mod library;
 #[cfg(test)]
 mod operator;
+mod planning;
 mod project;
 mod remote;
+mod reveal;
 mod rich;
 mod screen;
 mod session;
@@ -15,6 +18,7 @@ mod text;
 mod transition;
 mod ui;
 mod video;
+mod views;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -166,6 +170,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
 }
 #[derive(Clone, Debug)]
 enum Cmd {
+    Plan(planning::Action),
     Page(&'static str),
     Tool(&'static str),
     Drawer(&'static str),
@@ -179,6 +184,7 @@ enum Cmd {
     ToggleOutput(bool),
     Fullscreen,
     Zoom(i32),
+    ViewMode(views::Mode),
     Layout(String),
     AddLayout,
     Group(String),
@@ -186,6 +192,8 @@ enum Cmd {
     Add,
     Duplicate,
     Delete,
+    ToggleDisabled,
+    ToggleEnd,
     Shift(i32),
     Reorder(usize, usize),
     ReorderShow(usize, usize),
@@ -198,6 +206,7 @@ enum Cmd {
     Open(&'static str),
     Save(bool),
     ExportProject,
+    ExportPacked,
     Apply,
     BoxAt(usize),
     AddBox,
@@ -370,6 +379,8 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    planner: planning::Planner,
+    controls: controls::Panel,
     fonts: Arc<WindowTextSystem>,
     selection: Selection,
     undo: Vec<Selection>,
@@ -381,6 +392,8 @@ struct Desk {
     status: String,
     focus: FocusHandle,
     grid: UniformListScrollHandle,
+    rows: views::Rows,
+    prefs: views::Preferences,
     screen: Screen,
     outputs: [Option<WindowHandle<Output>>; 2],
     display: usize,
@@ -399,6 +412,7 @@ struct Desk {
     filter: String,
     player: Player,
     writer: session::Writer,
+    presented: video::Presented,
     decoder: Option<video::Decoder>,
     linked_motion: Option<Arc<actions::Motion>>,
     advance_on_end: bool,
@@ -425,7 +439,13 @@ impl Desk {
         let mut screen = Screen::default();
         screen.take(init, 0);
         screen.advance = None;
+        let prefs = views::Preferences::read();
+        let rows = views::Rows::new(init, prefs.mode, project.cols);
         let mut d = Self {
+            planner: planning::Planner::new(w, cx),
+            controls: controls::Panel::new(w, cx),
+            prefs,
+            rows,
             fonts: w.text_system().clone(),
             editor,
             focus,
@@ -459,6 +479,7 @@ impl Desk {
             filter: String::new(),
             player: Player::default(),
             writer: session::Writer::new(path),
+            presented: Default::default(),
             decoder: None,
             linked_motion: None,
             advance_on_end: false,
@@ -469,6 +490,9 @@ impl Desk {
             .iter()
             .position(|disp| Some(disp.id()) != w.display(cx).map(|x| x.id()))
             .unwrap_or(0);
+        if let Some(index) = d.prefs.display.filter(|i| *i < cx.displays().len()) {
+            d.display = index;
+        }
         cx.spawn(async move |this, cx| {
             let mut last_tick = Instant::now();
             let mut interval = 120;
@@ -477,14 +501,13 @@ impl Desk {
                 if this
                     .update(cx, |d, cx| {
                         let mut repaint = false;
+                        let mut frame_ready = false;
                         interval = if d.decoder.is_some() { 20 } else { 120 };
                         if let Some(decoder) = &d.decoder {
                             match decoder.poll() {
                                 Ok(Some(frame)) => {
-                                    if let Some(old) = d.screen.motion.replace(frame) {
-                                        cx.drop_image(old, None);
-                                    }
-                                    repaint = true;
+                                    d.screen.motion = Some(frame);
+                                    frame_ready = true;
                                 }
                                 Ok(None) => {}
                                 Err(e) => {
@@ -536,6 +559,7 @@ impl Desk {
                         }
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
+                            repaint |= d.tick_plan(cx);
                             if let Some(err) = d.writer.error()
                                 && d.status != err
                             {
@@ -550,6 +574,20 @@ impl Desk {
                         }
                         if repaint {
                             d.sync(cx);
+                        } else if frame_ready {
+                            // Video has no effect on stage labels or the remote state.
+                            let output = &mut d.outputs[0];
+                            if let Some(handle) = output
+                                && handle
+                                    .update(cx, |o, _, cx| {
+                                        o.scene.motion = d.screen.motion.clone();
+                                        cx.notify();
+                                    })
+                                    .is_err()
+                            {
+                                *output = None;
+                            }
+                            cx.notify();
                         }
                     })
                     .is_err()
@@ -609,18 +647,17 @@ impl Desk {
         self.writer.enqueue(self.project());
         self.reveal();
     }
-    fn reveal(&self) {
-        self.grid.scroll_to_item(
-            self.selection.cue / self.project().cols,
-            ScrollStrategy::Center,
-        );
+    fn reveal(&mut self) {
+        let s = &self.selection;
+        self.rows
+            .refresh(&s.project.shows[s.show], self.prefs.mode, s.project.cols);
+        self.grid
+            .scroll_to_item(self.rows.locate(s.cue).0, ScrollStrategy::Center);
     }
-    fn stop_motion(&mut self, cx: &mut Context<Self>) {
+    fn stop_motion(&mut self, _cx: &mut Context<Self>) {
         self.decoder = None;
         self.linked_motion = None;
-        if let Some(old) = self.screen.motion.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
-        }
+        self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         if let Some(remote) = &self.remote {
@@ -659,6 +696,7 @@ impl Desk {
                 self.screen.overlay.clear();
             }
             if a.stop_timers {
+                self.planner.stop(&mut self.screen);
                 self.screen.timer = None;
             }
             if let Some(p) = a.audio
@@ -698,12 +736,29 @@ impl Desk {
             self.selection.cue = n;
             self.screen
                 .take(&self.selection.project.shows[self.selection.show], n);
+            self.planner.slide(
+                &self.selection.project.shows[self.selection.show],
+                n,
+                &mut self.screen,
+            );
+            self.emit_controls(n);
             self.reveal();
         }
     }
     fn step(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let active = self
+            .screen
+            .position
+            .as_ref()
+            .is_some_and(|(key, n)| key == &self.show().key && *n == self.selection.cue);
+        if active && delta.abs() == 1 && self.screen.step_reveal(delta) {
+            return;
+        }
         let len = self.show().cues.len() as i32;
         let mut index = self.selection.cue as i32;
+        if active && delta == 1 && self.show().options(self.cue())["end"] == true {
+            index = -1;
+        }
         if delta.abs() > 1 && delta.abs() != 99 {
             index += delta - delta.signum();
         }
@@ -735,6 +790,9 @@ impl Desk {
             }
             if !self.show().cues[index as usize].disabled {
                 self.take(index as usize, cx);
+                if delta == -1 {
+                    self.screen.step_reveal(i32::MAX);
+                }
                 break;
             }
         }
@@ -773,6 +831,7 @@ impl Desk {
                     let focus = cx.focus_handle();
                     win.focus(&focus);
                     Output {
+                        presented: Default::default(),
                         scene,
                         stage,
                         focus,
@@ -798,6 +857,11 @@ impl Desk {
                 BoxAt(_)
                     | AddBox
                     | Page(_)
+                    | Plan(
+                        planning::Action::NewTimer
+                            | planning::Action::EditTimer(_)
+                            | planning::Action::EventTimer(_)
+                    )
                     | Move(_)
                     | Take(_)
                     | Select(_)
@@ -813,10 +877,13 @@ impl Desk {
                     | Open(_)
                     | Save(_)
                     | ExportProject
+                    | ExportPacked
                     | Quit
                     | Image(_)
                     | Add
                     | Duplicate
+                    | ToggleDisabled
+                    | ToggleEnd
                     | Template(_)
                     | Planning
                     | AddOverlay
@@ -855,6 +922,7 @@ impl Desk {
                 self.drawer = "";
                 self.reveal();
             }
+            Plan(action) => self.plan(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
             Drawer(t) => {
@@ -931,6 +999,7 @@ impl Desk {
                 "Media" => self.screen.hide_bg = !self.screen.hide_bg,
                 "Overlays" => self.screen.overlay.clear(),
                 "Timer" => {
+                    self.screen.named_timer = None;
                     self.screen.timer = None;
                     self.screen.advance = None;
                     self.advance_on_end = false;
@@ -947,7 +1016,16 @@ impl Desk {
             Loop => self.cycle = !self.cycle,
             ToggleOutput(stage) => self.window(stage, w, cx)?,
             Fullscreen => w.toggle_fullscreen(),
-            Display(i) => self.display = i,
+            Display(i) => {
+                self.display = i;
+                self.prefs.display = Some(i);
+                self.prefs.save()?;
+            }
+            ViewMode(mode) => {
+                self.prefs.mode = mode;
+                self.reveal();
+                self.prefs.save()?;
+            }
             Pen(c) => self.pen = c,
             Erase => self.screen.strokes = Default::default(),
             Quit => {
@@ -966,6 +1044,7 @@ impl Desk {
             Open(kind) => self.open(kind, w, cx),
             Save(project) => self.export(project, false, cx)?,
             ExportProject => self.export(true, true, cx)?,
+            ExportPacked => self.export_packed(cx)?,
             Overlay(i) => self.screen.overlay = self.project().overlays[i].clone(),
             Playback(video, cmd) => {
                 let player = if video {
@@ -1003,6 +1082,7 @@ impl Desk {
             StartTimer => {
                 let min = value(&self.minutes, cx).parse::<u64>()?;
                 ensure!((1..=1440).contains(&min), "Enter 1 to 1440 minutes");
+                self.screen.named_timer = None;
                 self.screen.timer = Some(Instant::now() + Duration::from_secs(min * 60));
             }
             Search => {
@@ -1064,6 +1144,8 @@ impl Desk {
                 self.editor.styled = true;
                 let c = &mut self.editor.style;
                 match f {
+                    "click" => c.click_reveal = !c.click_reveal,
+                    "line" => c.line_reveal = !c.line_reveal,
                     "bold" => c.bold = !c.bold,
                     "italic" => c.italic = !c.italic,
                     "+" => c.size = (c.size + 8.).min(270.),
@@ -1073,6 +1155,7 @@ impl Desk {
             }
             Zoom(n) => {
                 self.selection.project.cols = (self.project().cols as i32 + n).clamp(1, 8) as usize;
+                self.writer.enqueue(self.project());
                 self.reveal();
             }
             New | Remove | Sort(_) | Planning | AddOverlay | Verse(_) => {
@@ -1204,6 +1287,20 @@ impl Desk {
                             .iter()
                             .take_while(|item| item.index <= c.index)
                             .count();
+                    }
+                    ToggleDisabled | ToggleEnd => {
+                        let key = if matches!(cmd, ToggleDisabled) {
+                            "disabled"
+                        } else {
+                            "end"
+                        };
+                        let entry = &mut s.order()[c.index];
+                        let opts = if c.child {
+                            &mut entry["children"][&c.id]
+                        } else {
+                            entry
+                        };
+                        opts[key] = json!(opts[key] != true);
                     }
                     Delete => {
                         if c.child {

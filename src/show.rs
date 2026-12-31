@@ -52,6 +52,8 @@ pub fn group_color(group: &str) -> u32 {
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
+    pub click_reveal: bool,
+    pub line_reveal: bool,
     pub rich: crate::rich::Rich,
     pub item: usize,
     pub text: String,
@@ -103,6 +105,8 @@ impl Layer {
             bound("height", 904., 1080.).max(1.),
         ];
         let mut layer = Self {
+            click_reveal: source["clickReveal"] == true,
+            line_reveal: source["lineReveal"] == true,
             rich: Default::default(),
             item,
             text: text_of(source),
@@ -443,6 +447,8 @@ pub fn ext(p: &Path) -> String {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interchange_data: Option<Arc<V>>,
     pub name: String,
     pub shows: Vec<Arc<Show>>,
     pub media: Vec<PathBuf>,
@@ -455,6 +461,7 @@ pub struct Project {
 impl Project {
     pub fn empty() -> Self {
         Self {
+            interchange_data: None,
             name: "Untitled project".into(),
             date: chrono::Local::now().format("%Y-%m-%d").to_string(),
             agenda: String::new(),
@@ -531,6 +538,7 @@ impl Project {
         }
         shows.swap(0, 1);
         Self {
+            interchange_data: None,
             name: "Sunday service".into(),
             shows,
             media: vec![],

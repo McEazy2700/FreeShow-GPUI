@@ -13,12 +13,14 @@ pub struct Screen {
     was_hidden: [bool; 2],
     pub motion: Option<Arc<RenderImage>>,
     pub current: Option<Arc<Cue>>,
+    pub reveal: Option<crate::reveal::Reveal>,
     pub next: Option<Arc<Cue>>,
     pub position: Option<(String, usize)>,
     pub overlay: String,
     pub hide_text: bool,
     pub hide_bg: bool,
     pub timer: Option<Instant>,
+    pub named_timer: Option<crate::planning::LiveTimer>,
     pub advance: Option<Instant>,
     pub strokes: Arc<Vec<Stroke>>,
 }
@@ -41,7 +43,12 @@ impl Screen {
                 media,
             }
         });
-        self.current = Some(next.clone());
+        self.reveal = crate::reveal::Reveal::start(next);
+        self.current = Some(
+            self.reveal
+                .as_ref()
+                .map_or_else(|| next.clone(), |r| r.visible()),
+        );
         self.next = s.cues.iter().skip(index + 1).find(|c| !c.disabled).cloned();
         self.position = Some((s.key.clone(), index));
         self.hide_text = false;
@@ -51,7 +58,23 @@ impl Screen {
             v => Instant::now().checked_add(Duration::from_secs(v)),
         };
     }
+    pub fn step_reveal(&mut self, direction: i32) -> bool {
+        let Some(reveal) = self.reveal.as_mut() else {
+            return false;
+        };
+        if !reveal.move_by(direction) {
+            return false;
+        }
+        self.current = Some(reveal.visible());
+        self.stage_labels = Default::default();
+        self.change = None;
+        self.previous = None;
+        true
+    }
     pub fn clock(&self) -> String {
+        if let Some(t) = &self.named_timer {
+            return t.label.clone();
+        }
         self.timer
             .map(|end| {
                 let t = end
@@ -141,7 +164,7 @@ impl Screen {
                     .child(self.overlay.clone()),
             );
         }
-        if self.timer.is_some() {
+        if self.timer.is_some() || self.named_timer.is_some() {
             d = d.child(
                 div()
                     .absolute()
@@ -149,10 +172,27 @@ impl Screen {
                     .right(px(w * 0.02))
                     .px(px(w * 0.012))
                     .bg(rgba(0x000000cc))
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(self.named_timer.as_ref().map_or(0xffffff, |t| t.color)))
                     .text_size(px(w * 0.045))
                     .line_height(px(w * 0.065))
-                    .child(self.clock()),
+                    .child(self.clock())
+                    .when_some(
+                        self.named_timer.as_ref().and_then(|t| t.progress),
+                        |b, v| {
+                            b.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .bottom_0()
+                                    .h(px((w * 0.004).max(1.)))
+                                    .w(relative(v))
+                                    .bg(rgb(self
+                                        .named_timer
+                                        .as_ref()
+                                        .map_or(0xffffff, |t| t.color))),
+                            )
+                        },
+                    ),
             );
         }
         if !self.strokes.is_empty() {
@@ -398,6 +438,7 @@ fn items(c: &Cue, w: f32, hide_text: bool, hide_bg: bool, fonts: &WindowTextSyst
     view
 }
 pub struct Output {
+    pub presented: video::Presented,
     pub scene: Screen,
     pub stage: bool,
     pub focus: FocusHandle,
@@ -405,6 +446,7 @@ pub struct Output {
 impl Render for Output {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         if !self.stage {
+            self.presented.update(&self.scene.motion, window);
             self.scene.animate(window);
         }
         let view = window.viewport_size();

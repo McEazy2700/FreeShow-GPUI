@@ -151,6 +151,12 @@ pub fn update(item: &mut V, layer: &Layer, styled: bool) {
             }
         }
     }
+    if layer.click_reveal != original.click_reveal {
+        item["clickReveal"] = json!(layer.click_reveal);
+    }
+    if layer.line_reveal != original.line_reveal {
+        item["lineReveal"] = json!(layer.line_reveal);
+    }
     if layer.vertical != original.vertical {
         css_set(&mut item["align"], "align-items", &layer.vertical);
     }

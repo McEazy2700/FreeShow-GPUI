@@ -122,15 +122,22 @@ impl Desk {
                 "end" => Move(99),
                 "b" => Clear("Text"),
                 "l" => Lock,
-                "up" => Move(-(self.project().cols as i32)),
-                "down" => Move(self.project().cols as i32),
+                "up" | "down" if self.page == "Show" => {
+                    let dir = if k == "up" { -1 } else { 1 };
+                    let Some(n) = self.rows.vertical(self.selection.cue, dir) else {
+                        return;
+                    };
+                    Take(n)
+                }
+                "up" => Move(-1),
+                "down" => Move(1),
                 "enter" => Take(self.selection.cue),
                 _ => return,
             }
         };
         self.handle(cmd, w, cx)
     }
-    fn top(&self, side: f32, cx: &Context<Self>) -> Div {
+    fn top(&self, side: f32, width: f32, cx: &Context<Self>) -> Div {
         let mut top = row()
             .h(px(54.))
             .bg(rgb(LIGHT))
@@ -145,12 +152,18 @@ impl Desk {
                     .child("FreeShow"),
             )
             .child(spacer());
-        for (name, svg) in [("Show", "show"), ("Edit", "edit"), ("Stage", "stage")] {
+        for (name, svg) in [
+            ("Show", "show"),
+            ("Edit", "edit"),
+            ("Calendar", "calendar"),
+            ("Draw", "draw"),
+            ("Stage", "stage"),
+        ] {
             let on = self.page == name;
             top = top.child(
                 button(cx, "", "", Page(name))
                     .h_full()
-                    .px_4()
+                    .px(px(if width < 1110. { 5. } else { 10. }))
                     .when(on, |d| d.bg(rgb(DARK)))
                     .child(icon(svg, 25., if on { TEXT } else { PINK }))
                     .child(name),
@@ -160,11 +173,6 @@ impl Desk {
             row()
                 .w(px(side))
                 .justify_end()
-                .child(button(cx, "", "", Page("Draw")).h_full().py_3().child(icon(
-                    "draw",
-                    25.,
-                    if self.page == "Draw" { TEXT } else { PINK },
-                )))
                 .child(
                     button(cx, "", "", Page("Settings"))
                         .h_full()
@@ -283,22 +291,35 @@ impl Desk {
     }
     fn grid(&self, width: f32, cx: &Context<Self>) -> Div {
         let cols = self.project().cols;
-        let cw = ((width - 8.) / cols as f32).floor();
+        use views::Mode;
+        let mode = self.prefs.mode;
+        let cw = ((width - 8.) / if mode.tiled() { cols as f32 } else { 1. }).floor();
         let tw = cw - 10.;
         let list = uniform_list(
             "slides",
-            self.show().cues.len().div_ceil(cols),
+            self.rows.len(),
             cx.processor(move |d, range: std::ops::Range<usize>, _, cx| {
                 range
                     .map(|r| {
-                        let mut line = row().pl(px(4.)).h(px(tw * 9. / 16. + 36.));
-                        for n in r * cols..((r + 1) * cols).min(d.show().cues.len()) {
+                        let height = match mode {
+                            Mode::Simple => tw * 9. / 16. + 14.,
+                            Mode::List => 132.,
+                            Mode::Lyrics => 114.,
+                            Mode::Text => 54.,
+                            _ => tw * 9. / 16. + 36.,
+                        };
+                        let mut line = row().pl(px(4.)).h(px(height));
+                        for &n in d.rows.row(r) {
                             let cue = &d.show().cues[n];
-                            let active = d
-                                .screen
-                                .position
-                                .as_ref()
-                                .is_some_and(|(k, i)| k == &d.show().key && *i == n);
+                            let active = d.screen.position.as_ref().is_some_and(|(k, i)| {
+                                k == &d.show().key
+                                    && (*i == n
+                                        || (mode == Mode::Groups
+                                            && d.show()
+                                                .cues
+                                                .get(*i)
+                                                .is_some_and(|live| live.index == cue.index)))
+                            });
                             let caption = row()
                                 .w(px(tw))
                                 .h(px(24.))
@@ -328,8 +349,61 @@ impl Desk {
                                     .cursor_pointer()
                                     .hover(|b| b.bg(rgb(LIGHT)))
                                     .when(cue.disabled, |v| v.opacity(0.4))
-                                    .child(slide(Some(cue), tw, false, false, &d.fonts))
-                                    .child(caption)
+                                    .when(mode.tiled(), |v| {
+                                        v.child(slide(Some(cue), tw, false, false, &d.fonts)).child(
+                                            if mode == Mode::Simple {
+                                                div().h(px(2.)).w_full().bg(rgb(cue.accent))
+                                            } else {
+                                                caption
+                                            },
+                                        )
+                                    })
+                                    .when(!mode.tiled(), |v| {
+                                        v.bg(rgb(PANEL)).child(
+                                            row()
+                                                .h(px(height - 12.))
+                                                .gap_3()
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .w(px(92.))
+                                                        .flex_none()
+                                                        .text_color(rgb(cue.accent))
+                                                        .truncate()
+                                                        .child(format!("{}  {}", n + 1, cue.group)),
+                                                )
+                                                .when(mode == Mode::List, |r| {
+                                                    r.child(slide(
+                                                        Some(cue),
+                                                        170.,
+                                                        false,
+                                                        false,
+                                                        &d.fonts,
+                                                    ))
+                                                })
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .text_size(px(if mode == Mode::Lyrics {
+                                                            20.
+                                                        } else {
+                                                            15.
+                                                        }))
+                                                        .line_height(px(if mode == Mode::Lyrics {
+                                                            24.
+                                                        } else {
+                                                            18.
+                                                        }))
+                                                        .child(if mode == Mode::Text {
+                                                            cue.text.replace('\n', "  •  ")
+                                                        } else {
+                                                            cue.text.clone()
+                                                        }),
+                                                ),
+                                        )
+                                    })
                                     .on_drag(DragSlide(n, cue.group.clone()), |info, _, _, cx| {
                                         cx.new(|_| info.clone())
                                     })
@@ -374,7 +448,7 @@ impl Desk {
                     .child(tabs)
                     .child(button(cx, "add", "", AddLayout))
                     .child(
-                        button(cx, "grid", "", Zoom(4 - cols as i32))
+                        button(cx, "grid", mode.label(), ViewMode(mode.next()))
                             .border_l_1()
                             .border_color(rgb(DARK)),
                     )
@@ -439,6 +513,10 @@ impl Desk {
                     .px_2()
                     .text_color(rgb(MUTED))
                     .child(div().flex_1().truncate().child(s.name().to_owned()))
+                    .when_some(self.screen.reveal.as_ref(), |d, r| {
+                        let (i, n) = r.progress();
+                        d.child(format!("Reveal {i}/{n}  "))
+                    })
                     .child(format!("{}/{}", self.selection.cue + 1, s.cues.len())),
             );
         if self.page == "Edit" {
@@ -478,6 +556,18 @@ impl Desk {
                     .child(row().children(
                         ["Top", "Center", "Bottom"].map(|p| button(cx, "", p, Position(p)).px_1()),
                     ))
+                    .child(title("Reveal"))
+                    .child(
+                        row()
+                            .child(
+                                button(cx, "", "On click", Format("click"))
+                                    .when(e.style.click_reveal, |b| b.bg(rgb(PINK))),
+                            )
+                            .child(
+                                button(cx, "", "By line", Format("line"))
+                                    .when(e.style.line_reveal, |b| b.bg(rgb(PINK))),
+                            ),
+                    )
                     .child(title("Auto-advance (seconds)"))
                     .child(input(&e.seconds))
                     .children(e.transitions.iter().enumerate().map(|(i, t)| {
@@ -636,9 +726,11 @@ impl Desk {
     fn center(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let main = col().size_full().bg(rgb(DARK));
         match self.page {
+            "Calendar" | "Timers" => self.planning_panel(main, width, cx),
             "Edit" => self.edit_panel(main, width, cx),
             "Stage" => self.stage_panel(main, width, height, cx),
             "Draw" => self.draw_panel(main, width, height, cx),
+            "Controls" => self.controls_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
             "Help" => self.help_panel(main, cx),
             _ => self.grid(width, cx),
@@ -782,7 +874,7 @@ impl Desk {
             )
     }
     fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
-        main.p_6().gap_2().child(title("Output display")).children(cx.displays().into_iter().enumerate().map(|(i,d)|{
+        main.p_6().gap_2().child(button(cx, "settings", "MIDI and OSC", Page("Controls"))).child(title("Output display")).children(cx.displays().into_iter().enumerate().map(|(i,d)|{
                 let b=d.bounds();button(cx,"display",format!("Display {}    {} × {}",i+1,f32::from(b.size.width),f32::from(b.size.height)),Display(i)).justify_start().when(i==self.display,|v|v.bg(rgb(LIGHT)))
             })).child("Reopen the output to use a different display. Double-click the output or press F11 to toggle full screen.").child(title("Project")).child(button(cx,"folder","Open project",Open("Project"))).child(button(cx,"save","Save project as…",Save(true))).child(button(cx,"back","Return to show",Page("Show")))
     }
@@ -844,7 +936,7 @@ impl Desk {
                     .when(s.repeat, |b| b.bg(rgb(DARK)).text_color(rgb(PINK))),
             )
     }
-    fn tray(&self, cx: &Context<Self>) -> Div {
+    fn tray(&self, width: f32, cx: &Context<Self>) -> Div {
         let p = self.project();
         let mut body = col()
             .id("drawer-body")
@@ -865,11 +957,12 @@ impl Desk {
             ("overlays", "Overlays"),
             ("templates", "Templates"),
             ("scripture", "Scripture"),
-            ("calendar", "Calendar"),
+            ("timer", "Timers"),
             ("functions", "Functions"),
         ] {
             bar = bar.child(
                 button(cx, i, t, Drawer(t))
+                    .px(px(if width < 1080. { 4. } else { 8. }))
                     .h_full()
                     .when(t == self.drawer, |v| v.bg(rgb(LIGHT))),
             );
@@ -880,6 +973,11 @@ impl Desk {
         }
         let mut controls = row().flex_none().gap_2().bg(rgb(LIGHT)).px_2().h(px(42.));
         match self.drawer {
+            "Timers" => {
+                let (head, content) = self.timer_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
+            }
             "Shows" | "Scripture" => {
                 controls = controls
                     .child(button(
@@ -1058,12 +1156,15 @@ impl Desk {
             .bg(rgb(PANEL))
             .child(bar)
             .when(!self.drawer.is_empty(), |x| {
-                x.h(px(212.)).child(controls).child(body)
+                x.h(px(212.))
+                    .child(controls.id("tray-controls").overflow_x_scroll())
+                    .child(body)
             })
     }
 }
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.presented.update(&self.screen.motion, w);
         self.screen.animate(w);
         let view = w.viewport_size();
         let width = f32::from(view.width);
@@ -1108,7 +1209,7 @@ impl Render for Desk {
                 s.import(paths.paths().to_vec(), "Shows", w, cx)
             }))
             .child(head)
-            .child(self.top(side, cx))
+            .child(self.top(side, width, cx))
             .child(
                 row()
                     .flex_1()
@@ -1122,7 +1223,7 @@ impl Render for Desk {
                     )))
                     .child(self.right(side, cx)),
             )
-            .child(self.tray(cx));
+            .child(self.tray(width, cx));
         if !self.menu.is_empty() {
             let (x, items) = match self.menu {
                 "File" => (
@@ -1137,6 +1238,7 @@ impl Render for Desk {
                         ("Previous projects", Archive),
                         ("Save project as…", Save(true)),
                         ("Export FreeShow project…", ExportProject),
+                        ("Export project with media…", ExportPacked),
                         ("Quit", Quit),
                     ],
                 ),
@@ -1148,6 +1250,22 @@ impl Render for Desk {
                         ("Edit slide", Page("Edit")),
                         ("Add slide", Add),
                         ("Duplicate slide", Duplicate),
+                        (
+                            if self.cue().disabled {
+                                "Enable in layout"
+                            } else {
+                                "Disable in layout"
+                            },
+                            ToggleDisabled,
+                        ),
+                        (
+                            if self.show().options(self.cue())["end"] == true {
+                                "Remove end marker"
+                            } else {
+                                "Loop to start after slide"
+                            },
+                            ToggleEnd,
+                        ),
                         ("Remove from layout", Delete),
                     ],
                 ),
@@ -1157,6 +1275,13 @@ impl Render for Desk {
                         ("Output", ToggleOutput(false)),
                         ("Stage", ToggleOutput(true)),
                         ("Full screen", Fullscreen),
+                        ("Grid", ViewMode(views::Mode::Grid)),
+                        ("Simple", ViewMode(views::Mode::Simple)),
+                        ("Groups", ViewMode(views::Mode::Groups)),
+                        ("Grouped", ViewMode(views::Mode::Grouped)),
+                        ("List", ViewMode(views::Mode::List)),
+                        ("Lyrics", ViewMode(views::Mode::Lyrics)),
+                        ("Text", ViewMode(views::Mode::Text)),
                         ("Settings", Page("Settings")),
                     ],
                 ),
