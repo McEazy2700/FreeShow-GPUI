@@ -185,3 +185,6 @@ impl Backend {
         Ok(Sample::Frame(frame))
     }
 }
+
+#[cfg(test)]
+mod ci;

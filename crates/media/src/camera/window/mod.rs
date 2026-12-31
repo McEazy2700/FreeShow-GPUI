@@ -9,6 +9,8 @@ mod win32;
 #[cfg(windows)]
 pub(super) use win32::{Backend, devices};
 #[cfg(test)]
+mod fixture_check;
+#[cfg(test)]
 mod tests;
 
 /// A changing desktop state is checked independently of a matching title or
