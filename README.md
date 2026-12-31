@@ -32,9 +32,9 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 - **Shows** use the original `[id, show]` JSON convention. The reader handles active layouts, linked groups, child slides, disabled states, timers, speaker notes, basic styles, positioned boxes and local images. The source JSON is retained for export. Editing a box can flatten rich text runs into one style. The preview renders at 16:9 and approximates CSS and font metrics.
 - **Projects** can be opened from FreeShow `.project` JSON or an archive with `data.json`. Supported packed media are extracted to the local imports directory. Limits are 64 MiB of project JSON, 128 MiB per packed asset and 1 GiB of extracted media per project. Unsupported project entries can be skipped. Export FreeShow project writes a JSON copy with shows and their media references. Both export formats use file paths, so copy media separately. The built-in night background is specific to this port.
-- **Motion backgrounds** need a local FFmpeg executable on PATH. Select a video in Media to loop it silently at 720p and 24 fps. Standalone audio uses WinMM on Windows with installed codecs and ffplay on Linux.
+- **Motion backgrounds and audio** use Windows MediaPlayer and Direct3D 11 on Windows, or GStreamer on Linux, in the application process. Codec availability depends on the system. Video starts muted and looping. The Media and Audio drawers provide play, pause, seek, mute, loop and volume controls. Video is scaled down to fit 1920 × 1080.
 - **LAN remote** is off by default. On the host select Functions → Start LAN remote → Copy address. On another desktop select Functions → Connect to host or start the same executable with `--remote`. Paste the address in the native GPUI controller to see current and next slide text, advance, go back or clear. The connection sends JSON over unencrypted HTTP. Anyone with the address can use it. The earlier browser client has been removed. Use a trusted private network and stop it after use. This controller has its own protocol.
-- **Remaining differences** include advanced rich text and dynamic content, transitions and timelines, live cameras, video sound, NDI, MIDI/OSC, original remote clients, cloud sync, external providers, localization and full library migration. Stage layouts, drawing, scheduling, templates, scripture and automation have limited controls. Check imported shows manually before use.
+- **Remaining differences** include advanced rich text and dynamic content, transitions and timelines, live cameras, NDI, MIDI/OSC, original remote clients, cloud sync, external providers, localization and full library migration. Stage layouts, drawing, scheduling, templates, scripture and automation have limited controls. Check imported shows manually before use.
 
 ## Performance
 
@@ -44,10 +44,10 @@ A Linux release-mode timing probe compiled a layout with 5,000 references to thr
 
 ## Build
 
-Use stable Rust and Cargo. Windows builds use the MSVC x64 toolchain and Windows SDK (including fxc.exe). On Linux install the GPUI build dependencies, including a C/C++ toolchain, libxcb, xkbcommon and xkbcommon-x11 development libraries and a Vulkan driver. Linux audio uses ffplay. Windows audio uses WinMM with installed codecs.
+Use stable Rust and Cargo. Windows builds use the MSVC x64 toolchain and Windows SDK (including fxc.exe). On Linux install the GPUI build dependencies, including a C/C++ toolchain, libxcb, xkbcommon and xkbcommon-x11 development libraries and a Vulkan driver. Linux builds additionally require GStreamer and the app development files (on Debian, `libgstreamer1.0-dev` and `libgstreamer-plugins-base1.0-dev`). Install the plugins for the media formats you use. The media test uses a synthetic, silent H.264 test pattern. Windows N editions may require the Media Feature Pack.
 
 ```sh
-cargo test --locked
+cargo test --locked --workspace
 cargo build --locked --release
 cargo run --locked --release
 ```

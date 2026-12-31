@@ -33,11 +33,16 @@ jobs:
           cache-on-failure: true
       - name: Compile native Windows x64 application
         run: cargo build --locked --release
+      - name: Check for web runtimes and external playback helpers
+        run: python scripts/check_native.py target/release/freeshow-gpui.exe
       - name: Run unit tests and executable smoke test
         shell: pwsh
         run: |
-          cargo test --locked --release
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --release --workspace 2>&1 | Tee-Object -FilePath tests.log
+          if ($LASTEXITCODE) {
+            Get-Content tests.log -Tail 22 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
           Copy-Item target/release/freeshow-gpui.exe FreeShow-GPUI.exe
           $test = Start-Process .\FreeShow-GPUI.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode) { throw "Smoke test failed" }

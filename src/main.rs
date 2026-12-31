@@ -205,6 +205,7 @@ enum Cmd {
     Image(Option<usize>),
     Audio(usize),
     Motion(Option<usize>),
+    Playback(bool, freeshow_media::Control),
     Overlay(usize),
     AddOverlay,
     StartTimer,
@@ -446,6 +447,16 @@ impl Desk {
                                 }
                             }
                         }
+                        if let Some(player) = &d.player.0 {
+                            if let Err(err) = player.poll() {
+                                d.status = err.to_string();
+                                d.player.stop();
+                                repaint = true;
+                            } else if player.status().ended {
+                                d.player.stop();
+                                repaint = true;
+                            }
+                        }
                         while let Some(action) =
                             d.remote.as_ref().and_then(|r| r.rx.try_recv().ok())
                         {
@@ -476,7 +487,9 @@ impl Desk {
                                 d.status = err;
                                 repaint = true;
                             }
-                            repaint |= d.screen.timer.is_some()
+                            repaint |= (d.drawer == "Audio" && d.player.0.is_some())
+                                || (d.drawer == "Media" && d.decoder.is_some())
+                                || d.screen.timer.is_some()
                                 || d.page == "Stage"
                                 || d.outputs[1].is_some();
                         }
@@ -715,6 +728,7 @@ impl Desk {
             && matches!(
                 cmd,
                 Motion(_)
+                    | Playback(_, _)
                     | Audio(_)
                     | Clear(_)
                     | Move(_)
@@ -845,6 +859,19 @@ impl Desk {
             Save(project) => self.export(project, false, cx)?,
             ExportProject => self.export(true, true, cx)?,
             Overlay(i) => self.screen.overlay = self.project().overlays[i].clone(),
+            Playback(video, cmd) => {
+                let player = if video {
+                    self.decoder.as_ref().map(|v| &v.0)
+                } else {
+                    self.player.0.as_ref()
+                };
+                if let Some(p) = player {
+                    if p.status().ended && matches!(cmd, freeshow_media::Control::Pause(false)) {
+                        p.control(freeshow_media::Control::Seek(0))?;
+                    }
+                    p.control(cmd)?;
+                }
+            }
             Motion(i) => {
                 self.stop_motion(cx);
                 if let Some(i) = i {

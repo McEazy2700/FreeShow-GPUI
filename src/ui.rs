@@ -757,6 +757,41 @@ impl Desk {
             self.sync(cx);
         }
     }
+    fn transport(&self, video: bool, s: freeshow_media::Status, cx: &Context<Self>) -> Div {
+        use freeshow_media::Control as C;
+        let control = |caption: &str, action: C| {
+            button(cx, "", caption.to_owned(), Playback(video, action)).px_1()
+        };
+        let clock = |ms: u64| format!("{}:{:02}", ms / 60000, ms / 1000 % 60);
+        let resume = s.paused || s.ended;
+        row()
+            .gap_1()
+            .child(control(
+                if resume { "Play" } else { "Pause" },
+                C::Pause(!resume),
+            ))
+            .child(control("−5s", C::Seek(s.position_ms.saturating_sub(5000))))
+            .child(format!(
+                "{} / {}",
+                clock(s.position_ms),
+                clock(s.duration_ms)
+            ))
+            .child(control(
+                "+5s",
+                C::Seek((s.position_ms + 5000).min(s.duration_ms)),
+            ))
+            .child(control(
+                if s.muted { "Unmute" } else { "Mute" },
+                C::Mute(!s.muted),
+            ))
+            .child(control("−", C::Volume(s.volume.saturating_sub(10))))
+            .child(format!("{}%", s.volume))
+            .child(control("+", C::Volume((s.volume + 10).min(100))))
+            .child(
+                control("Loop", C::Repeat(!s.repeat))
+                    .when(s.repeat, |b| b.bg(rgb(DARK)).text_color(rgb(PINK))),
+            )
+    }
     fn tray(&self, cx: &Context<Self>) -> Div {
         let p = self.project();
         let mut body = col()
@@ -833,8 +868,12 @@ impl Desk {
                 controls = controls
                     .child(button(cx, "import", "Add media", Open("Media")))
                     .child(button(cx, "close", "Remove background", Image(None)))
-                    .child(button(cx, "stop", "Stop video", Motion(None)))
-                    .child("Images attach to slides. Video loops live without sound.");
+                    .child(button(cx, "stop", "Stop video", Motion(None)));
+                controls = if let Some(v) = &self.decoder {
+                    controls.child(self.transport(true, v.0.status(), cx))
+                } else {
+                    controls.child("Select a video to play it live. Starts muted.")
+                };
                 body = body.child(row().gap_2().flex_wrap().children(
                     p.media.iter().enumerate().map(|(i, path)| {
                         if video::video(path) {
@@ -864,6 +903,9 @@ impl Desk {
                 controls = controls
                     .child(button(cx, "import", "Add audio", Open("Audio")))
                     .child(button(cx, "stop", "Stop", Clear("Audio")));
+                if let Some(a) = &self.player.0 {
+                    controls = controls.child(self.transport(false, a.status(), cx));
+                }
                 for (i, path) in p.audio.iter().enumerate() {
                     body = body.child(
                         button(

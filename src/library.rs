@@ -2,71 +2,22 @@ use super::*;
 use std::path::Path;
 
 #[derive(Default)]
-pub struct Player {
-    #[cfg(not(windows))]
-    child: Option<std::process::Child>,
-}
-#[cfg(windows)]
-fn mci(cmd: &str) -> Result<()> {
-    #[link(name = "winmm")]
-    unsafe extern "system" {
-        fn mciSendStringW(
-            cmd: *const u16,
-            buf: *mut u16,
-            n: u32,
-            hwnd: *mut std::ffi::c_void,
-        ) -> u32;
-    }
-    let command: Vec<u16> = cmd.encode_utf16().chain([0]).collect();
-    // The command buffer is NUL-terminated and lives for this synchronous call.
-    let code = unsafe {
-        mciSendStringW(
-            command.as_ptr(),
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-        )
-    };
-    ensure!(code == 0, "Windows media error {code}");
-    Ok(())
-}
+pub struct Player(pub Option<freeshow_media::Player>);
 impl Player {
     pub fn stop(&mut self) {
-        #[cfg(windows)]
-        let _ = mci("close freeshow_audio");
-        #[cfg(not(windows))]
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.0 = None;
     }
     pub fn play(&mut self, p: &Path) -> Result<()> {
-        self.stop();
         ensure!(
-            p.is_file() && matches!(ext(p).as_str(), "mp3" | "wav" | "wma" | "m4a"),
+            local_file(p)
+                && matches!(
+                    ext(p).as_str(),
+                    "mp3" | "wav" | "wma" | "m4a" | "aac" | "flac" | "ogg"
+                ),
             "Select a supported audio file"
         );
-        #[cfg(windows)]
-        {
-            ensure!(!p.to_string_lossy().contains('"'), "Invalid path");
-            mci(&format!("open \"{}\" alias freeshow_audio", p.display()))?;
-            mci("play freeshow_audio")?;
-        }
-        #[cfg(not(windows))]
-        {
-            self.child = Some(
-                std::process::Command::new("ffplay")
-                    .args(["-nodisp", "-autoexit", "-loglevel", "error", "-i"])
-                    .arg(p)
-                    .spawn()?,
-            );
-        }
+        self.0 = Some(freeshow_media::Player::open(p, false)?);
         Ok(())
-    }
-}
-impl Drop for Player {
-    fn drop(&mut self) {
-        self.stop();
     }
 }
 fn bible(path: &Path) -> Result<Vec<(String, String)>> {
@@ -323,7 +274,10 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
                 }
                 "Audio" => {
                     ensure!(
-                        matches!(suffix.as_str(), "mp3" | "wav" | "wma" | "m4a"),
+                        matches!(
+                            suffix.as_str(),
+                            "mp3" | "wav" | "wma" | "m4a" | "aac" | "flac" | "ogg"
+                        ),
                         "Choose an audio file"
                     );
                     Loaded::Audio(path.clone())

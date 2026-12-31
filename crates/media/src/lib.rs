@@ -1,0 +1,203 @@
+//! In-process media playback. Each player owns a platform session on a worker
+//! thread. A slow UI can skip frames but can never build up a queue of them.
+use anyhow::{Context, Result, ensure};
+use std::{
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, RecvTimeoutError, SyncSender},
+    },
+    time::{Duration, Instant},
+};
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
+#[cfg(not(windows))]
+#[path = "gst.rs"]
+mod platform;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Control {
+    Pause(bool),
+    Mute(bool),
+    Volume(u8),
+    Repeat(bool),
+    Seek(u64),
+}
+#[derive(Debug, Default, Copy, Clone, PartialEq)]
+pub struct Status {
+    pub paused: bool,
+    pub muted: bool,
+    pub repeat: bool,
+    pub volume: u8,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub ended: bool,
+}
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+#[derive(Default)]
+struct Shared {
+    frame: Option<Frame>,
+    error: Option<String>,
+    status: Status,
+}
+pub struct Player {
+    send: SyncSender<Control>,
+    shared: Arc<Mutex<Shared>>,
+}
+impl Player {
+    pub fn open(path: &Path, video: bool) -> Result<Self> {
+        ensure!(path.is_file(), "Media file missing");
+        let uri = url::Url::from_file_path(path.canonicalize()?)
+            .map_err(|_| anyhow::anyhow!("Unsupported media path"))?;
+        ensure!(uri.host_str().is_none(), "Choose a local file");
+        let status = Status {
+            paused: false,
+            muted: video,
+            repeat: video,
+            volume: 100,
+            ..Status::default()
+        };
+        let shared = Arc::new(Mutex::new(Shared {
+            status,
+            ..Default::default()
+        }));
+        let out = shared.clone();
+        let (send, rx) = mpsc::sync_channel::<Control>(32);
+        std::thread::Builder::new()
+            .name("freeshow-media".into())
+            .spawn(move || {
+                let run = || -> Result<()> {
+                    let mut backend = platform::Backend::open(uri.as_str(), video)?;
+                    let mut state = status;
+                    let start = Instant::now();
+                    let mut received = false;
+                    let mut last_position = None;
+                    let mut wake = Duration::ZERO;
+                    loop {
+                        match rx.recv_timeout(wake) {
+                            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Ok(command) => {
+                                backend.control(command)?;
+                                match command {
+                                    Control::Pause(v) => state.paused = v,
+                                    Control::Volume(v) => state.volume = v,
+                                    Control::Mute(v) => state.muted = v,
+                                    Control::Repeat(v) => state.repeat = v,
+                                    Control::Seek(ms) => {
+                                        state.position_ms = ms;
+                                        state.ended = false;
+                                    }
+                                }
+                                last_position = None;
+                            }
+                        }
+                        let frame = backend.tick(&mut state)?;
+                        if last_position
+                            .is_none_or(|i: Instant| i.elapsed() >= Duration::from_millis(200))
+                        {
+                            backend.position(&mut state);
+                            last_position = Some(Instant::now());
+                        }
+                        if video
+                            && !received
+                            && !state.paused
+                            && start.elapsed() > Duration::from_secs(15)
+                        {
+                            anyhow::bail!("No video frames. Check the installed codecs.")
+                        }
+                        let mut slot = out.lock().unwrap();
+                        slot.status = state;
+                        if let Some(frame) = frame {
+                            received = true;
+                            slot.frame = Some(frame);
+                        }
+                        wake = Duration::from_millis(if video && !state.paused && !state.ended {
+                            8
+                        } else {
+                            80
+                        });
+                    }
+                };
+                if let Err(e) = run() {
+                    out.lock().unwrap().error = Some(format!("{e:#}"));
+                }
+            })
+            .context("Start media worker")?;
+        Ok(Self { send, shared })
+    }
+    pub fn control(&self, c: Control) -> Result<()> {
+        if let Control::Volume(n) = c {
+            ensure!(n <= 100, "Maximum volume is 100%");
+        }
+        self.send
+            .try_send(c)
+            .context("Playback controls unavailable")
+    }
+    pub fn poll(&self) -> Result<Option<Frame>> {
+        let mut slot = self.shared.lock().unwrap();
+        if let Some(e) = &slot.error {
+            anyhow::bail!("{e}");
+        }
+        Ok(slot.frame.take())
+    }
+    pub fn status(&self) -> Status {
+        self.shared.lock().unwrap().status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn wait(p: &Player, condition: impl Fn(Status) -> bool) {
+        let start = Instant::now();
+        while !condition(p.status()) {
+            p.poll().unwrap();
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "Unexpected state {:?}",
+                p.status()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    #[test]
+    fn playback_and_transport() {
+        let p = Player::open(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/motion.mp4")
+                .as_path(),
+            true,
+        )
+        .unwrap();
+        let start = Instant::now();
+        let frame = || loop {
+            if let Some(frame) = p.poll().unwrap() {
+                return frame;
+            }
+            assert!(start.elapsed() < Duration::from_secs(18), "No video frames");
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        let a = frame();
+        assert_eq!((a.width, a.height), (160, 90));
+        assert_eq!(a.bgra.len(), 160 * 90 * 4);
+        while a.bgra == frame().bgra {
+            assert!(start.elapsed() < Duration::from_secs(18), "Frozen frame");
+        }
+        wait(&p, |s| s.duration_ms > 1000);
+        p.control(Control::Pause(true)).unwrap();
+        p.control(Control::Volume(33)).unwrap();
+        p.control(Control::Mute(false)).unwrap();
+        p.control(Control::Repeat(false)).unwrap();
+        wait(&p, |s| s.paused && !s.repeat && !s.muted && s.volume == 33);
+        p.control(Control::Seek(0)).unwrap();
+        p.control(Control::Pause(false)).unwrap();
+        wait(&p, |s| s.ended);
+        assert!(p.control(Control::Volume(101)).is_err());
+    }
+}
