@@ -6,12 +6,15 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| Local settings | [Live performance graphs](performance.png) and [manual backup fields](backups.png). `scripts/settings.py` clicks to pause and checks the width of all seven fields in a fresh profile. | High DPI and long translated labels |
+| S3 exchange | Signing examples, conditional writes, loopback requests, simulated responses, ZIP checks and migration review. | Live provider, permissions, outages and address compatibility |
+| [Context menus](context-menu.png) | `scripts/context_menu.py` verifies right-click selection on X11. `operator_windows` tests dismissal, confirmation, edits, linked child copies and retention of the live frame. | Stylus, touch and extra mouse buttons |
 | Clean launch | `scripts/startup.py` opens new English and Spanish profiles without input, measures the callback on the next frame, checks rendered pixels on the operator and sends the window manager close request. | Real GPU startup, driver changes, high DPI and other locales |
 | Multi-selection | [Ctrl-click and range selection](selection.png) with three independent copies. Duplicate and undo must preserve the audience pixels and recover the exact original show in `scripts/selection.py`. | Touch input |
 | Remote | [Live, browse and take](remote-navigation.png) against an isolated HTTP/1.1 host with 4,998 rows and one list transfer. `scripts/remote.py` checks first paint without a click and actual target index. | Venue network conditions |
 | Media browser | [Browse and filter](media-drawer.png). Find the last file among 5,000 entries, attach it to slide two, then verify held, taken and undone colors. | Mechanical drives, missing removable disks |
 | Chart exchange | [Four exported charts projected after reimport](exported-charts.jpg). Independent Python readers compare numeric data and categories against corresponding worksheet rows. | Live Office applications |
-| Windows playback | [Windows job](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53052908706/job/164279304743) exercised native WinRT playback, pause, seek, loop wrap and end on a silent H.264 fixture. | Audio decoding, physical routing, vendor codecs |
+| Windows playback | [Windows job](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53054206290/job/164283545817) exercised native WinRT playback, pause, eight alternating seeks with pixel validation before resuming, loop wrap and end on a silent H.264 fixture. | Audio decoding, physical routing, vendor codecs |
 | Operator and keyboard | The separate `operator_windows` process opens a temporary service, drives GPUI, checks linked edits, undo, redo, locking, disabled slides, views, autosave and clearing all layers. | Keyboard layouts, high DPI and screen reader behavior |
 | Audience and stage | `scripts/visual.py` saves screenshots of both windows, checks text with OCR, examines colors and frame changes, and verifies stage notes stay off the projector. | Physical projectors, different scaling across displays, reconnecting monitors, frame timing under sustained load |
 | File import | `scripts/import_visual.py` opens nine documents with the application executable. It reads audience text after each take, including repeated chorus order, PDF and PowerPoint pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
@@ -90,3 +93,7 @@ FREESHOW_TEST_DISPLAY=$DISPLAY python3 scripts/exports.py "$out" target/debug/fr
 ```
 
 The first two checks read exported text and editable PowerPoint structures independently. The last five read the projected text on three PowerPoint slides and two PDF pages after reimport. Disabled and private text must stay out of both documents. The test files contain synthetic material.
+
+## Media drawer benchmark
+
+Run `python3 scripts/media_benchmark.py OUT BEFORE AFTER 4 5000` on a dedicated 24-bit Xvfb desktop with the window manager and test display variables from `scripts/desktop-test.sh`. BEFORE and AFTER are paths to Linux release executables. The [raw data](media-performance.json) came from a 1366 × 850 display with two Mesa software rendering threads. Each pair alternates the order of two fresh application launches. The stopwatch runs from a synthetic keyboard event to a matching preview pixel, polled every 4 ms. The reported warm median uses all 20 reopen times per build. Each memory triplet in KiB measures the process before opening, 550 ms after the first visible preview and after the fifth reopen. The first-open delta is calculated per launch before taking the median. The hosted machine exhibited substantial timing variability, including multi-second outliers. These values apply only to this workload.

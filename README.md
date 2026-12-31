@@ -36,6 +36,10 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 ## Compatibility
 
+- **[Slide and project menus](src/context_menu/README.md)** open on right-click. Edit slides privately, make a repeated group independent, select groups or mark a show as played. Escape dismisses the menu. Enter confirms the highlighted command.
+- **[Performance monitor](src/performance/README.md)** in Settings shows process CPU, memory, redraws and I/O. Click a plot to pause and inspect the same instant across all four graphs. Sampling stops when you leave.
+- **[S3 backups](src/s3/README.md)** in Settings can download the current or previous shared ZIP for local review. Uploads create separate archives with unique names. The operator confirms each transfer and credentials last only while this panel is open.
+
 - **[Bulk editing](src/multiselect/README.md)** in Show uses Ctrl+click to mark a slide without projecting it. Use Ctrl+Shift+click for a range and Ctrl+A to select the layout. Duplicate, enable, disable, reorder or remove selected occurrences. Shift+click still opens a private editor.
 - **[Media and audio folders](docs/media-drawer.png)** can add up to 10,000 matching local files per directory. Import reads only the selected folder level. Search filenames and folders, switch between videos and pictures, or sort by name. Refresh reloads the preview cache. Image previews require a supported local file up to 48 MiB and 24 megapixels.
 - **Shows** use the original `[id, show]` JSON convention. The reader handles active layouts, linked groups, child slides, disabled states, timers, speaker notes, basic styles, positioned boxes and local images. The source JSON is retained for export. Inline color, font, weight, italics, underline and strikethrough runs render natively. Edits preserve surrounding runs and retain line metadata where possible. Inline sizes and per-line alignment are laid out at design resolution and painted at the output scale. Verify complex script shaping across styled spans. The preview renders at 16:9 and approximates CSS and font metrics.
@@ -102,6 +106,10 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 On a dedicated X11 display with Vulkan, a window manager, Python, Pillow, XTest, ImageMagick, Tesseract and xwininfo, use `FREESHOW_TEST_DISPLAY=$DISPLAY python3 scripts/visual.py /tmp/freeshow-results target/release/freeshow-gpui`. The script sends keyboard events to that display. Use an isolated Xvfb session to prevent interference with normal work. It opens operator, stage and audience windows, takes screenshots and checks text, color, motion, speaker notes and clearing behavior. Test projects and sessions use a temporary directory.
 
 ## Performance
+
+The [preview 8 Windows run](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53053944943/job/164282707276) built a 33,804,800-byte executable. The first GPUI frame callback was observed after 319 ms with 50 ms polling. The working set measured 66.1 MiB three seconds later. Compiling 5,000 references took a median 1.491 ms.
+
+On a Linux virtual display, [four paired runs](docs/media-performance.json) compared the old and virtualized media drawers in optimized Rust builds 528f080 and 7159408. The median time from pressing Ctrl+2 to seeing the preview on a repeat open fell from 417 ms to 156 ms. Median extra resident memory after the first open fell from 141 MiB to 2.3 MiB. Each launch used 5,000 references to the same small image to isolate list rendering. Disk access with many distinct photos and real GPU timings may differ.
 
 The [preview 7 Windows run](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53052301299/job/164277369201) built a 33,202,176-byte executable. The first GPUI frame callback was observed after 238 ms with 50 ms polling. The working set measured 66.6 MiB three seconds later. The 5,000-reference layout benchmark took a median 1.222 ms. Hosted runner timings vary.
 

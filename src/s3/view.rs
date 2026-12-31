@@ -331,10 +331,17 @@ impl Desk {
             ]) {
                 panel = panel.child(
                     row()
+                        .w_full()
                         .flex_none()
                         .gap_2()
                         .child(div().w(px(160.)).child(title))
-                        .child(div().flex_1().min_w_0().child(Input::new(field))),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(field).w_full()),
+                        ),
                 );
             }
             panel = panel.child(
