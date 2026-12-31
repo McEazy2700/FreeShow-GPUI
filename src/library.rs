@@ -86,11 +86,16 @@ impl Desk {
             .iter()
             .map(|s| s.key.clone())
             .collect::<std::collections::HashSet<_>>();
+        let mut themes = vec![];
         let mut changed = false;
         let mut select = self.selection.show;
         let mut errors = vec![];
         for item in files {
             match item {
+                Ok(Loaded::Themes(group)) => {
+                    themes.extend(group);
+                    continue;
+                }
                 Ok(Loaded::Overlay(card)) => {
                     self.status = card.notice();
                     self.drawer = "Overlays";
@@ -162,6 +167,9 @@ impl Desk {
                 project: p,
             };
             self.changed(w, cx);
+        }
+        if !themes.is_empty() {
+            self.import_themes(themes, w, cx)?;
         }
         if !errors.is_empty() {
             self.status = format!("{} skipped • {}", errors.len(), errors[0]);
@@ -278,6 +286,7 @@ impl Export {
 }
 
 enum Loaded {
+    Themes(Vec<V>),
     Overlay(crate::overlays::Card),
     Show(Show),
     Project(Project),
@@ -319,6 +328,9 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
                 } else {
                     Project::read(&path)?
                 }));
+            }
+            if kind == "Themes" || matches!(suffix.as_str(), "fstheme" | "theme") {
+                return Ok(Loaded::Themes(crate::theme::read(&path)?));
             }
             if kind == "Overlays" || matches!(suffix.as_str(), "fsoverlay" | "fso" | "overlay") {
                 return Ok(Loaded::Overlay(crate::overlays::Card::import(

@@ -14,7 +14,7 @@ fn control(cx: &Context<Desk>, change: Change, text: impl Into<SharedString>) ->
         .rounded_sm()
         .cursor_pointer()
         .flex_none()
-        .hover(|d| d.bg(rgb(0x576279)))
+        .hover(|d| d.bg(crate::theme::chrome(0x576279)))
         .child(text)
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
@@ -59,7 +59,7 @@ impl Desk {
                 )
                 .child(
                     div()
-                        .text_color(rgb(0xbcbccc))
+                        .text_color(crate::theme::chrome(0xbcbccc))
                         .child("Click a key to change it. Live shortcuts are paused on this page."),
                 )
                 .child(Input::new(&prefs.query)),
@@ -87,7 +87,11 @@ impl Desk {
             ),
         };
         if !prefs.notice.is_empty() {
-            top = top.child(div().text_color(rgb(0xffbcdf)).child(prefs.notice.clone()));
+            top = top.child(
+                div()
+                    .text_color(crate::theme::chrome(0xffbcdf))
+                    .child(prefs.notice.clone()),
+            );
         }
         let query = value(&prefs.query, cx).trim().to_lowercase();
         let mut section = "";
@@ -116,12 +120,12 @@ impl Desk {
                         .flex_none()
                         .py_1()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(0xff54b0))
+                        .text_color(crate::theme::chrome(0xff54b0))
                         .child(section),
                 );
             }
             let mut line = wrap()
-                .bg(rgb(0x242832))
+                .bg(crate::theme::chrome(0x242832))
                 .p_2()
                 .rounded_sm()
                 .child(div().flex_1().min_w(px(130.)).child(a.label()));

@@ -9,10 +9,10 @@ fn btn(cx: &Context<Desk>, title: impl Into<SharedString>, b: Button) -> Statefu
         .h(px(29.))
         .px_2()
         .rounded_sm()
-        .bg(rgb(BLOCK))
+        .bg(crate::theme::chrome(BLOCK))
         .flex_none()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x49546b)))
+        .hover(|s| s.bg(crate::theme::chrome(0x49546b)))
         .child(title)
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
@@ -31,7 +31,9 @@ fn fill(title: impl Into<SharedString>) -> Div {
 }
 fn note(title: impl Into<SharedString>) -> Div {
     let title = title.into();
-    div().text_color(rgb(0xc0c5d4)).child(title)
+    div()
+        .text_color(crate::theme::chrome(0xc0c5d4))
+        .child(title)
 }
 fn duration(ms: u64) -> String {
     format!(
@@ -122,7 +124,7 @@ impl Desk {
                 line()
                     .child(
                         div()
-                            .text_color(rgb(0xff54b0))
+                            .text_color(crate::theme::chrome(0xff54b0))
                             .font_weight(FontWeight::BOLD)
                             .child("OBS Studio"),
                     )
@@ -147,7 +149,7 @@ impl Desk {
             return main.child(body.child(note("In OBS, open Tools → WebSocket Server Settings and enable the server. Use Show Connect Info to find the password."))
       .child(note("Server address")).child(Input::new(&obs.address))
       .child(note("Password")).child(Input::new(&obs.password))
-      .child(line().child(btn(cx,"Connect",Button::Connect).bg(rgb(HIGHLIGHT))))
+      .child(line().child(btn(cx,"Connect",Button::Connect).bg(crate::theme::chrome(HIGHLIGHT)).text_color(crate::theme::accent_text())))
       .child(note("Use 127.0.0.1:4455 for this computer. LAN connections require wss:// with a private IPv4 address and a trusted certificate."))
       .child(note("The password is used for this connection only. Disconnecting leaves OBS outputs running.")));
         }
@@ -202,7 +204,10 @@ impl Desk {
                             },
                             Command::Studio(!on),
                         )
-                        .when(on, |b| b.bg(rgb(HIGHLIGHT))),
+                        .when(on, |b| {
+                            b.bg(crate::theme::chrome(HIGHLIGHT))
+                                .text_color(crate::theme::accent_text())
+                        }),
                     )
                 }),
         );
@@ -224,9 +229,10 @@ impl Desk {
             (Tab::Audio, "Audio mixer"),
             (Tab::Transitions, "Transitions"),
         ] {
-            tabs = tabs.child(
-                btn(cx, label, Button::Tab(tab)).when(tab == obs.tab, |d| d.bg(rgb(HIGHLIGHT))),
-            );
+            tabs = tabs.child(btn(cx, label, Button::Tab(tab)).when(tab == obs.tab, |d| {
+                d.bg(crate::theme::chrome(HIGHLIGHT))
+                    .text_color(crate::theme::accent_text())
+            }));
         }
         body = body.child(tabs);
         match obs.tab {
@@ -237,10 +243,9 @@ impl Desk {
                             .id(("obs-scene", i))
                             .flex_none()
                             .gap_2()
-                            .child(
-                                fill(scene.clone())
-                                    .when(scene == &s.scene, |d| d.text_color(rgb(0xff58b3))),
-                            )
+                            .child(fill(scene.clone()).when(scene == &s.scene, |d| {
+                                d.text_color(crate::theme::chrome(0xff58b3))
+                            }))
                             .when(s.studio == Some(true), |d| {
                                 d.child(ask("Preview", Command::Preview(scene.clone())))
                             })
@@ -294,7 +299,10 @@ impl Desk {
                                     },
                                     Command::Transition(t.clone()),
                                 )
-                                .when(t == &s.transition, |d| d.bg(rgb(HIGHLIGHT))),
+                                .when(t == &s.transition, |d| {
+                                    d.bg(crate::theme::chrome(HIGHLIGHT))
+                                        .text_color(crate::theme::accent_text())
+                                }),
                             ),
                     );
                 }
@@ -308,21 +316,24 @@ impl Desk {
                     .filter(|(_, v)| v.mute.is_some() || v.db.is_some())
                 {
                     count += 1;
-                    let mut strip =
-                        row()
-                            .id(("obs-mix", i))
-                            .flex_none()
-                            .gap_2()
-                            .child(fill(input.title.clone()))
-                            .child(div().w(px(75.)).h(px(6.)).bg(rgb(BLOCK)).child(
-                                div().h_full().w(px(input.peak * 75.)).bg(rgb(
+                    let mut strip = row()
+                        .id(("obs-mix", i))
+                        .flex_none()
+                        .gap_2()
+                        .child(fill(input.title.clone()))
+                        .child(
+                            div()
+                                .w(px(75.))
+                                .h(px(6.))
+                                .bg(crate::theme::chrome(BLOCK))
+                                .child(div().h_full().w(px(input.peak * 75.)).bg(rgb(
                                     if input.peak > 0.93 {
                                         0xffb343
                                     } else {
                                         0x4bda98
                                     },
-                                )),
-                            ));
+                                ))),
+                        );
                     if let Some(db) = input.db {
                         let volume = |diff: f64| {
                             Command::Volume(input.title.clone(), (db + diff).clamp(-100., 26.))

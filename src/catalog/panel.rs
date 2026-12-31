@@ -1,6 +1,6 @@
 use super::{Action, Cmd, Context, Desk, PAGE};
 use crate::{Input, col, row, ui::button};
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Div, div, prelude::*, px};
 const PINK: u32 = 0xf0008c;
 const CARD: u32 = 0x242832;
 const MUTED: u32 = 0xbcbccc;
@@ -12,7 +12,7 @@ impl Desk {
             .flex_wrap()
             .gap_2()
             .p_2()
-            .bg(rgb(CARD))
+            .bg(crate::theme::chrome(CARD))
             .child(button(cx, "back", "Project", Cmd::Page("Show")))
             .child("Show library")
             .child(cmd("import", "Copy library folder", Action::Import))
@@ -43,7 +43,7 @@ impl Desk {
                             Cmd::Catalog(Action::Collection(i)),
                         )
                         .when(c.book.as_ref().is_some_and(|b| b.dir == *dir), |v| {
-                            v.bg(rgb(CARD))
+                            v.bg(crate::theme::chrome(CARD))
                         })
                     })),
             );
@@ -53,24 +53,34 @@ impl Desk {
             .child("Choose the FreeShow data folder containing Shows and Config, or the Shows folder itself.")
             .child("Shows and related settings are copied into a separate library. Local media stays linked to its current files."));
         };
-        area = area.child(div().truncate().text_color(rgb(MUTED)).child(format!(
-            "{} shows  •  {} projects  •  {} skipped  •  {}",
-            b.entries.len(),
-            b.plans.len(),
-            b.skipped,
-            b.source.display()
-        )));
+        area = area.child(
+            div()
+                .truncate()
+                .text_color(crate::theme::chrome(MUTED))
+                .child(format!(
+                    "{} shows  •  {} projects  •  {} skipped  •  {}",
+                    b.entries.len(),
+                    b.plans.len(),
+                    b.skipped,
+                    b.source.display()
+                )),
+        );
         if let Some((i, selected)) = &c.preview {
             let mut actions = row()
                 .gap_2()
                 .flex_wrap()
                 .child(cmd("back", "Library", Action::Back));
             if selected.service {
-                actions = actions
-                    .child(cmd("folder", "Open service copy", Action::OpenService).bg(rgb(CARD)));
+                actions = actions.child(
+                    cmd("folder", "Open service copy", Action::OpenService)
+                        .bg(crate::theme::chrome(CARD)),
+                );
             } else {
                 actions = actions
-                    .child(cmd("add", "Add to project", Action::Add(false)).bg(rgb(CARD)))
+                    .child(
+                        cmd("add", "Add to project", Action::Add(false))
+                            .bg(crate::theme::chrome(CARD)),
+                    )
                     .child(cmd("edit", "Edit copy", Action::Add(true)))
                     .child(cmd("export", "Export show", Action::Export(false)));
             }
@@ -78,7 +88,7 @@ impl Desk {
             for note in selected.notes.iter().take(4) {
                 area = area.child(
                     div()
-                        .text_color(rgb(0xffcd75))
+                        .text_color(crate::theme::chrome(0xffcd75))
                         .truncate()
                         .child(note.clone()),
                 );
@@ -161,9 +171,13 @@ impl Desk {
                                             b.category(key),
                                             Cmd::Catalog(Action::Category(i)),
                                         )
-                                        .when(c.category == i, |v| {
-                                            v.bg(rgb(CARD)).text_color(rgb(PINK))
-                                        })
+                                        .when(
+                                            c.category == i,
+                                            |v| {
+                                                v.bg(crate::theme::chrome(CARD))
+                                                    .text_color(crate::theme::chrome(PINK))
+                                            },
+                                        )
                                     }),
                             ),
                     );
@@ -202,16 +216,16 @@ impl Desk {
                 .flex_wrap()
                 .child(
                     cmd("shows", "Shows", Action::Services(false))
-                        .when(!c.filter.service, |v| v.bg(rgb(CARD))),
+                        .when(!c.filter.service, |v| v.bg(crate::theme::chrome(CARD))),
                 )
                 .child(
                     cmd("folder", "Projects", Action::Services(true))
-                        .when(c.filter.service, |v| v.bg(rgb(CARD))),
+                        .when(c.filter.service, |v| v.bg(crate::theme::chrome(CARD))),
                 )
                 .child(cmd("save", "Save current show as copy", Action::SaveCopy))
                 .child(
                     cmd("", "Archived and private", Action::History)
-                        .when(c.filter.history, |v| v.bg(rgb(CARD))),
+                        .when(c.filter.history, |v| v.bg(crate::theme::chrome(CARD))),
                 ),
         );
         if !c.filter.service {
@@ -221,12 +235,14 @@ impl Desk {
                 .gap_1()
                 .flex_none()
                 .child(
-                    cmd("", "Favorites", Action::Stars)
-                        .when(c.filter.favorites, |v| v.text_color(rgb(PINK))),
+                    cmd("", "Favorites", Action::Stars).when(c.filter.favorites, |v| {
+                        v.text_color(crate::theme::chrome(PINK))
+                    }),
                 )
                 .child(
-                    cmd("", "All", Action::Filter(0))
-                        .when(c.filter.category.is_none(), |v| v.bg(rgb(CARD))),
+                    cmd("", "All", Action::Filter(0)).when(c.filter.category.is_none(), |v| {
+                        v.bg(crate::theme::chrome(CARD))
+                    }),
                 );
             for (i, k) in std::iter::once("")
                 .chain(b.categories.keys().map(String::as_str))
@@ -234,7 +250,9 @@ impl Desk {
             {
                 categories = categories.child(
                     button(cx, "", b.category(k), Cmd::Catalog(Action::Filter(i + 1)))
-                        .when(c.filter.category.as_deref() == Some(k), |v| v.bg(rgb(CARD))),
+                        .when(c.filter.category.as_deref() == Some(k), |v| {
+                            v.bg(crate::theme::chrome(CARD))
+                        }),
                 );
             }
             area = area.child(categories);
@@ -276,12 +294,18 @@ impl Desk {
             };
             button(cx, icon, name, Cmd::Catalog(Action::Preview(i)))
                 .justify_start()
-                .bg(rgb(CARD))
-                .child(div().flex_1().truncate().text_color(rgb(MUTED)).child(info))
+                .bg(crate::theme::chrome(CARD))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_color(crate::theme::chrome(MUTED))
+                        .child(info),
+                )
         }));
         area = area.children(b.warnings.iter().map(|msg| {
             div()
-                .text_color(rgb(0xffcf51))
+                .text_color(crate::theme::chrome(0xffcf51))
                 .truncate()
                 .child(msg.clone())
         }));

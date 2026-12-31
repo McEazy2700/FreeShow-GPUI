@@ -46,12 +46,13 @@ impl Finder {
 impl Desk {
     pub fn find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let text = value(&self.finder.query, cx);
+        let scope = self.organization.filter.scope(self.project());
         let f = &mut self.finder;
         f.work = None;
         f.accept = false;
         f.results.clear();
         f.revision = f.revision.wrapping_add(1);
-        f.active = !text.trim().is_empty();
+        f.active = scope.is_some() || !text.trim().is_empty();
         f.pending = f.active;
         cx.notify();
         if !f.pending {
@@ -63,7 +64,7 @@ impl Desk {
             Timer::after(Duration::from_millis(90)).await;
             let hits = cx
                 .background_executor()
-                .spawn(async move { matches_in(&shows, &text) })
+                .spawn(async move { matches_scoped(&shows, &text, scope.as_ref()) })
                 .await;
             let _ = this.update_in(cx, |d, w, cx| {
                 if d.finder.revision != rev {
@@ -84,12 +85,27 @@ impl Desk {
 }
 // Titles rank first. A lyric or note hit points at the first occurrence of a
 // linked slide. Different layouts of the same source remain distinct shows.
+#[cfg(test)]
 fn matches_in(shows: &[Arc<Show>], q: &str) -> Vec<(usize, usize)> {
+    matches_scoped(shows, q, None)
+}
+fn matches_scoped(
+    shows: &[Arc<Show>],
+    q: &str,
+    scope: Option<&crate::organization::Scope>,
+) -> Vec<(usize, usize)> {
     let query = q.to_lowercase();
     let words = query.split_whitespace().take(32).collect::<Vec<_>>();
     let mut exact = vec![];
     let mut details = vec![];
     for (i, show) in shows.iter().enumerate() {
+        if scope.is_some_and(|filter| !filter.matches(show)) {
+            continue;
+        }
+        if words.is_empty() {
+            exact.push((i, 0));
+            continue;
+        }
         let name = show.name().to_lowercase();
         if words.iter().all(|w| name.contains(w)) {
             exact.push((i, 0));

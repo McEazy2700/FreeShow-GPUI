@@ -111,7 +111,9 @@ fn band() -> Div {
     row().w_full().flex_wrap().gap_1().flex_none()
 }
 fn label(s: impl Into<SharedString>) -> Div {
-    div().text_color(rgb(0xb4bfd4)).child(s.into())
+    div()
+        .text_color(crate::theme::chrome(0xb4bfd4))
+        .child(s.into())
 }
 fn btn(
     cx: &Context<Desk>,
@@ -120,7 +122,11 @@ fn btn(
     selected: bool,
 ) -> Stateful<Div> {
     button(cx, "", label, Cmd::AudienceStyle(action))
-        .bg(rgb(if selected { HIGHLIGHT } else { 0x363d51 }))
+        .bg(crate::theme::chrome(if selected {
+            HIGHLIGHT
+        } else {
+            0x363d51
+        }))
         .px_2()
 }
 pub(super) fn parse_hex(s: &str) -> Result<u32> {
@@ -147,7 +153,7 @@ fn paint(cx: &Context<Desk>, title: &'static str, key: Ink, current: Option<u32>
                 .size(px(21.))
                 .bg(rgb(ink))
                 .when(current == Some(ink), |d| {
-                    d.border_2().border_color(rgb(0xf0008c))
+                    d.border_2().border_color(crate::theme::chrome(0xf0008c))
                 })
         }))
 }
@@ -405,7 +411,7 @@ impl Desk {
             .gap_2()
             .flex_none()
             .p_2()
-            .bg(rgb(0x171b27))
+            .bg(crate::theme::chrome(0x171b27))
             .child(top)
             .child(
                 band()

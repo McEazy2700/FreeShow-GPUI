@@ -4,7 +4,10 @@ use super::*;
 struct Marker(usize, String);
 impl Render for Marker {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().p_2().bg(rgb(0x8d2862)).child(self.1.clone())
+        div()
+            .p_2()
+            .bg(crate::theme::chrome(0x8d2862))
+            .child(self.1.clone())
     }
 }
 
@@ -15,7 +18,10 @@ fn strip() -> Div {
 }
 fn label(text: impl Into<SharedString>) -> Div {
     let text = text.into();
-    div().text_color(rgb(0xbcbccc)).text_sm().child(text)
+    div()
+        .text_color(crate::theme::chrome(0xbcbccc))
+        .text_sm()
+        .child(text)
 }
 fn button(cx: &Context<Desk>, name: impl Into<SharedString>, cmd: Button) -> Stateful<Div> {
     let name = name.into();
@@ -26,10 +32,13 @@ fn button(cx: &Context<Desk>, name: impl Into<SharedString>, cmd: Button) -> Sta
         .h(px(28.))
         .px_2()
         .rounded_sm()
-        .bg(rgb(PANEL))
+        .bg(crate::theme::chrome(PANEL))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x505769)))
-        .active(|s| s.bg(rgb(ACCENT)))
+        .hover(|s| s.bg(crate::theme::chrome(0x505769)))
+        .active(|s| {
+            s.bg(crate::theme::chrome(ACCENT))
+                .text_color(crate::theme::accent_text())
+        })
         .child(name)
         .on_click(cx.listener(move |d, _, w, cx| d.timeline_transport(cmd, w, cx)))
 }
@@ -58,8 +67,10 @@ impl Desk {
             (Scope::Show, "Show"),
             (Scope::Slide, "Slide"),
         ] {
-            head = head
-                .child(button(cx, title, Button::Scope(s)).when(scope == s, |d| d.bg(rgb(ACCENT))));
+            head = head.child(button(cx, title, Button::Scope(s)).when(scope == s, |d| {
+                d.bg(crate::theme::chrome(ACCENT))
+                    .text_color(crate::theme::accent_text())
+            }));
         }
         let title = match scope {
             Scope::Show => self.show().name().to_owned(),
@@ -89,13 +100,16 @@ impl Desk {
             ))
             .child(button(cx, "Stop", Button::Stop))
             .child(
-                button(cx, "Loop", Button::Loop).when(data["loop"] == true, |d| d.bg(rgb(ACCENT))),
+                button(cx, "Loop", Button::Loop).when(data["loop"] == true, |d| {
+                    d.bg(crate::theme::chrome(ACCENT))
+                        .text_color(crate::theme::accent_text())
+                }),
             )
             .child(
                 div()
                     .px_2()
                     .w(px(127.))
-                    .text_color(rgb(0xff58b3))
+                    .text_color(crate::theme::chrome(0xff58b3))
                     .child(clock(t.pos)),
             )
             .child(button(cx, "−", Button::Zoom(false)))
@@ -147,7 +161,7 @@ impl Desk {
                     .border_l_1()
                     .border_color(rgb(0x9397a8))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(PANEL)))
+                    .hover(|s| s.bg(crate::theme::chrome(PANEL)))
                     .when(n % 5 == 0, |d| {
                         d.child(
                             div()
@@ -161,7 +175,10 @@ impl Desk {
                     .on_click(cx.listener(move |d, _, w, cx| {
                         d.timeline_transport(Button::Jump(time), w, cx)
                     }))
-                    .drag_over::<Marker>(|s, _, _, _| s.bg(rgb(ACCENT)))
+                    .drag_over::<Marker>(|s, _, _, _| {
+                        s.bg(crate::theme::chrome(ACCENT))
+                            .text_color(crate::theme::accent_text())
+                    })
                     .on_drop(cx.listener(move |d, m: &Marker, w, cx| {
                         d.timeline.set_time(time, w, cx);
                         d.timeline_transport(Button::MoveTo(m.0), w, cx);
@@ -186,7 +203,7 @@ impl Desk {
                 .overflow_hidden()
                 .h(px(33.))
                 .w(px(track_width))
-                .bg(rgb(PANEL));
+                .bg(crate::theme::chrome(PANEL));
             for (i, event) in visible
                 .iter()
                 .copied()
@@ -230,7 +247,7 @@ impl Desk {
                     .left(px(playhead))
                     .h_full()
                     .w(px(2.))
-                    .bg(rgb(0xffcf51)),
+                    .bg(crate::theme::chrome(0xffcf51)),
             );
             body = body.child(
                 row()

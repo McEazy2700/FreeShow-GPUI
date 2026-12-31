@@ -58,7 +58,10 @@ impl Desk {
             command("", name, action)
                 .w_full()
                 .justify_start()
-                .when(active, |d| d.bg(rgb(0x493047)).text_color(rgb(0xff82c3)))
+                .when(active, |d| {
+                    d.bg(rgb(0x493047))
+                        .text_color(crate::theme::chrome(0xff82c3))
+                })
         };
         let column = |key: &'static str, width: f32| {
             col()
@@ -67,7 +70,7 @@ impl Desk {
                 .w(px(width))
                 .flex_none()
                 .overflow_y_scroll()
-                .bg(rgb(0x191923))
+                .bg(crate::theme::chrome(0x191923))
         };
         let versions = column("scripture-editions", 148.).children(
             browser.catalog.paths.iter().enumerate().map(|(i, path)| {
@@ -119,7 +122,11 @@ impl Desk {
                         div()
                             .w(px(140.))
                             .flex_none()
-                            .text_color(rgb(if selected { 0xff82c3 } else { 0xbcbccc }))
+                            .text_color(crate::theme::chrome(if selected {
+                                0xff82c3
+                            } else {
+                                0xbcbccc
+                            }))
                             .child(reference.clone()),
                     )
                     .child(div().flex_1().min_w_0().child(text.clone()))

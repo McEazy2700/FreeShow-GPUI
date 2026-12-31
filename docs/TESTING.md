@@ -37,9 +37,11 @@ The workflow uploads the captured images and the application logs in the visual-
 
 ![Stage samples](stage-checks.jpg)
 
+![Text transitions, scrolling and imported documents](motion-and-imports.jpg)
+
 ## Extended navigation check
 
-Run `python3 scripts/soak.py /tmp/freeshow-load target/debug/freeshow-gpui 20` with `FREESHOW_TEST_DISPLAY=$DISPLAY` inside an isolated Xvfb session with a window manager. The test imports a 5,000-reference arrangement, navigates between both ends, checks audience text with OCR after every block, clears the output and requests an orderly close. It records process memory and thread counts in `soak.json`.
+Run `python3 scripts/soak.py /tmp/freeshow-load target/debug/freeshow-gpui 20` with `FREESHOW_TEST_DISPLAY=$DISPLAY` inside an isolated Xvfb session with a window manager. [Saved sample](large-show.json). The test imports a 5,000-reference arrangement, navigates between both ends, checks audience text with OCR after every block, clears the output and requests an orderly close. It records process memory and thread counts in `soak.json`.
 
 On the Linux debug build with software graphics, the initial 100-key run verified 20 blocks and held at 21 threads. Resident memory went from 172.4 MiB after opening the output to 183.0 MiB after 100 keys. This short run cannot establish long-term stability or predict Windows GPU memory use.
 

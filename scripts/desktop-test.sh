@@ -14,5 +14,6 @@ sleep 2
 kill -0 "$wm" || { cat "$XDG_RUNTIME_DIR/wm.log"; exit 1; }
 timeout -k 5s 100s cargo test --locked operator_windows -- --ignored --nocapture --test-threads=1
 /usr/bin/python3 scripts/startup.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/panes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui

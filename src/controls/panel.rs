@@ -32,9 +32,9 @@ fn button(cx: &Context<Desk>, label: impl Into<SharedString>, cmd: Button) -> St
         .h(px(30.))
         .px_2()
         .rounded_sm()
-        .bg(rgb(0x353b4a))
+        .bg(crate::theme::chrome(0x353b4a))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x52596a)))
+        .hover(|s| s.bg(crate::theme::chrome(0x52596a)))
         .child(label)
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
@@ -47,13 +47,16 @@ fn button(cx: &Context<Desk>, label: impl Into<SharedString>, cmd: Button) -> St
 fn heading(name: &'static str) -> Div {
     div()
         .font_weight(FontWeight::BOLD)
-        .text_color(rgb(0xff54b0))
+        .text_color(crate::theme::chrome(0xff54b0))
         .pt_2()
         .child(name)
 }
 fn hint(text: impl Into<SharedString>) -> Div {
     let text = text.into();
-    div().text_sm().text_color(rgb(0xbcbccc)).child(text)
+    div()
+        .text_sm()
+        .text_color(crate::theme::chrome(0xbcbccc))
+        .child(text)
 }
 fn fill(text: impl Into<SharedString>) -> Div {
     let text = text.into();
@@ -98,7 +101,11 @@ impl Desk {
                 "Devices and network ports stay off until you connect them.",
             ))
             .when(!c.status.is_empty(), |d| {
-                d.child(div().text_color(rgb(0xffcf51)).child(c.status.clone()))
+                d.child(
+                    div()
+                        .text_color(crate::theme::chrome(0xffcf51))
+                        .child(c.status.clone()),
+                )
             })
             .child(
                 line()

@@ -454,12 +454,12 @@ impl Desk {
             head = head
                 .child(cmd("back", "Cancel", Action::Cancel))
                 .child(div().w(px(174.)).child(Input::new(&e.name)))
-                .child(cmd("save", "Save", Action::Save).bg(rgb(PANEL)))
+                .child(cmd("save", "Save", Action::Save).bg(crate::theme::chrome(PANEL)))
                 .child("Seconds")
                 .child(div().w(px(68.)).child(Input::new(&e.duration)))
                 .child(
                     cmd("overlays", "Under slide", Action::Under)
-                        .when(card.under(), |v| v.bg(rgb(PANEL))),
+                        .when(card.under(), |v| v.bg(crate::theme::chrome(PANEL))),
                 )
                 .child(
                     cmd(
@@ -467,7 +467,7 @@ impl Desk {
                         "Keep on clear",
                         Action::Lock,
                     )
-                    .when(card.locked(), |v| v.bg(rgb(PANEL))),
+                    .when(card.locked(), |v| v.bg(crate::theme::chrome(PANEL))),
                 )
                 .child(cmd("delete", "Delete overlay", Action::Delete));
             let list = card.source()["items"].as_array().unwrap();
@@ -594,9 +594,9 @@ impl Desk {
                     }
                     col()
                         .flex_none()
-                        .bg(rgb(PANEL))
+                        .bg(crate::theme::chrome(PANEL))
                         .border_1()
-                        .border_color(rgb(if live { PINK } else { 0x383d49 }))
+                        .border_color(crate::theme::chrome(if live { PINK } else { 0x383d49 }))
                         .child(
                             row()
                                 .child(
@@ -636,7 +636,9 @@ impl Desk {
                                                         if linked { "Unlink" } else { "Link" },
                                                         Action::Link(i),
                                                     )
-                                                    .when(linked, |v| v.bg(rgb(0x535773))),
+                                                    .when(linked, |v| {
+                                                        v.bg(crate::theme::chrome(0x535773))
+                                                    }),
                                                 ),
                                         ),
                                 ),

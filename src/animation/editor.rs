@@ -199,7 +199,7 @@ impl Desk {
                 Toggle,
             )
             .justify_start()
-            .bg(rgb(0x33394a)),
+            .bg(crate::theme::chrome(0x33394a)),
         );
         if !a.open {
             return view;
@@ -207,12 +207,15 @@ impl Desk {
         view = view
             .child(
                 band().children(["In", "Out", "Between"].into_iter().enumerate().map(
-                    |(i, name)| btn(name, Phase(i)).when(a.phase == i, |d| d.bg(rgb(0xb51c69))),
+                    |(i, name)| {
+                        btn(name, Phase(i))
+                            .when(a.phase == i, |d| d.bg(crate::theme::chrome(0xb51c69)))
+                    },
                 )),
             )
             .child(
                 band()
-                    .child(btn(t.kind, Kind).bg(rgb(0x363d51)))
+                    .child(btn(t.kind, Kind).bg(crate::theme::chrome(0x363d51)))
                     .child(btn(t.easing, Ease))
                     .child(btn("Inherit", Inherit)),
             )
@@ -229,9 +232,10 @@ impl Desk {
                 d.child(btn(&t.direction.replace('_', " → "), Direction))
             })
             .child(
-                band()
-                    .child("Scroll")
-                    .child(btn(&a.scroll.direction.replace('_', " → "), Scroll).bg(rgb(0x363d51))),
+                band().child("Scroll").child(
+                    btn(&a.scroll.direction.replace('_', " → "), Scroll)
+                        .bg(crate::theme::chrome(0x363d51)),
+                ),
             )
             .when(a.scroll.direction != "none", |d| {
                 d.child(

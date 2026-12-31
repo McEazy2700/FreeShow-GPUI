@@ -62,6 +62,9 @@ fn operator_windows() {
                         if (86..=90).contains(&step) && !desk.read(cx).catalog_ready() {
                             return false;
                         }
+                        if (102..=109).contains(&step) && !desk.read(cx).organization_ready() {
+                            return false;
+                        }
                         if step == 18 && desk.read(cx).screen.motion.is_none() {
                             assert!(desk.read(cx).decoder.is_some(), "{}", desk.read(cx).status);
                             return false;
@@ -252,7 +255,9 @@ fn operator_windows() {
                                 80..=84 => d.exercise_styles(step - 80, w, cx),
                                 85..=90 => d.exercise_catalog(step - 85, w, cx),
                                 91..=95 => d.exercise_animation(step - 91, w, cx),
-                                96 => {
+                                96..=100 => d.exercise_themes(step - 96, w, cx),
+                                101..=109 => d.exercise_organization(step - 101, w, cx),
+                                110 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -262,7 +267,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 96 {
+                if step == 110 {
                     break;
                 }
                 if advance {

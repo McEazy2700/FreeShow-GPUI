@@ -17,7 +17,7 @@ fn icon(name: &str, n: f32, c: u32) -> Svg {
         .path(format!("icons/{name}.svg"))
         .size(px(n))
         .flex_none()
-        .text_color(rgb(c))
+        .text_color(theme::chrome(c))
 }
 pub(super) fn button(
     cx: &Context<Desk>,
@@ -35,8 +35,8 @@ pub(super) fn button(
         .gap_2()
         .cursor_pointer()
         .flex_none()
-        .hover(|s| s.bg(rgba(0xffffff18)))
-        .active(|s| s.bg(rgba(0xffffff28)))
+        .hover(|s| s.bg(theme::hover(false)))
+        .active(|s| s.bg(theme::hover(true)))
         .when(!symbol.is_empty(), |d| d.child(icon(symbol, 16., PINK)))
         .when(!label.is_empty(), |d| {
             d.child(div().min_w_0().truncate().child(label))
@@ -46,12 +46,15 @@ pub(super) fn button(
 fn title(text: &'static str) -> Div {
     div()
         .font_weight(FontWeight::BOLD)
-        .text_color(rgb(0xff54b0))
+        .text_color(crate::theme::chrome(0xff54b0))
         .py_1()
         .child(tr(text))
 }
 fn bar() -> Div {
-    row().bg(rgb(DARK)).flex_none().justify_between()
+    row()
+        .bg(crate::theme::chrome(DARK))
+        .flex_none()
+        .justify_between()
 }
 fn spacer() -> Div {
     div().flex_1()
@@ -68,10 +71,10 @@ fn ghost(name: &str) -> Div {
     row()
         .px_3()
         .h(px(34.))
-        .bg(rgb(DARK))
+        .bg(crate::theme::chrome(DARK))
         .border_1()
-        .border_color(rgb(PINK))
-        .text_color(rgb(TEXT))
+        .border_color(crate::theme::chrome(PINK))
+        .text_color(crate::theme::chrome(TEXT))
         .child(name.to_owned())
 }
 impl Render for DragShow {
@@ -89,7 +92,7 @@ impl Desk {
     fn top(&self, side: f32, width: f32, cx: &Context<Self>) -> Div {
         let mut top = row()
             .h(px(54.))
-            .bg(rgb(LIGHT))
+            .bg(crate::theme::chrome(LIGHT))
             .flex_none()
             .child(
                 row()
@@ -97,7 +100,7 @@ impl Desk {
                     .justify_center()
                     .text_size(px(28.))
                     .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_color(rgb(PINK))
+                    .text_color(crate::theme::chrome(PINK))
                     .child("FreeShow"),
             )
             .child(spacer());
@@ -113,7 +116,7 @@ impl Desk {
                 button(cx, "", "", Page(name))
                     .h_full()
                     .px(px(if width < 1110. { 5. } else { 10. }))
-                    .when(on, |d| d.bg(rgb(DARK)))
+                    .when(on, |d| d.bg(crate::theme::chrome(DARK)))
                     .child(icon(svg, 25., if on { TEXT } else { PINK }))
                     .child(tr(name)),
             );
@@ -138,7 +141,7 @@ impl Desk {
                         .h_full()
                         .px_4()
                         .border_b_2()
-                        .border_color(rgb(PINK))
+                        .border_color(crate::theme::chrome(PINK))
                         .when(self.outputs[0].is_some(), |d| d.bg(rgb(RED)))
                         .child(icon("outputs", 25., TEXT)),
                 ),
@@ -149,7 +152,7 @@ impl Desk {
         let pane = col()
             .w(px(side))
             .h_full()
-            .bg(rgb(LIGHT))
+            .bg(crate::theme::chrome(LIGHT))
             .overflow_hidden()
             .flex_none();
         if self.page == "Edit" {
@@ -164,7 +167,7 @@ impl Desk {
                                 .w_full()
                                 .justify_start()
                                 .text_color(rgb(c.accent))
-                                .when(i == d.selection.cue, |v| v.bg(rgb(DARK)))
+                                .when(i == d.selection.cue, |v| v.bg(crate::theme::chrome(DARK)))
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -229,7 +232,8 @@ impl Desk {
                                 cx.new(|_| info.clone())
                             })
                             .drag_over::<DragShow>(|s, _, _, _| {
-                                s.bg(rgb(DARK)).border_color(rgb(PINK))
+                                s.bg(crate::theme::chrome(DARK))
+                                    .border_color(crate::theme::chrome(PINK))
                             })
                             .on_drop(cx.listener(move |d, row: &DragShow, w, cx| {
                                 d.handle(ReorderShow(row.0, i), w, cx)
@@ -237,8 +241,8 @@ impl Desk {
                             .gap_3()
                             .justify_start()
                             .border_1()
-                            .border_color(rgb(if active { PINK } else { LIGHT }))
-                            .when(active, |x| x.bg(rgb(DARK)))
+                            .border_color(crate::theme::chrome(if active { PINK } else { LIGHT }))
+                            .when(active, |x| x.bg(crate::theme::chrome(DARK)))
                             .when(
                                 d.screen
                                     .position
@@ -309,7 +313,7 @@ impl Desk {
                             let caption = row()
                                 .w(px(tw))
                                 .h(px(24.))
-                                .bg(rgb(0x161620))
+                                .bg(crate::theme::chrome(0x161620))
                                 .border_b_2()
                                 .border_color(rgb(cue.accent))
                                 .text_color(rgb(cue.accent))
@@ -331,9 +335,13 @@ impl Desk {
                                     .w(px(cw))
                                     .p(px(3.))
                                     .border_2()
-                                    .border_color(rgb(if active { PINK } else { DARK }))
+                                    .border_color(crate::theme::chrome(if active {
+                                        PINK
+                                    } else {
+                                        DARK
+                                    }))
                                     .cursor_pointer()
-                                    .hover(|b| b.bg(rgb(LIGHT)))
+                                    .hover(|b| b.bg(crate::theme::chrome(LIGHT)))
                                     .when(cue.disabled, |v| v.opacity(0.4))
                                     .when(mode.tiled(), |v| {
                                         v.child(slide(Some(cue), tw, false, false, &d.fonts)).child(
@@ -345,7 +353,7 @@ impl Desk {
                                         )
                                     })
                                     .when(!mode.tiled(), |v| {
-                                        v.bg(rgb(PANEL)).child(
+                                        v.bg(crate::theme::chrome(PANEL)).child(
                                             row()
                                                 .h(px(height - 12.))
                                                 .gap_3()
@@ -393,7 +401,9 @@ impl Desk {
                                     .on_drag(DragSlide(n, cue.group.clone()), |info, _, _, cx| {
                                         cx.new(|_| info.clone())
                                     })
-                                    .drag_over::<DragSlide>(|s, _, _, _| s.border_color(rgb(TEXT)))
+                                    .drag_over::<DragSlide>(|s, _, _, _| {
+                                        s.border_color(crate::theme::chrome(TEXT))
+                                    })
                                     .on_drop(cx.listener(move |d, slide: &DragSlide, w, cx| {
                                         d.handle(Reorder(slide.0, n), w, cx)
                                     }))
@@ -419,31 +429,33 @@ impl Desk {
             tabs = tabs.child(
                 button(cx, "", string(&l["name"]).to_owned(), Layout(key.clone()))
                     .px_3()
-                    .when(key == self.show().layout(), |b| b.bg(rgb(DARK))),
+                    .when(key == self.show().layout(), |b| {
+                        b.bg(crate::theme::chrome(DARK))
+                    }),
             );
         }
         col()
             .size_full()
-            .bg(rgb(DARK))
+            .bg(crate::theme::chrome(DARK))
             .child(div().pt_1().flex_1().min_h_0().child(list))
             .child(
                 row()
                     .h(px(36.))
                     .flex_none()
-                    .bg(rgb(LIGHT))
+                    .bg(crate::theme::chrome(LIGHT))
                     .child(tabs)
                     .child(button(cx, "add", "", AddLayout))
                     .child(
                         button(cx, "grid", mode.label(), ViewMode(mode.next()))
                             .border_l_1()
-                            .border_color(rgb(DARK)),
+                            .border_color(crate::theme::chrome(DARK)),
                     )
                     .child(button(cx, "remove", "", Zoom(1)))
                     .child(button(cx, "add", "", Zoom(-1)))
                     .child(
                         div()
                             .px_2()
-                            .text_color(rgb(MUTED))
+                            .text_color(crate::theme::chrome(MUTED))
                             .child(format!("{}%", 100 / cols)),
                     ),
             )
@@ -463,7 +475,7 @@ impl Desk {
             ("next", Move(1), false),
             ("nextFull", Move(99), false),
         ] {
-            nav = nav.child(button(cx, i, "", c).when(on, |d| d.bg(rgb(DARK))));
+            nav = nav.child(button(cx, i, "", c).when(on, |d| d.bg(crate::theme::chrome(DARK))));
         }
         let mut clear = bar();
         for (i, t) in [
@@ -482,7 +494,7 @@ impl Desk {
             .w(px(side))
             .h_full()
             .flex_none()
-            .bg(rgb(LIGHT))
+            .bg(crate::theme::chrome(LIGHT))
             .child(self.screen.frame(side, &self.fonts))
             .child(nav)
             .child(
@@ -497,7 +509,7 @@ impl Desk {
                     .flex_none()
                     .justify_between()
                     .px_2()
-                    .text_color(rgb(MUTED))
+                    .text_color(crate::theme::chrome(MUTED))
                     .child(div().flex_1().truncate().child(s.name().to_owned()))
                     .when_some(self.screen.reveal.as_ref(), |d, r| {
                         let (i, n) = r.progress();
@@ -541,7 +553,7 @@ impl Desk {
                             ]
                             .map(|(i, f)| {
                                 button(cx, i, "", Format(f))
-                                    .when(e.style.align == f, |b| b.bg(rgb(DARK)))
+                                    .when(e.style.align == f, |b| b.bg(crate::theme::chrome(DARK)))
                             }),
                         ),
                     )
@@ -549,10 +561,15 @@ impl Desk {
                         PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.))),
                     ))
                     .child(title("Position"))
-                    .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child({
-                        let [x, y, w, h] = e.style.bounds;
-                        format!("X {x:.0}   Y {y:.0}    {w:.0} × {h:.0}")
-                    }))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(crate::theme::chrome(MUTED))
+                            .child({
+                                let [x, y, w, h] = e.style.bounds;
+                                format!("X {x:.0}   Y {y:.0}    {w:.0} × {h:.0}")
+                            }),
+                    )
                     .child(row().children(
                         ["Top", "Center", "Bottom"].map(|p| button(cx, "", p, Position(p)).px_1()),
                     ))
@@ -594,14 +611,20 @@ impl Desk {
                     .child(title("Reveal"))
                     .child(
                         row()
-                            .child(
-                                button(cx, "", "On click", Format("click"))
-                                    .when(e.style.click_reveal, |b| b.bg(rgb(PINK))),
-                            )
-                            .child(
-                                button(cx, "", "By line", Format("line"))
-                                    .when(e.style.line_reveal, |b| b.bg(rgb(PINK))),
-                            ),
+                            .child(button(cx, "", "On click", Format("click")).when(
+                                e.style.click_reveal,
+                                |b| {
+                                    b.bg(crate::theme::chrome(PINK))
+                                        .text_color(crate::theme::accent_text())
+                                },
+                            ))
+                            .child(button(cx, "", "By line", Format("line")).when(
+                                e.style.line_reveal,
+                                |b| {
+                                    b.bg(crate::theme::chrome(PINK))
+                                        .text_color(crate::theme::accent_text())
+                                },
+                            )),
                     )
                     .child(title("Slide media"))
                     .child(
@@ -660,7 +683,10 @@ impl Desk {
                         )
                         .when(
                             crate::actions::Actions::read(s, &e.cue).next_after_media,
-                            |d| d.bg(rgb(PINK)),
+                            |d| {
+                                d.bg(crate::theme::chrome(PINK))
+                                    .text_color(crate::theme::accent_text())
+                            },
                         ),
                     )
                     .child(title("Auto-advance (seconds)"))
@@ -677,7 +703,10 @@ impl Desk {
                             }))
                             .child(
                                 row()
-                                    .child(button(cx, "", t.kind, cmd("type")).bg(rgb(DARK)))
+                                    .child(
+                                        button(cx, "", t.kind, cmd("type"))
+                                            .bg(crate::theme::chrome(DARK)),
+                                    )
                                     .child(button(cx, "", t.easing, cmd("ease"))),
                             )
                             .when(t.kind != "none", |d| {
@@ -707,7 +736,10 @@ impl Desk {
                     .child(input(&e.author)),
             );
         }
-        let mut tabs = row().bg(rgb(PANEL)).flex_wrap().flex_none();
+        let mut tabs = row()
+            .bg(crate::theme::chrome(PANEL))
+            .flex_wrap()
+            .flex_none();
         for (i, t) in [
             ("groups", "Groups"),
             ("layout", "Layout"),
@@ -721,7 +753,7 @@ impl Desk {
                     .px_1()
                     .text_size(px(12.))
                     .w(relative(if t == "Notes" { 1. } else { 0.5 }))
-                    .when(t == self.tool, |v| v.bg(rgb(DARK))),
+                    .when(t == self.tool, |v| v.bg(crate::theme::chrome(DARK))),
             );
         }
         right = right.child(tabs);
@@ -746,7 +778,7 @@ impl Desk {
                                         col().w_full().h(px(29.)).child(
                                             button(cx, "", c.group.clone(), Take(n))
                                                 .w_full()
-                                                .bg(rgb(DARK))
+                                                .bg(crate::theme::chrome(DARK))
                                                 .h(px(25.))
                                                 .text_color(rgb(c.accent))
                                                 .border_b_1()
@@ -761,7 +793,7 @@ impl Desk {
                 for (g, c) in GROUPS {
                     global = global.child(
                         button(cx, "", g, Group(g.into()))
-                            .bg(rgb(DARK))
+                            .bg(crate::theme::chrome(DARK))
                             .h(px(25.))
                             .text_color(rgb(c))
                             .border_b_1()
@@ -800,7 +832,7 @@ impl Desk {
                             .child(
                                 div()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xff54b0))
+                                    .text_color(crate::theme::chrome(0xff54b0))
                                     .py_1()
                                     .child(k.clone()),
                             )
@@ -826,9 +858,10 @@ impl Desk {
         right.child(content)
     }
     fn center(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        let main = col().size_full().bg(rgb(DARK));
+        let main = col().size_full().bg(crate::theme::chrome(DARK));
         match self.page {
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
+            "Organize" => self.organization_panel(main, cx),
             "Library" => self.catalog_panel(main, cx),
             "Edit" => self.edit_panel(main, width, cx),
             "Stage" => self.stage_panel(main, width, height, cx),
@@ -841,6 +874,7 @@ impl Desk {
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
+            "Themes" => self.themes_panel(main, cx),
             "Language" => main.child(
                 col()
                     .size_full()
@@ -863,7 +897,11 @@ impl Desk {
                                     button(cx, "", name.clone(), Language(i))
                                         .justify_start()
                                         .w(px(165.))
-                                        .bg(rgb(if locale::selected(code) { PINK } else { LIGHT }))
+                                        .bg(crate::theme::chrome(if locale::selected(code) {
+                                            PINK
+                                        } else {
+                                            LIGHT
+                                        }))
                                 }),
                         ),
                     )
@@ -908,7 +946,9 @@ impl Desk {
                     .enumerate()
                     .map(|(n, l)| {
                         button(cx, "", format!("Text {}", n + 1), BoxAt(n))
-                            .when(l.item == e.style.item, |v| v.bg(rgb(LIGHT)))
+                            .when(l.item == e.style.item, |v| {
+                                v.bg(crate::theme::chrome(LIGHT))
+                            })
                     }),
             )
             .children(
@@ -924,7 +964,9 @@ impl Desk {
                             format!("Table {}", n + 1),
                             Table(table::Action::Select(l.item)),
                         )
-                        .when(l.item == e.style.item, |d| d.bg(rgb(LIGHT)))
+                        .when(l.item == e.style.item, |d| {
+                            d.bg(crate::theme::chrome(LIGHT))
+                        })
                     }),
             )
             .child(button(cx, "add", tr("Text"), AddBox))
@@ -961,12 +1003,12 @@ impl Desk {
         )
         .child(
             bar()
-                .bg(rgb(PANEL))
+                .bg(crate::theme::chrome(PANEL))
                 .p_1()
                 .child(button(cx, "undo", tr("Undo"), Undo(false)))
                 .child(button(cx, "duplicate", tr("Duplicate"), Duplicate))
                 .child(spacer())
-                .child(button(cx, "save", "Apply changes", Apply).bg(rgb(LIGHT))),
+                .child(button(cx, "save", "Apply changes", Apply).bg(crate::theme::chrome(LIGHT))),
         )
     }
     fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
@@ -984,6 +1026,7 @@ impl Desk {
             ))
             .child(button(cx, "settings", "FreeShow API", Page("API")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
+            .child(button(cx, "paint", "Themes", Page("Themes")))
             .child(button(cx, "text", tr("Language"), Page("Language")))
             .child(title("Output displays"))
             .child(self.display_settings(cx))
@@ -1026,10 +1069,10 @@ impl Desk {
             .child(control("−", C::Volume(s.volume.saturating_sub(10))))
             .child(format!("{}%", s.volume))
             .child(control("+", C::Volume((s.volume + 10).min(100))))
-            .child(
-                control("Loop", C::Repeat(!s.repeat))
-                    .when(s.repeat, |b| b.bg(rgb(DARK)).text_color(rgb(PINK))),
-            )
+            .child(control("Loop", C::Repeat(!s.repeat)).when(s.repeat, |b| {
+                b.bg(crate::theme::chrome(DARK))
+                    .text_color(crate::theme::chrome(PINK))
+            }))
     }
     fn tray(&self, width: f32, tray_height: f32, cx: &Context<Self>) -> Div {
         let p = self.project();
@@ -1061,7 +1104,7 @@ impl Desk {
                 button(cx, i, tr(t), Drawer(t))
                     .px(px(if width < 1080. { 4. } else { 8. }))
                     .h_full()
-                    .when(t == self.drawer, |v| v.bg(rgb(LIGHT))),
+                    .when(t == self.drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
             );
         }
         bar = bar.child(spacer());
@@ -1079,7 +1122,12 @@ impl Desk {
         if !self.drawer.is_empty() {
             bar = bar.child(button(cx, "close", "", Drawer(self.drawer)));
         }
-        let mut controls = row().flex_none().gap_2().bg(rgb(LIGHT)).px_2().h(px(42.));
+        let mut controls = row()
+            .flex_none()
+            .gap_2()
+            .bg(crate::theme::chrome(LIGHT))
+            .px_2()
+            .h(px(42.));
         match self.drawer {
             "Timers" => {
                 let (head, content) = self.timer_tray(cx);
@@ -1094,6 +1142,38 @@ impl Desk {
             "Shows" => {
                 controls = controls
                     .child(button(cx, "folder", "Library", Page("Library")))
+                    .child(button(cx, "", "Organize", Page("Organize")))
+                    .child(
+                        button(
+                            cx,
+                            "",
+                            "★",
+                            Organize(organization::Action::Filter(
+                                if self.organization.filter == organization::Filter::Favorites {
+                                    organization::Filter::All
+                                } else {
+                                    organization::Filter::Favorites
+                                },
+                            )),
+                        )
+                        .when(
+                            self.organization.filter == organization::Filter::Favorites,
+                            |v| v.text_color(crate::theme::chrome(PINK)),
+                        ),
+                    )
+                    .when(
+                        self.organization.filter != organization::Filter::All
+                            && self.organization.filter != organization::Filter::Favorites,
+                        |v| {
+                            v.child(
+                                div()
+                                    .max_w(px(116.))
+                                    .truncate()
+                                    .text_color(crate::theme::chrome(PINK))
+                                    .child(self.organization.filter.label(p).to_owned()),
+                            )
+                        },
+                    )
                     .child(button(cx, "import", "Import shows", Open(self.drawer)))
                     .child(button(cx, "add", tr("New show"), New))
                     .when(width < 1080., |b| {
@@ -1128,31 +1208,40 @@ impl Desk {
                                 let s = d.project().shows.get(i)?;
                                 let c = s.cues.get(n)?;
                                 Some(
-                                    button(cx, "show", s.name().to_owned(), Locate(i, n))
-                                        .bg(rgb(DARK))
-                                        .justify_start()
-                                        .w_full()
-                                        .child(div().text_color(rgb(c.accent)).child(format!(
-                                            "{}   {}",
-                                            n + 1,
-                                            c.group
-                                        )))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_color(rgb(MUTED))
-                                                .child(
-                                                    c.text
-                                                        .lines()
-                                                        .next()
-                                                        .unwrap_or("")
-                                                        .chars()
-                                                        .take(160)
-                                                        .collect::<String>(),
-                                                ),
-                                        ),
+                                    button(
+                                        cx,
+                                        "show",
+                                        if organization::favorite(s) {
+                                            format!("★  {}", s.name())
+                                        } else {
+                                            s.name().to_owned()
+                                        },
+                                        Locate(i, n),
+                                    )
+                                    .bg(crate::theme::chrome(DARK))
+                                    .justify_start()
+                                    .w_full()
+                                    .child(div().text_color(rgb(c.accent)).child(format!(
+                                        "{}   {}",
+                                        n + 1,
+                                        c.group
+                                    )))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(crate::theme::chrome(MUTED))
+                                            .child(
+                                                c.text
+                                                    .lines()
+                                                    .next()
+                                                    .unwrap_or("")
+                                                    .chars()
+                                                    .take(160)
+                                                    .collect::<String>(),
+                                            ),
+                                    ),
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -1161,10 +1250,10 @@ impl Desk {
                 .flex_1();
                 return col()
                     .flex_none()
-                    .h(px(212.))
-                    .bg(rgb(PANEL))
+                    .h(px(tray_height))
+                    .bg(crate::theme::chrome(PANEL))
                     .child(bar)
-                    .child(controls)
+                    .child(controls.id("org-drawer-controls").overflow_x_scroll())
                     .child(hits);
             }
             "Media" => {
@@ -1185,7 +1274,7 @@ impl Desk {
                                 .w(px(172.))
                                 .h(px(94.))
                                 .gap_1()
-                                .bg(rgb(DARK))
+                                .bg(crate::theme::chrome(DARK))
                                 .child(
                                     button(
                                         cx,
@@ -1349,7 +1438,10 @@ impl Desk {
                 body = if let Some(r) = &self.remote {
                     body.child(
                         row()
-                            .child(button(cx, "", "Copy address", CopyRemote).bg(rgb(LIGHT)))
+                            .child(
+                                button(cx, "", "Copy address", CopyRemote)
+                                    .bg(crate::theme::chrome(LIGHT)),
+                            )
                             .child(r.url.clone()),
                     )
                 } else {
@@ -1360,7 +1452,7 @@ impl Desk {
         }
         col()
             .flex_none()
-            .bg(rgb(PANEL))
+            .bg(crate::theme::chrome(PANEL))
             .child(bar)
             .when(!self.drawer.is_empty(), |x| {
                 x.h(px(tray_height))
@@ -1396,7 +1488,7 @@ impl Render for Desk {
             .h(px(26.))
             .flex_none()
             .text_size(px(12.))
-            .bg(rgb(DARK));
+            .bg(crate::theme::chrome(DARK));
         for t in ["File", "Edit", "View", "Help"] {
             head = head.child(
                 button(
@@ -1406,7 +1498,7 @@ impl Render for Desk {
                     if t == "Help" { Page("Help") } else { Menu(t) },
                 )
                 .h_full()
-                .when(self.menu == t, |b| b.bg(rgb(LIGHT))),
+                .when(self.menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
             );
         }
         head = self.camera_alert(head, cx);
@@ -1418,22 +1510,18 @@ impl Render for Desk {
                     .h_full()
                     .min_w_0()
                     .flex_1()
-                    .text_color(rgb(0xffdc96)),
+                    .text_color(crate::theme::chrome(0xffdc96)),
             );
         }
         let mut root = col()
             .relative()
-            .font_family(if cfg!(windows) {
-                "Segoe UI"
-            } else {
-                "DejaVu Sans"
-            })
+            .font_family(self.themes.family())
             .size_full()
             .track_focus(&self.focus)
-            .text_size(px(if width < 1100. { 12. } else { 13. }))
-            .line_height(px(18.))
-            .text_color(rgb(TEXT))
-            .bg(rgb(PANEL))
+            .text_size(px(theme::size(if width < 1100. { 12. } else { 13. })))
+            .line_height(px(theme::size(18.)))
+            .text_color(crate::theme::chrome(TEXT))
+            .bg(crate::theme::chrome(PANEL))
             .on_key_down(cx.listener(Self::shortcut_key))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
                 s.import(paths.paths().to_vec(), "Shows", w, cx)
@@ -1470,6 +1558,7 @@ impl Render for Desk {
                         ("New show", New),
                         ("Import shows…", Open("Shows")),
                         ("Show library…", Page("Library")),
+                        ("Organize shows and projects…", Page("Organize")),
                         ("Import shows folder…", Open("Folder")),
                         ("Export show…", Save(false)),
                         ("Export OpenLyrics…", ExportLyrics),
@@ -1536,7 +1625,7 @@ impl Render for Desk {
                         .top(px(26.))
                         .left(px(x))
                         .w(px(230.))
-                        .bg(rgb(LIGHT))
+                        .bg(crate::theme::chrome(LIGHT))
                         .shadow_lg()
                         .occlude()
                         .children(

@@ -1,0 +1,113 @@
+{
+  "layout_references": 5000,
+  "keys": 100,
+  "seconds": 55.51,
+  "memory_unit": "KiB",
+  "samples": [
+    {
+      "VmHWM": 176536,
+      "VmRSS": 176536,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 185824,
+      "VmRSS": 185824,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187240,
+      "VmRSS": 187240,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187264,
+      "VmRSS": 187264,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187264,
+      "VmRSS": 187264,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187312,
+      "VmRSS": 187312,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187312,
+      "VmRSS": 187312,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187344,
+      "VmRSS": 187344,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187344,
+      "VmRSS": 187344,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187344,
+      "VmRSS": 187344,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187344,
+      "VmRSS": 187344,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187352,
+      "VmRSS": 187352,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187352,
+      "VmRSS": 187352,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187352,
+      "VmRSS": 187352,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187352,
+      "VmRSS": 187352,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187364,
+      "VmRSS": 187364,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187364,
+      "VmRSS": 187364,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187364,
+      "VmRSS": 187364,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187364,
+      "VmRSS": 187364,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187364,
+      "VmRSS": 187364,
+      "Threads": 21
+    },
+    {
+      "VmHWM": 187364,
+      "VmRSS": 187364,
+      "Threads": 21
+    }
+  ]
+}

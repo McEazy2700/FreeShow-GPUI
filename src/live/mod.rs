@@ -108,10 +108,10 @@ fn button(cx: &Context<Desk>, label: &'static str, b: Button) -> Stateful<Div> {
         .h(px(30.))
         .id(SharedString::from(format!("cam-{b:?}")))
         .px_2()
-        .bg(rgb(0x353b4a))
+        .bg(crate::theme::chrome(0x353b4a))
         .rounded_sm()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x535a6b)))
+        .hover(|s| s.bg(crate::theme::chrome(0x535a6b)))
         .child(label)
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
@@ -358,7 +358,7 @@ impl Desk {
                     .flex_none()
                     .child(
                         div()
-                            .text_color(rgb(0xff54b0))
+                            .text_color(crate::theme::chrome(0xff54b0))
                             .font_weight(FontWeight::BOLD)
                             .child(title),
                     )
@@ -453,7 +453,8 @@ impl Desk {
             actions = actions.child(button(cx, start, Button::Preview));
         }
         if l.mode == Mode::Preview && l.preview.is_some() && !self.locked {
-            actions = actions.child(button(cx, "Take live", Button::Take).bg(rgb(0xc60876)));
+            actions = actions
+                .child(button(cx, "Take live", Button::Take).bg(crate::theme::chrome(0xc60876)));
         }
         if l.running() {
             let stop = if l.monitor {

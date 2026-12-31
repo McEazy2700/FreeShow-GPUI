@@ -20,6 +20,7 @@ mod locale;
 mod obs;
 #[cfg(test)]
 mod operator;
+mod organization;
 mod overlays;
 mod panes;
 mod planning;
@@ -40,6 +41,7 @@ mod styles;
 mod table;
 mod templates;
 mod text;
+mod theme;
 mod timeline;
 mod timing;
 mod transition;
@@ -218,6 +220,7 @@ enum Cmd {
     Plan(planning::Action),
     Page(&'static str),
     Language(usize),
+    Appearance(theme::Action),
     Tool(&'static str),
     Drawer(&'static str),
     Menu(&'static str),
@@ -277,6 +280,7 @@ enum Cmd {
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
+    Organize(organization::Action),
     Catalog(catalog::Action),
     OverlayTool(overlays::Action),
     AddOverlay,
@@ -538,6 +542,7 @@ struct Desk {
     rows: views::Rows,
     pane_drag: Option<panes::Drag>,
     prefs: views::Preferences,
+    themes: theme::Manager,
     screen: Screen,
     outputs: Vec<Option<WindowHandle<Output>>>,
     displays: displays::Manager,
@@ -547,6 +552,7 @@ struct Desk {
     drawing: drawing::Board,
     editor: Editor,
     finder: search::Finder,
+    organization: organization::State,
     catalog: catalog::Catalog,
     overlay: Field,
     overlay_editor: Option<overlays::Editor>,
@@ -583,6 +589,7 @@ impl Desk {
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
+            themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
             probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
             shortcuts: shortcuts::Preferences::new(w, cx),
@@ -616,6 +623,7 @@ impl Desk {
             grid: UniformListScrollHandle::new(),
             finder: search::Finder::new(w, cx),
             code: field("", "QR text or link", 1, w, cx),
+            organization: Default::default(),
             catalog: Default::default(),
             overlay: field("", "Message", 1, w, cx),
             overlay_editor: None,
@@ -800,6 +808,9 @@ impl Desk {
         self.reset_editor(w, cx);
         self.order.refresh(&self.selection.project);
         if self.finder.active {
+            if self.organization.filter.label(self.project()).is_empty() {
+                self.organization.filter = organization::Filter::All;
+            }
             self.find(w, cx);
         }
         self.order.name = field(
@@ -829,6 +840,9 @@ impl Desk {
         self.screen.motion = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.page != "Themes" {
+            self.themes.end_preview();
+        }
         if self.page != "Shortcuts" {
             self.shortcuts.cancel();
         }
@@ -1062,6 +1076,7 @@ impl Desk {
             anyhow::bail!("Unlock output first")
         }
         match cmd {
+            Appearance(a) => self.theme_action(a, w, cx)?,
             Language(index) => {
                 let lang = locale::choices()
                     .get(index)
@@ -1069,6 +1084,12 @@ impl Desk {
                 locale::select(&lang.0)?;
             }
             Page(p) => {
+                if p == "Organize" {
+                    self.open_organization(w, cx);
+                }
+                if p == "Themes" {
+                    self.themes.open(w, cx);
+                }
                 if p == "Library" {
                     self.catalog_open(w, cx);
                 }
@@ -1232,6 +1253,7 @@ impl Desk {
             ExportPacked => self.export_packed(cx)?,
             ExportLyrics => self.export_lyrics(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
+            Organize(action) => self.organize(action, w, cx)?,
             Catalog(action) => self.catalog_action(action, w, cx)?,
             OverlayTool(action) => self.overlay_action(action, w, cx)?,
             Playback(video, cmd) => {
@@ -1282,6 +1304,7 @@ impl Desk {
                 self.screen.timer = Some(Instant::now() + Duration::from_secs(min * 60));
             }
             ResetSearch => {
+                self.organization.filter = organization::Filter::All;
                 self.finder.query.update(cx, |f, cx| f.set_value("", w, cx));
                 self.find(w, cx);
             }

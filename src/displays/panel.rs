@@ -12,9 +12,12 @@ fn control(cx: &Context<Desk>, label: impl Into<String>, action: Action) -> Stat
         .px_2()
         .h(px(28.))
         .flex_none()
-        .bg(rgb(0x383b4f))
-        .hover(|s| s.bg(rgb(0x53596f)))
-        .active(|s| s.bg(rgb(ACTIVE)))
+        .bg(crate::theme::chrome(0x383b4f))
+        .hover(|s| s.bg(crate::theme::chrome(0x53596f)))
+        .active(|s| {
+            s.bg(crate::theme::chrome(ACTIVE))
+                .text_color(crate::theme::accent_text())
+        })
         .child(label.into())
         .on_click(cx.listener(move |d, _, w, cx| d.handle(Cmd::Outputs(action.clone()), w, cx)))
 }
@@ -22,17 +25,23 @@ fn band() -> Div {
     row().flex_wrap().flex_none().gap_1()
 }
 fn label(text: impl Into<String>) -> Div {
-    div().text_color(rgb(MUTED)).child(text.into())
+    div()
+        .text_color(crate::theme::chrome(MUTED))
+        .child(text.into())
 }
 impl Desk {
     pub fn display_settings(&self, cx: &Context<Self>) -> Div {
         let m = &self.displays;
         let mut panel = col().gap_2().w_full().flex_none();
         if let Some(e) = &m.error {
-            panel = panel.child(div().text_color(rgb(0xffca68)).child(e.clone()));
+            panel = panel.child(
+                div()
+                    .text_color(crate::theme::chrome(0xffca68))
+                    .child(e.clone()),
+            );
         }
         panel=panel.child(band()
-            .when(m.count()<MAX_OUTPUTS,|b|b.child(control(cx,"+ Audience output",Action::Add).bg(rgb(ACTIVE))))
+            .when(m.count()<MAX_OUTPUTS,|b|b.child(control(cx,"+ Audience output",Action::Add).bg(crate::theme::chrome(ACTIVE)).text_color(crate::theme::accent_text())))
             .child(control(cx,"Open audiences",Action::All(true))).child(control(cx,"Close audiences",Action::All(false))))
             .child(label("Auto sends audience output to a free external display and keeps stage on the operator display. Layer changes are live. Apply other changes to an open window or reopen it."));
         for i in 0..m.count() {
@@ -69,7 +78,11 @@ impl Desk {
             }))
             .child(div().flex_1())
             .when(dirty, |b| {
-                b.child(control(cx, "Apply", Action::Apply(i)).bg(rgb(ACTIVE)))
+                b.child(
+                    control(cx, "Apply", Action::Apply(i))
+                        .bg(crate::theme::chrome(ACTIVE))
+                        .text_color(crate::theme::accent_text()),
+                )
             })
             .child(control(cx, toggle, Action::Toggle(i)));
         if i > STAGE {
@@ -82,8 +95,10 @@ impl Desk {
             }
         }
         let mut screens = band().child(label("Display")).child(
-            control(cx, "Auto", Action::Choose(i, None))
-                .when(request.monitor.is_none(), |b| b.bg(rgb(ACTIVE))),
+            control(cx, "Auto", Action::Choose(i, None)).when(request.monitor.is_none(), |b| {
+                b.bg(crate::theme::chrome(ACTIVE))
+                    .text_color(crate::theme::accent_text())
+            }),
         );
         for (n, d) in m.monitors.iter().enumerate() {
             let role = if m.operator.as_ref() == Some(&d.key) {
@@ -93,10 +108,13 @@ impl Desk {
             };
             let name = format!("{}    {} × {}{role}", n + 1, d.bounds[2], d.bounds[3]);
             screens = screens.child(
-                control(cx, name, Action::Choose(i, Some(d.key.clone())))
-                    .when(request.monitor.as_ref() == Some(&d.key), |b| {
-                        b.bg(rgb(ACTIVE))
-                    }),
+                control(cx, name, Action::Choose(i, Some(d.key.clone()))).when(
+                    request.monitor.as_ref() == Some(&d.key),
+                    |b| {
+                        b.bg(crate::theme::chrome(ACTIVE))
+                            .text_color(crate::theme::accent_text())
+                    },
+                ),
             );
         }
         if let Some(key) = &request.monitor
@@ -104,7 +122,7 @@ impl Desk {
         {
             screens = screens.child(
                 div()
-                    .text_color(rgb(0xffca68))
+                    .text_color(crate::theme::chrome(0xffca68))
                     .child("Selected display offline"),
             );
         }
@@ -115,15 +133,17 @@ impl Desk {
                 (Mode::Fullscreen, "Full screen"),
             ]
             .map(|(mode, name)| {
-                control(cx, name, Action::SetMode(i, mode))
-                    .when(mode == request.mode, |b| b.bg(rgb(ACTIVE)))
+                control(cx, name, Action::SetMode(i, mode)).when(mode == request.mode, |b| {
+                    b.bg(crate::theme::chrome(ACTIVE))
+                        .text_color(crate::theme::accent_text())
+                })
             }),
         );
         let mut card = col()
             .flex_none()
             .gap_2()
             .p_3()
-            .bg(rgb(0x242736))
+            .bg(crate::theme::chrome(0x242736))
             .border_l_2()
             .border_color(rgb(if matches!(state, State::Open(_)) {
                 0x70e6a0
@@ -137,8 +157,13 @@ impl Desk {
             let dimensions = band()
                 .child(label("Window size"))
                 .children(SIZES.map(|[w, h]| {
-                    control(cx, format!("{w} × {h}"), Action::Preset(i, [w, h]))
-                        .when(request.size == [w, h], |b| b.bg(rgb(ACTIVE)))
+                    control(cx, format!("{w} × {h}"), Action::Preset(i, [w, h])).when(
+                        request.size == [w, h],
+                        |b| {
+                            b.bg(crate::theme::chrome(ACTIVE))
+                                .text_color(crate::theme::accent_text())
+                        },
+                    )
                 }));
             let [width, height] = &m.inputs[i];
             card = card.child(dimensions).child(
@@ -163,7 +188,10 @@ impl Desk {
                             format!("{icon}  {}", layer.name()),
                             Action::Layer(i, layer),
                         )
-                        .when(enabled, |b| b.bg(rgb(ACTIVE)))
+                        .when(enabled, |b| {
+                            b.bg(crate::theme::chrome(ACTIVE))
+                                .text_color(crate::theme::accent_text())
+                        })
                     }))
                     .when(profile.hidden != Hidden::default(), |b| {
                         b.child(control(cx, "Show all", Action::ResetLayers(i)))

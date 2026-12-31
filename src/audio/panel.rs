@@ -10,9 +10,9 @@ fn button(cx: &Context<Desk>, text: &'static str, cmd: Button) -> Stateful<Div> 
         .h(px(28.))
         .px_2()
         .rounded_sm()
-        .bg(rgb(0x353b4a))
+        .bg(crate::theme::chrome(0x353b4a))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x545b6b)))
+        .hover(|s| s.bg(crate::theme::chrome(0x545b6b)))
         .child(text)
         .on_click(cx.listener(move |d, _, w, cx| {
             d.status.clear();
@@ -25,7 +25,7 @@ fn button(cx: &Context<Desk>, text: &'static str, cmd: Button) -> Stateful<Div> 
 }
 fn note(text: impl Into<SharedString>) -> Div {
     let text = text.into();
-    div().text_color(rgb(0xc3c5d2)).child(text)
+    div().text_color(crate::theme::chrome(0xc3c5d2)).child(text)
 }
 fn fill(text: impl Into<SharedString>) -> Div {
     let text = text.into();
@@ -54,7 +54,7 @@ impl Desk {
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xff58b3))
+                            .text_color(crate::theme::chrome(0xff58b3))
                             .child("Audio playlists"),
                     )
                     .child(fill(format!("{} playlists", a.lists.len())))
@@ -75,13 +75,20 @@ impl Desk {
         }
         for (n, name) in ["A", "B"].into_iter().enumerate() {
             let control = |caption, cmd| button(cx, caption, Button::Deck(n, cmd));
-            let mut strip = col().flex_none().bg(rgb(0x252a35)).p_2().gap_1();
+            let mut strip = col()
+                .flex_none()
+                .bg(crate::theme::chrome(0x252a35))
+                .p_2()
+                .gap_1();
             let target = button(
                 cx,
                 if n == 0 { "Deck A" } else { "Deck B" },
                 Button::Target(n),
             )
-            .when(a.target == n, |d| d.bg(rgb(ACTIVE)));
+            .when(a.target == n, |d| {
+                d.bg(crate::theme::chrome(ACTIVE))
+                    .text_color(crate::theme::accent_text())
+            });
             if let Some(deck) = &self.player.1.decks[n] {
                 let (pos, end) = deck.position();
                 strip = strip
@@ -147,7 +154,8 @@ impl Desk {
                             },
                             Button::Play(None),
                         )
-                        .bg(rgb(ACTIVE)),
+                        .bg(crate::theme::chrome(ACTIVE))
+                        .text_color(crate::theme::accent_text()),
                     ),
             )
             .child(
@@ -157,18 +165,23 @@ impl Desk {
                     .child(note("Crossfade s"))
                     .child(entry(&a.cross, 64.))
                     .child(button(cx, "Save", Button::Save))
+                    .child(button(cx, "Loop", Button::Loop).when(current.looping, |d| {
+                        d.bg(crate::theme::chrome(ACTIVE))
+                            .text_color(crate::theme::accent_text())
+                    }))
                     .child(
-                        button(cx, "Loop", Button::Loop)
-                            .when(current.looping, |d| d.bg(rgb(ACTIVE))),
+                        button(cx, "Auto next", Button::Auto).when(current.auto_next, |d| {
+                            d.bg(crate::theme::chrome(ACTIVE))
+                                .text_color(crate::theme::accent_text())
+                        }),
                     )
-                    .child(
-                        button(cx, "Auto next", Button::Auto)
-                            .when(current.auto_next, |d| d.bg(rgb(ACTIVE))),
-                    )
-                    .child(
-                        button(cx, "Shuffle", Button::Shuffle)
-                            .when(current.mode == "shuffle", |d| d.bg(rgb(ACTIVE))),
-                    ),
+                    .child(button(cx, "Shuffle", Button::Shuffle).when(
+                        current.mode == "shuffle",
+                        |d| {
+                            d.bg(crate::theme::chrome(ACTIVE))
+                                .text_color(crate::theme::accent_text())
+                        },
+                    )),
             )
             .child(
                 row()
@@ -181,7 +194,7 @@ impl Desk {
             page = page.child(
                 col()
                     .flex_none()
-                    .bg(rgb(0x242832))
+                    .bg(crate::theme::chrome(0x242832))
                     .gap_2()
                     .p_2()
                     .child(

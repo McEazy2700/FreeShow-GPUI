@@ -21,7 +21,7 @@ fn button(cx: &Context<Desk>, action: Button, label: &'static str) -> Stateful<D
             Button::Stop => 0x882c50,
             _ => 0x343c4e,
         }))
-        .hover(|d| d.bg(rgb(0x536079)))
+        .hover(|d| d.bg(crate::theme::chrome(0x536079)))
         .child(label)
         .on_click(cx.listener(move |d, _, w, cx| {
             w.focus(&d.focus);
@@ -116,9 +116,13 @@ impl Desk {
                 );
         }
         if !api.notice.is_empty() {
-            panel = panel.child(div().text_color(rgb(0xffbbdb)).child(api.notice.clone()));
+            panel = panel.child(
+                div()
+                    .text_color(crate::theme::chrome(0xffbbdb))
+                    .child(api.notice.clone()),
+            );
         }
-        panel=panel.child(div().text_color(rgb(0xff54b0)).font_weight(FontWeight::BOLD).child("Client setup"))
+        panel=panel.child(div().text_color(crate::theme::chrome(0xff54b0)).font_weight(FontWeight::BOLD).child("Client setup"))
             .child("Use Socket.IO 4 with WebSocket transport and a password in handshake auth. Send and receive the data event. Raw JSON WebSockets can use an Authorization bearer header.")
             .child("REST accepts JSON POST requests and GET requests with action and data parameters. Use an Authorization bearer header or X-API-Key. Successful commands return HTTP 204.")
             .child("The API uses one-based command indices. Lookup results use zero-based slide positions. Successful commands are silent. Query get_state for feedback.")

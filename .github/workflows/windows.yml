@@ -150,7 +150,7 @@ jobs:
           set -o pipefail
           mkdir -p visual-results
           if ! timeout -k 5s 420s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
-            tail -n 16 visual-results/desktop.log | cut -c1-240 | sed 's/^/::error::/'
+            tail -n 7 visual-results/desktop.log | cut -c1-240 | sed 's/^/::error::/'
             if [ -f visual-results/process.log ]; then
               tail -n 8 visual-results/process.log | cut -c1-240 | sed 's/^/::error::/'
             fi

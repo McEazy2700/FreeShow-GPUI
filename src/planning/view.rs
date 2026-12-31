@@ -21,15 +21,18 @@ fn button(cx: &Context<Desk>, label: &str, action: Action) -> Stateful<Div> {
         .flex_none()
         .cursor_pointer()
         .justify_center()
-        .bg(rgb(RAISED))
-        .hover(|s| s.bg(rgb(0x454d61)))
-        .active(|s| s.bg(rgb(FOCUS)))
+        .bg(crate::theme::chrome(RAISED))
+        .hover(|s| s.bg(crate::theme::chrome(0x454d61)))
+        .active(|s| {
+            s.bg(crate::theme::chrome(FOCUS))
+                .text_color(crate::theme::accent_text())
+        })
         .child(div().min_w_0().truncate().child(label.to_string()))
         .on_click(cx.listener(move |d, _, w, cx| d.handle(Cmd::Plan(action.clone()), w, cx)))
 }
 fn caption(text: &str) -> Div {
     div()
-        .text_color(rgb(0xff6cb4))
+        .text_color(crate::theme::chrome(0xff6cb4))
         .font_weight(FontWeight::BOLD)
         .child(text.to_owned())
 }
@@ -38,7 +41,11 @@ fn field(label: &str, input: &Field) -> Div {
         .gap_1()
         .min_w_0()
         .flex_1()
-        .child(div().text_color(rgb(MUTED)).child(label.to_owned()))
+        .child(
+            div()
+                .text_color(crate::theme::chrome(MUTED))
+                .child(label.to_owned()),
+        )
         .child(Input::new(input))
 }
 fn checkbox(cx: &Context<Desk>, title: &str, checked: bool, action: Action) -> Stateful<Div> {
@@ -47,7 +54,10 @@ fn checkbox(cx: &Context<Desk>, title: &str, checked: bool, action: Action) -> S
         &format!("{}  {title}", if checked { "✓" } else { "○" }),
         action,
     )
-    .when(checked, |d| d.bg(rgb(FOCUS)))
+    .when(checked, |d| {
+        d.bg(crate::theme::chrome(FOCUS))
+            .text_color(crate::theme::accent_text())
+    })
 }
 fn space() -> Div {
     div().flex_1()
@@ -72,7 +82,11 @@ impl Desk {
     pub fn timer_tray(&self, cx: &Context<Self>) -> (Div, Div) {
         let header = row()
             .gap_2()
-            .child(button(cx, "+  Timer", Action::NewTimer).bg(rgb(FOCUS)))
+            .child(
+                button(cx, "+  Timer", Action::NewTimer)
+                    .bg(crate::theme::chrome(FOCUS))
+                    .text_color(crate::theme::accent_text()),
+            )
             .child(button(cx, "Pause all", Action::PauseAll))
             .child(button(cx, "Stop all", Action::ResetAll));
         (header, self.timer_rows(900., cx))
@@ -85,7 +99,11 @@ impl Desk {
             .p_3()
             .gap_2();
         if let Some(message) = &self.planner.load_error {
-            panel = panel.child(div().text_color(rgb(0xffce56)).child(message.clone()));
+            panel = panel.child(
+                div()
+                    .text_color(crate::theme::chrome(0xffce56))
+                    .child(message.clone()),
+            );
         }
         let content = if self.page == "Timers" {
             self.timer_editor(width, cx)
@@ -106,7 +124,7 @@ impl Desk {
             return list.child(
                 div()
                     .p_2()
-                    .text_color(rgb(MUTED))
+                    .text_color(crate::theme::chrome(MUTED))
                     .child("Add a timer or choose a calendar event to count down to."),
             );
         }
@@ -140,7 +158,7 @@ impl Desk {
                         )
                         .child(
                             div()
-                                .text_color(rgb(MUTED))
+                                .text_color(crate::theme::chrome(MUTED))
                                 .text_size(px(11.))
                                 .child(category),
                         ),
@@ -176,7 +194,10 @@ impl Desk {
                             if selected { "Hide" } else { "Show" },
                             Action::Show(key()),
                         )
-                        .when(selected, |d| d.bg(rgb(FOCUS))),
+                        .when(selected, |d| {
+                            d.bg(crate::theme::chrome(FOCUS))
+                                .text_color(crate::theme::accent_text())
+                        }),
                     )
                     .child(button(cx, "Edit", Action::EditTimer(key())))
                     .child(button(cx, "Delete", Action::DeleteTimer(key())))
@@ -187,13 +208,13 @@ impl Desk {
                 col().gap_2().child(details).child(controls)
             };
             let line = col()
-                .bg(rgb(PANEL))
+                .bg(crate::theme::chrome(PANEL))
                 .px_2()
                 .py_1()
                 .gap_1()
                 .flex_none()
                 .border_l_2()
-                .border_color(rgb(if selected { ACCENT } else { RAISED }))
+                .border_color(crate::theme::chrome(if selected { ACCENT } else { RAISED }))
                 .child(content)
                 .when_some(live.progress, |d, v| {
                     d.child(div().h(px(2.)).w(relative(v)).bg(rgb(live.color)))
@@ -215,14 +236,18 @@ impl Desk {
         let mut content = col()
             .gap_2()
             .p_3()
-            .bg(rgb(PANEL))
+            .bg(crate::theme::chrome(PANEL))
             .child(
                 row()
                     .gap_2()
                     .child(caption(if editing { "Edit timer" } else { "New timer" }))
                     .child(space())
                     .child(button(cx, "+  New", Action::NewTimer))
-                    .child(button(cx, "Save timer", Action::SaveTimer).bg(rgb(FOCUS))),
+                    .child(
+                        button(cx, "Save timer", Action::SaveTimer)
+                            .bg(crate::theme::chrome(FOCUS))
+                            .text_color(crate::theme::accent_text()),
+                    ),
             )
             .child(row().gap_2().child(field("Name", &f.name)).child(
                 col().gap_1().child("Type").child(button(
@@ -240,7 +265,7 @@ impl Desk {
                         .child(field("End", &f.end))
                         .child(field("Warn at", &f.warn)),
                 )
-                .child(div().text_color(rgb(MUTED)).child(
+                .child(div().text_color(crate::theme::chrome(MUTED)).child(
                     "Enter seconds, MM:SS or HH:MM:SS. To count up, set End higher than Start.",
                 )),
             Target::Clock(_) => content.child(
@@ -266,7 +291,10 @@ impl Desk {
                                 Action::ChooseEvent(e.id.clone()),
                             )
                             .max_w(px(220.))
-                            .when(e.id == *id, |d| d.bg(rgb(FOCUS)))
+                            .when(e.id == *id, |d| {
+                                d.bg(crate::theme::chrome(FOCUS))
+                                    .text_color(crate::theme::accent_text())
+                            })
                         })),
                 ),
         };
@@ -323,14 +351,18 @@ impl Desk {
                         .child(button(cx, "Import .ics", Action::ImportCalendar))
                         .child(button(cx, "Export .ics", Action::ExportCalendar))
                         .child(space())
-                        .child(button(cx, "+  Event", Action::NewEvent).bg(rgb(FOCUS))),
+                        .child(
+                            button(cx, "+  Event", Action::NewEvent)
+                                .bg(crate::theme::chrome(FOCUS))
+                                .text_color(crate::theme::accent_text()),
+                        ),
                 )
                 .child(row().gap_1().children(
                     ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|day| {
                         div()
                             .flex_1()
                             .text_center()
-                            .text_color(rgb(MUTED))
+                            .text_color(crate::theme::chrome(MUTED))
                             .child(day)
                     }),
                 ));
@@ -355,12 +387,16 @@ impl Desk {
                         .px_1()
                         .py_1()
                         .id(SharedString::from(format!("day-{day}")))
-                        .bg(rgb(if selected { FOCUS } else { PANEL }))
+                        .bg(crate::theme::chrome(if selected { FOCUS } else { PANEL }))
                         .border_1()
-                        .border_color(rgb(if day == today { ACCENT } else { PANEL }))
+                        .border_color(crate::theme::chrome(if day == today {
+                            ACCENT
+                        } else {
+                            PANEL
+                        }))
                         .when(day.month() != date.month(), |d| d.opacity(0.55))
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgb(RAISED)))
+                        .hover(|d| d.bg(crate::theme::chrome(RAISED)))
                         .on_click(cx.listener(move |d, _, w, cx| {
                             d.handle(Cmd::Plan(Action::Day(day)), w, cx)
                         }))
@@ -402,7 +438,10 @@ impl Desk {
                         },
                         Action::PauseSchedule,
                     )
-                    .when(p.schedule.paused, |d| d.bg(rgb(FOCUS))),
+                    .when(p.schedule.paused, |d| {
+                        d.bg(crate::theme::chrome(FOCUS))
+                            .text_color(crate::theme::accent_text())
+                    }),
                 ),
         );
         let mut events = p
@@ -415,7 +454,7 @@ impl Desk {
         if events.is_empty() {
             return calendar.child(
                 div()
-                    .text_color(rgb(MUTED))
+                    .text_color(crate::theme::chrome(MUTED))
                     .p_2()
                     .child("No events on this date."),
             );
@@ -434,7 +473,7 @@ impl Desk {
                 )
             };
             let card = col()
-                .bg(rgb(PANEL))
+                .bg(crate::theme::chrome(PANEL))
                 .border_l_2()
                 .border_color(rgb(e.color))
                 .p_2()
@@ -449,7 +488,11 @@ impl Desk {
                         .child(button(cx, "Edit", Action::EditEvent(e.id.clone()))),
                 )
                 .when(!e.location.is_empty(), |v| {
-                    v.child(div().text_color(rgb(MUTED)).child(e.location.clone()))
+                    v.child(
+                        div()
+                            .text_color(crate::theme::chrome(MUTED))
+                            .child(e.location.clone()),
+                    )
                 })
                 .when(!e.notes.is_empty(), |v| v.child(e.notes.clone()))
                 .child(
@@ -480,7 +523,7 @@ impl Desk {
         let mut form = col()
             .gap_2()
             .p_3()
-            .bg(rgb(PANEL))
+            .bg(crate::theme::chrome(PANEL))
             .child(
                 row()
                     .gap_2()
@@ -488,7 +531,11 @@ impl Desk {
                     .child(caption(if editing { "Edit event" } else { "New event" }))
                     .child(space())
                     .child(button(cx, "Cancel", Action::CancelEvent))
-                    .child(button(cx, "Save event", Action::SaveEvent).bg(rgb(FOCUS))),
+                    .child(
+                        button(cx, "Save event", Action::SaveEvent)
+                            .bg(crate::theme::chrome(FOCUS))
+                            .text_color(crate::theme::accent_text()),
+                    ),
             )
             .child(
                 row()
@@ -499,7 +546,7 @@ impl Desk {
         if let Some(source) = &e.source {
             form=form.child(caption(&format!("iCalendar • {} • {}",source.zone_name(),e.frequency.name())))
                 .child(format!("{} – {}",e.from,e.to))
-                .child(div().text_color(rgb(MUTED)).child("Update dates and repeat rules in the original calendar, then reimport it. Imported events cannot run actions."));
+                .child(div().text_color(crate::theme::chrome(MUTED)).child("Update dates and repeat rules in the original calendar, then reimport it. Imported events cannot run actions."));
         } else {
             form = form
                 .child(
@@ -531,7 +578,7 @@ impl Desk {
             if e.frequency != Frequency::Once {
                 form=form.child(row().gap_2().child(field("Every",&f.interval))
                 .child(field("Occurrences",&f.count)).child(field("Through",&f.until)))
-                .child(div().text_color(rgb(MUTED)).child("Edit and delete apply to the whole series. Leave both limits blank to repeat indefinitely."));
+                .child(div().text_color(crate::theme::chrome(MUTED)).child("Edit and delete apply to the whole series. Leave both limits blank to repeat indefinitely."));
             }
             form = form.child(
                 row()
@@ -553,7 +600,10 @@ impl Desk {
                             Action::SetAction(Trigger::Show(show.key.clone())),
                         )
                         .max_w(px(210.))
-                        .when(show.key == *key, |d| d.bg(rgb(FOCUS)))
+                        .when(show.key == *key, |d| {
+                            d.bg(crate::theme::chrome(FOCUS))
+                                .text_color(crate::theme::accent_text())
+                        })
                     }),
                 )),
                 Trigger::Timer(key) => form
@@ -571,13 +621,16 @@ impl Desk {
                                     Action::SetAction(Trigger::Timer(timer.id.clone())),
                                 )
                                 .max_w(px(210.))
-                                .when(timer.id == *key, |d| d.bg(rgb(FOCUS)))
+                                .when(timer.id == *key, |d| {
+                                    d.bg(crate::theme::chrome(FOCUS))
+                                        .text_color(crate::theme::accent_text())
+                                })
                             })),
                     ),
                 _ => form,
             };
             if e.action != Trigger::Notice {
-                form=form.child(div().text_color(rgb(0xffce56)).child("This action changes live output. It runs only while the app is open, unlocked and outside Edit."));
+                form=form.child(div().text_color(crate::theme::chrome(0xffce56)).child("This action changes live output. It runs only while the app is open, unlocked and outside Edit."));
             }
         }
         form = form

@@ -25,8 +25,8 @@ fn button(cx: &Context<Desk>, label: impl Into<String>, cmd: Cmd) -> Stateful<Di
         .id(SharedString::from(format!("chord-{cmd:?}")))
         .h(px(27.))
         .px_2()
-        .bg(rgb(0x373b4e))
-        .hover(|d| d.bg(rgb(0x55596f)))
+        .bg(crate::theme::chrome(0x373b4e))
+        .hover(|d| d.bg(crate::theme::chrome(0x55596f)))
         .cursor_pointer()
         .flex_none()
         .child(label.into())
@@ -44,7 +44,7 @@ pub fn stage_controls(style: Style, cx: &Context<Desk>) -> Div {
             },
             cmd(Setting::Show),
         )
-        .when(style.enabled, |b| b.bg(rgb(0xbc1667))),
+        .when(style.enabled, |b| b.bg(crate::theme::chrome(0xbc1667))),
     );
     if style.enabled {
         controls = controls
@@ -132,9 +132,9 @@ impl Desk {
             },
         }
         .preview(&text, &sheet, &self.fonts)
-        .bg(rgb(0x101018));
+        .bg(crate::theme::chrome(0x101018));
         panel = panel
-            .child(div().text_color(rgb(0xaeb9d1)).child(
+            .child(div().text_color(crate::theme::chrome(0xaeb9d1)).child(
                 "Place [chord] before a syllable. Escape literal brackets with a backslash.",
             ))
             .child(symbols)
@@ -146,7 +146,9 @@ impl Desk {
                     .flex_wrap()
                     .child(button(cx, "Export ChordPro", Cmd::Chords(Action::Export)))
                     .child(button(cx, "Cancel chords", Cmd::Chords(Action::Cancel)))
-                    .child(button(cx, "Apply chords", Cmd::Apply).bg(rgb(0xbc1667))),
+                    .child(
+                        button(cx, "Apply chords", Cmd::Apply).bg(crate::theme::chrome(0xbc1667)),
+                    ),
             );
         panel
     }

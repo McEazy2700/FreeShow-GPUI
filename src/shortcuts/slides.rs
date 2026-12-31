@@ -166,7 +166,7 @@ impl Desk {
             .flex_wrap()
             .flex_none()
             .gap_2()
-            .bg(rgb(0x242832))
+            .bg(crate::theme::chrome(0x242832))
             .p_2()
             .rounded_sm()
             .child(div().flex_1().min_w_0().truncate().child(format!(
@@ -195,9 +195,9 @@ impl Desk {
                     .h(px(28.))
                     .px_2()
                     .rounded_sm()
-                    .bg(rgb(0x434e68))
+                    .bg(crate::theme::chrome(0x434e68))
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(0x576279)))
+                    .hover(|d| d.bg(crate::theme::chrome(0x576279)))
                     .child("Assign letter")
                     .on_click(cx.listener(|d, _, w, cx| {
                         w.focus(&d.focus);
@@ -216,9 +216,9 @@ impl Desk {
                         .h(px(28.))
                         .px_2()
                         .rounded_sm()
-                        .bg(rgb(0x303643))
+                        .bg(crate::theme::chrome(0x303643))
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgb(0x576279)))
+                        .hover(|d| d.bg(crate::theme::chrome(0x576279)))
                         .child("Remove")
                         .on_click(cx.listener(|d, _, w, cx| {
                             w.focus(&d.focus);
