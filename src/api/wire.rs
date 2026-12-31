@@ -1,6 +1,8 @@
 //! Loopback-only, opt-in WebSockets. Support both direct JSON and the
 //! Engine.IO 4 websocket transport used by FreeShow's Socket.IO data event.
 //! No polling, browser origins, arbitrary namespaces, callbacks or redirects.
+#[path = "rest.rs"]
+mod rest;
 use anyhow::{Result, ensure};
 use serde_json::{Value as V, json};
 use sha2::{Digest, Sha256};
@@ -51,16 +53,41 @@ struct Shared {
 }
 pub(super) struct Server {
     pub port: u16,
+    pub rest_port: Option<u16>,
     pub rx: Receiver<Call>,
     shared: Arc<Shared>,
 }
 impl Server {
     pub fn start(port: u16, password: &str) -> Result<Self> {
+        Self::bind(port, password, false)
+    }
+    pub fn with_rest(port: u16, password: &str) -> Result<Self> {
+        Self::bind(port, password, true)
+    }
+    fn bind(port: u16, password: &str, enable_rest: bool) -> Result<Self> {
         ensure!(
             (12..=256).contains(&password.len()) && !password.chars().any(char::is_control),
             "Use a password of 12 to 256 bytes"
         );
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let rest = if enable_rest {
+            let second = if port == 0 {
+                0
+            } else {
+                port.checked_add(1).ok_or_else(|| {
+                    anyhow::anyhow!("Choose a WebSocket port below 65535 for REST")
+                })?
+            };
+            let server = TcpListener::bind((Ipv4Addr::LOCALHOST, second))?;
+            server.set_nonblocking(true)?;
+            Some(server)
+        } else {
+            None
+        };
+        let rest_port = rest
+            .as_ref()
+            .map(|s| s.local_addr().map(|a| a.port()))
+            .transpose()?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let (tx, rx) = mpsc::sync_channel(8);
@@ -71,10 +98,15 @@ impl Server {
         thread::Builder::new()
             .name("freeshow-loopback".into())
             .spawn(move || {
-                accept(listener, &thread_shared, tx, digest);
+                accept(listener, rest, &thread_shared, tx, digest);
                 thread_shared.listening.store(false, Ordering::Release);
             })?;
-        Ok(Self { port, rx, shared })
+        Ok(Self {
+            port,
+            rest_port,
+            rx,
+            shared,
+        })
     }
     pub fn clients(&self) -> usize {
         self.shared.clients.load(Ordering::Acquire)
@@ -108,35 +140,84 @@ impl Drop for Authenticated {
     }
 }
 
-fn accept(listener: TcpListener, shared: &Arc<Shared>, tx: SyncSender<Call>, digest: [u8; 32]) {
+#[derive(Clone, Copy)]
+enum Transport {
+    WebSocket,
+    SharedPort,
+    Rest,
+}
+
+fn accept(
+    listener: TcpListener,
+    rest: Option<TcpListener>,
+    shared: &Arc<Shared>,
+    tx: SyncSender<Call>,
+    digest: [u8; 32],
+) {
+    let primary = if rest.is_some() {
+        Transport::SharedPort
+    } else {
+        Transport::WebSocket
+    };
+    let mut listeners = vec![(listener, primary)];
+    if let Some(listener) = rest {
+        listeners.push((listener, Transport::Rest));
+    }
     let mut id = 0usize;
     while !shared.stopped.load(Ordering::Acquire) {
-        match listener.accept() {
-            Ok((socket, addr)) if addr.ip().is_loopback() => {
-                if let (Ok(clone), Ok(mut sockets)) = (socket.try_clone(), shared.sockets.lock())
-                    && sockets.len() < MAX_CLIENTS
-                    && !shared.stopped.load(Ordering::Acquire)
+        let mut active = false;
+        for (listener, mode) in &listeners {
+            let (socket, addr) = match listener.accept() {
+                Ok(client) => client,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::WouldBlock
+                            | ErrorKind::Interrupted
+                            | ErrorKind::ConnectionAborted
+                            | ErrorKind::ConnectionReset
+                    ) =>
                 {
-                    id = id.wrapping_add(1);
-                    sockets.push((id, clone));
-                    drop(sockets);
-                    let guard = Connection(id, shared.clone());
-                    let sender = tx.clone();
-                    let _ =
-                        thread::Builder::new()
-                            .name("freeshow-client".into())
-                            .spawn(move || {
-                                let _ = serve(socket, &guard.1, &sender, &digest);
-                            });
+                    continue;
                 }
-                // Even invalid clients consume a connection slot and time.
-                thread::sleep(Duration::from_millis(32));
+                Err(_) => return,
+            };
+            active = true;
+            if !addr.ip().is_loopback() {
+                continue;
             }
-            Ok(_) => {}
-            Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(16)),
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            let (Ok(clone), Ok(mut sockets)) = (socket.try_clone(), shared.sockets.lock()) else {
+                continue;
+            };
+            if sockets.len() >= MAX_CLIENTS || shared.stopped.load(Ordering::Acquire) {
+                continue;
+            }
+            id = id.wrapping_add(1);
+            sockets.push((id, clone));
+            drop(sockets);
+            let guard = Connection(id, shared.clone());
+            let sender = tx.clone();
+            let mode = *mode;
+            let _ = thread::Builder::new()
+                .name("freeshow-client".into())
+                .spawn(move || {
+                    let ws = match mode {
+                        Transport::WebSocket => true,
+                        Transport::Rest => false,
+                        Transport::SharedPort => match rest::websocket(&socket) {
+                            Ok(ws) => ws,
+                            Err(_) => return,
+                        },
+                    };
+                    if ws {
+                        let _ = serve(socket, &guard.1, &sender, &digest);
+                    } else {
+                        rest::serve(socket, &guard.1, &sender, &digest);
+                    }
+                });
         }
+        // Even invalid clients consume a connection slot and time.
+        thread::sleep(Duration::from_millis(if active { 32 } else { 16 }));
     }
 }
 fn matches(raw: &str, digest: &[u8; 32]) -> bool {
@@ -211,11 +292,9 @@ fn upgrade(socket: TcpStream, digest: &[u8; 32]) -> Result<(WebSocket<TcpStream>
             _ => anyhow::bail!("Upgrade refused"),
         }
     };
-    ws.get_mut().set_nonblocking(false)?;
-    ws.get_mut()
-        .set_read_timeout(Some(Duration::from_millis(100)))?;
-    ws.get_mut()
-        .set_write_timeout(Some(Duration::from_millis(450)))?;
+    // The handshake already uses nonblocking I/O. Keep the socket
+    // nonblocking instead of repeatedly timing out a live Winsock stream.
+    ws.get_mut().set_read_timeout(None)?;
     Ok((ws, socket_io, authenticated))
 }
 
@@ -234,6 +313,46 @@ fn payload(text: &str, socket_io: bool) -> Result<V> {
     ensure!(frame[1].is_object(), "Invalid event");
     Ok(frame[1].take())
 }
+fn send(ws: &mut WebSocket<TcpStream>, text: impl Into<String>) -> Result<()> {
+    // tungstenite retains any partial write. Never enqueue the same packet twice.
+    let start = Instant::now();
+    let text: String = text.into();
+    let mut result = ws.send(Message::text(text));
+    loop {
+        match result {
+            Ok(()) => return Ok(()),
+            Err(Error::Io(e))
+                if e.kind() == ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_millis(600) =>
+            {
+                thread::sleep(Duration::from_millis(3));
+                result = ws.flush();
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+fn exchange(shared: &Shared, tx: &SyncSender<Call>, mut data: V) -> Result<Option<V>> {
+    ensure!(!shared.stopped.load(Ordering::Acquire), "Session ended");
+    if let Some(obj) = data.as_object_mut() {
+        for key in AUTH_FIELDS {
+            obj.remove(key);
+        }
+        obj.remove("returnId");
+    }
+    // One outstanding request per client. Expired requests never spill into
+    // a later service or execute after an operator UI stall.
+    let (response, rx) = mpsc::sync_channel(1);
+    tx.try_send(Call {
+        data,
+        deadline: Instant::now() + WAIT,
+        reply: response,
+    })
+    .map_err(|_| anyhow::anyhow!("API busy"))?;
+    let result = rx.recv_timeout(WAIT)?;
+    ensure!(!shared.stopped.load(Ordering::Acquire), "Session ended");
+    Ok(result)
+}
 fn reply(ws: &mut WebSocket<TcpStream>, socket_io: bool, v: V) -> Result<()> {
     let text = if socket_io {
         format!("42{}", json!(["data", v]))
@@ -241,7 +360,7 @@ fn reply(ws: &mut WebSocket<TcpStream>, socket_io: bool, v: V) -> Result<()> {
         v.to_string()
     };
     ensure!(text.len() <= MAX_OUTPUT, "Response too large");
-    ws.send(Message::text(text))?;
+    send(ws, text)?;
     Ok(())
 }
 fn serve(
@@ -261,7 +380,7 @@ fn serve(
     let deadline = last_ping + Duration::from_secs(6);
     if socket_io {
         let open = json!({"sid":crate::id(),"upgrades":[],"pingInterval":25000,"pingTimeout":20000,"maxPayload":MAX_INPUT});
-        ws.send(Message::text(format!("0{open}")))?;
+        send(&mut ws, format!("0{open}"))?;
     }
     while !shared.stopped.load(Ordering::Acquire) {
         if authorized && connected && session.is_none() {
@@ -272,7 +391,7 @@ fn serve(
             break;
         }
         if socket_io && connected && last_ping.elapsed() >= PING {
-            ws.send(Message::text("2"))?;
+            send(&mut ws, "2")?;
             last_ping = Instant::now();
             pong = false;
         }
@@ -284,9 +403,8 @@ fn serve(
         }
         let frame = match ws.read() {
             Ok(frame) => frame,
-            Err(Error::Io(e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-            {
+            Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10));
                 continue;
             }
             Err(_) => break,
@@ -321,11 +439,11 @@ fn serve(
                     authorized |= auth(&serde_json::from_str(body)?, digest)
                 }
                 connected = true;
-                ws.send(Message::text(format!("40{}", json!({"sid":crate::id()}))))?;
+                send(&mut ws, format!("40{}", json!({"sid":crate::id()})))?;
                 continue;
             }
         }
-        let mut data = payload(&text, socket_io)?;
+        let data = payload(&text, socket_io)?;
         ensure!(data.is_object(), "Invalid request");
         if !authorized && !auth(&data, digest) {
             reply(
@@ -336,29 +454,7 @@ fn serve(
             break;
         }
         authorized = true;
-        if let Some(obj) = data.as_object_mut() {
-            for key in AUTH_FIELDS {
-                obj.remove(key);
-            }
-            obj.remove("returnId");
-        }
-        // At most one outstanding request per client, expired requests may
-        // never drain into a later service or be performed after a UI stall.
-        let (response, rx) = mpsc::sync_channel(1);
-        let call = Call {
-            data,
-            deadline: Instant::now() + WAIT,
-            reply: response,
-        };
-        if tx.try_send(call).is_err() {
-            break;
-        }
-        let Ok(answer) = rx.recv_timeout(WAIT) else {
-            break;
-        };
-        if shared.stopped.load(Ordering::Acquire) {
-            break;
-        }
+        let answer = exchange(shared, tx, data)?;
         if let Some(v) = answer {
             reply(&mut ws, socket_io, v)?
         }

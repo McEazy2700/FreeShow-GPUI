@@ -329,3 +329,155 @@ fn global_groups_wrap_and_skip_disabled_occurrences() {
     ));
     assert!(group_target(s, None, "missing").is_err());
 }
+
+fn http(port: u16, method: &str, target: &str, headers: &str, body: &str) -> TcpStream {
+    use std::io::Write;
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    socket.set_read_timeout(Some(WAIT)).unwrap();
+    socket.set_write_timeout(Some(WAIT)).unwrap();
+    write!(
+        socket,
+        "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}\r\n{body}"
+    )
+    .unwrap();
+    socket
+}
+fn response(mut socket: TcpStream, status: u16) -> V {
+    use std::io::Read;
+    let mut raw = String::new();
+    socket.read_to_string(&mut raw).unwrap();
+    let (headers, body) = raw.split_once("\r\n\r\n").expect("complete HTTP message");
+    assert!(
+        headers.starts_with(&format!("HTTP/1.1 {status} ")),
+        "{headers}"
+    );
+    assert!(headers.contains("Cache-Control: no-store"));
+    assert!(!headers.contains("text/html"));
+    assert!(!headers.contains("Access-Control-Allow-Origin"));
+    if status == 204 {
+        assert!(body.is_empty());
+        return V::Null;
+    }
+    assert!(headers.contains("Content-Type: application/json"));
+    assert!(headers.contains(&format!("Content-Length: {}", body.len())));
+    serde_json::from_str(body).unwrap()
+}
+#[test]
+fn optional_rest_get_uses_the_same_queue_and_preserves_query_parameters() {
+    let server = Server::with_rest(0, PASSWORD).unwrap();
+    let alternate = server.rest_port.unwrap();
+    assert_ne!(server.port, alternate);
+    for port in [alternate, server.port] {
+        let socket = http(
+            port,
+            "GET",
+            "/?action=get_show&data=%7B%22id%22%3A%22A%2BB+C%22%7D",
+            &format!("Authorization: Bearer {PASSWORD}\r\n"),
+            "",
+        );
+        let call = server.rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(call.data, json!({"action":"get_show","id":"A+B C"}));
+        let answer = json!({"action":"get_show","data":{"name":"Été"}});
+        call.reply.send(Some(answer.clone())).unwrap();
+        assert_eq!(response(socket, 200), answer);
+    }
+}
+#[test]
+fn rest_post_handles_fragmented_json_and_returns_no_content_for_commands() {
+    use std::io::Write;
+    let server = Server::with_rest(0, PASSWORD).unwrap();
+    let port = server.rest_port.unwrap();
+    let json = json!({"action":"index_select_slide","index":2,"password":PASSWORD}).to_string();
+    let headers = format!(
+        "Content-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n",
+        json.len()
+    );
+    let mut socket = http(port, "POST", "/", &headers, &json[..10]);
+    std::thread::sleep(Duration::from_millis(40));
+    socket.write_all(&json.as_bytes()[10..]).unwrap();
+    let call = server.rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(call.data, json!({"action":"index_select_slide","index":2}));
+    call.reply.send(None).unwrap();
+    response(socket, 204);
+    let socket = http(
+        port,
+        "GET",
+        "/?action=next_slide",
+        &format!("X-API-Key: {PASSWORD}\r\n"),
+        "",
+    );
+    let call = server.rx.recv_timeout(WAIT).unwrap();
+    call.reply
+        .send(Some(json!({"status":423,"error":"Output locked"})))
+        .unwrap();
+    assert_eq!(response(socket, 423)["status"], 423);
+}
+#[test]
+fn rest_refuses_ambiguous_framing_untrusted_origins_and_credentials_in_urls() {
+    let server = Server::with_rest(0, PASSWORD).unwrap();
+    let port = server.rest_port.unwrap();
+    let auth = format!("Authorization: Bearer {PASSWORD}\r\n");
+    for (status, method, target, extra) in [
+        (400, "POST", "/", "Transfer-Encoding: chunked\r\n"),
+        (
+            400,
+            "POST",
+            "/",
+            "Content-Length: 12\r\nContent-Length: 0\r\n",
+        ),
+        (400, "GET", "/?action=clear_all&action=get_shows", ""),
+        (
+            400,
+            "GET",
+            "/?action=get_shows&data=%7B%22action%22%3A%22clear_all%22%7D",
+            "",
+        ),
+        (403, "GET", "/?action=get_show", "Origin: null\r\n"),
+        (
+            403,
+            "GET",
+            "/?action=get_show",
+            "Sec-Fetch-Mode: same-origin\r\n",
+        ),
+        (404, "GET", "/index.html", ""),
+        (405, "OPTIONS", "/", ""),
+        (413, "POST", "/", "Content-Length: 9000\r\n"),
+        (415, "POST", "/", "Content-Type: text/plain\r\n"),
+    ] {
+        let socket = http(port, method, target, &format!("{auth}{extra}"), "");
+        assert_eq!(response(socket, status)["status"], status);
+    }
+    for key in ["", "X-API-Key: incorrect\r\n"] {
+        let socket = http(
+            port,
+            "GET",
+            &format!("/?action=clear_all&token={PASSWORD}"),
+            key,
+            "",
+        );
+        response(socket, 401);
+    }
+    assert!(server.rx.try_recv().is_err());
+}
+#[test]
+fn shared_rest_port_keeps_an_idle_websocket_connected() {
+    let server = Server::with_rest(0, PASSWORD).unwrap();
+    let mut req = format!("ws://127.0.0.1:{}/", server.port)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("X-API-Key", PASSWORD.parse().unwrap());
+    let (mut socket, _) = client(req, connection(&server)).unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    socket
+        .send(Message::text(r#"{"action":"get_state"}"#))
+        .unwrap();
+    let call = server.rx.recv_timeout(WAIT).unwrap();
+    call.reply
+        .send(Some(json!({"action":"get_state","data":true})))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<V>(&read(&mut socket)).unwrap()["data"],
+        true
+    );
+}

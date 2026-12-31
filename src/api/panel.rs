@@ -2,6 +2,7 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 enum Button {
     Start,
+    StartRest,
     Stop,
     Generate,
     Copy,
@@ -16,7 +17,7 @@ fn button(cx: &Context<Desk>, action: Button, label: &'static str) -> Stateful<D
         .cursor_pointer()
         .rounded_sm()
         .bg(rgb(match action {
-            Button::Start => 0x27604c,
+            Button::Start | Button::StartRest => 0x27604c,
             Button::Stop => 0x882c50,
             _ => 0x343c4e,
         }))
@@ -26,8 +27,8 @@ fn button(cx: &Context<Desk>, action: Button, label: &'static str) -> Stateful<D
             w.focus(&d.focus);
             d.api.notice.clear();
             match action {
-                Button::Start => {
-                    if let Err(e) = d.start_api(w, cx) {
+                Button::Start | Button::StartRest => {
+                    if let Err(e) = d.start_api(matches!(action, Button::StartRest), w, cx) {
                         d.api.notice = e.to_string()
                     }
                 }
@@ -97,9 +98,12 @@ impl Desk {
                         .child(format!("Authenticated clients • {} of 4", api.clients))
                         .child(button(cx, Button::Copy, "Copy password")),
                 );
+            if let Some(port) = server.rest_port {
+                panel = panel.child(format!("REST • http://127.0.0.1:{port}/"));
+            }
         } else {
             panel = panel
-                .child("WebSocket port")
+                .child("WebSocket port • optional REST uses the following port")
                 .child(Input::new(&api.port))
                 .child("Session password • 12 to 256 bytes, stored in memory only")
                 .child(Input::new(&api.password))
@@ -107,7 +111,8 @@ impl Desk {
                     wrap()
                         .child(button(cx, Button::Generate, "Generate password"))
                         .child(button(cx, Button::Copy, "Copy password"))
-                        .child(button(cx, Button::Start, "Start API")),
+                        .child(button(cx, Button::Start, "Start WebSockets"))
+                        .child(button(cx, Button::StartRest, "Start WebSockets + REST")),
                 );
         }
         if !api.notice.is_empty() {
@@ -115,6 +120,7 @@ impl Desk {
         }
         panel=panel.child(div().text_color(rgb(0xff54b0)).font_weight(FontWeight::BOLD).child("Client setup"))
             .child("Use Socket.IO 4 with WebSocket transport and a password in handshake auth. Send and receive the data event. Raw JSON WebSockets can use an Authorization bearer header.")
+            .child("REST accepts JSON POST requests and GET requests with action and data parameters. Use an Authorization bearer header or X-API-Key. Successful commands return HTTP 204.")
             .child("The API uses one-based command indices. Lookup results use zero-based slide positions. Successful commands are silent. Query get_state for feedback.")
             .child(r#"{"action":"index_select_slide","index":2}"#)
             .child(r#"{"action":"get_shows"}"#)

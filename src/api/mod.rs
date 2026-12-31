@@ -43,7 +43,7 @@ impl Panel {
     }
 }
 impl Desk {
-    fn start_api(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+    fn start_api(&mut self, rest: bool, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(self.api.server.is_none(), "API already running");
         let port = value(&self.api.port, cx).trim().parse::<u16>()?;
         ensure!(port >= 1024, "Use a port from 1024 to 65535");
@@ -53,7 +53,11 @@ impl Desk {
                 && !password.to_ascii_lowercase().starts_with("bearer "),
             "Use a password without spaces at the edges or a Bearer prefix"
         );
-        let server = Server::start(port, &password)?;
+        let server = if rest {
+            Server::with_rest(port, &password)?
+        } else {
+            Server::start(port, &password)?
+        };
         self.api.server = Some(server);
         self.api.notice = "Listening on this computer only".into();
         self.api.generation = self.api.generation.wrapping_add(1);
