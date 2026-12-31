@@ -8,10 +8,12 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub struct Panel {
     fill: Option<Rgba>,
-    stroke: Option<(f32, Rgba)>,
-    radius: f32,
+    pub(crate) stroke: Option<(f32, Rgba)>,
+    pub(crate) corners: [f32; 4],
+    art: Option<Arc<crate::shapes::Art>>,
+    pub(crate) inset: bool,
     pub(crate) opacity: f32,
-    shadow: Option<([f32; 4], Rgba)>,
+    pub(crate) shadow: Option<([f32; 4], Rgba)>,
     pub padding: [f32; 4],
 }
 fn amount(s: &str) -> Option<f32> {
@@ -109,6 +111,7 @@ impl Panel {
             "padding",
             "visibility",
             "display",
+            "clip-path",
         ]
         .iter()
         .any(|k| style.contains(k))
@@ -125,7 +128,12 @@ impl Panel {
             .or(widths.first().copied())
             .unwrap_or_default()
             .clamp(0., 200.);
-        let stroke = (w > 0. && !border.contains("none")).then(|| {
+        let stroke = (w > 0.
+            && !border
+                .split_whitespace()
+                .any(|k| matches!(k, "none" | "hidden"))
+            && !matches!(css(style, "border-style"), Some("none" | "hidden")))
+        .then(|| {
             (
                 w,
                 css(style, "border-color")
@@ -135,16 +143,46 @@ impl Panel {
             )
         });
         let min = bounds[2].min(bounds[3]);
-        let radius = css(style, "border-radius")
-            .and_then(|v| {
-                if v.ends_with('%') {
-                    ratio(v).map(|p| min * p)
-                } else {
-                    amount(v)
-                }
-            })
+        let radius = |v: &str| {
+            let r = if v.ends_with('%') {
+                ratio(v)? * min
+            } else {
+                amount(v)?
+            };
+            Some(r.clamp(0., min * 0.5))
+        };
+        let values = css(style, "border-radius")
             .unwrap_or_default()
-            .clamp(0., min * 0.5);
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .take(4)
+            .filter_map(radius)
+            .collect::<Vec<_>>();
+        let mut corners = match values.as_slice() {
+            [a] => [*a; 4],
+            [a, b] => [*a, *b, *a, *b],
+            [a, b, c] => [*a, *b, *c, *b],
+            [a, b, c, d] => [*a, *b, *c, *d],
+            _ => [0.; 4],
+        };
+        for (i, key) in [
+            "border-top-left-radius",
+            "border-top-right-radius",
+            "border-bottom-right-radius",
+            "border-bottom-left-radius",
+        ]
+        .iter()
+        .enumerate()
+        {
+            if let Some(r) = css(style, key).and_then(radius) {
+                corners[i] = r;
+            }
+        }
+        let art = crate::shapes::Art::read(style, bounds, corners, fill, stroke);
+        let inset =
+            css(style, "box-shadow").is_some_and(|s| s.split_whitespace().any(|v| v == "inset"));
         let opacity = if css(style, "visibility") == Some("hidden")
             || css(style, "display") == Some("none")
         {
@@ -199,29 +237,56 @@ impl Panel {
         Some(Arc::new(Self {
             fill,
             stroke,
-            radius,
+            corners,
+            art,
+            inset,
             opacity,
             shadow,
             padding,
         }))
     }
+    pub(crate) fn behind(&self, view: Div, rect: [f32; 4], scale: f32, opacity: f32) -> Div {
+        if !self.inset
+            && let Some(art) = &self.art
+            && art.shaped()
+            && let Some(shadow) = self.shadow
+        {
+            return art.shadow(view, rect, scale, shadow, self.opacity * opacity);
+        }
+        view
+    }
     pub fn draw(&self, mut panel: Div, scale: f32) -> Div {
-        if let Some(c) = self.fill {
-            panel = panel.bg(c);
+        if let Some(art) = &self.art {
+            panel = art.draw(panel, scale);
+        } else {
+            if let Some(c) = self.fill {
+                panel = panel.bg(c);
+            }
+            if let Some((width, c)) = self.stroke {
+                panel = panel.border(px(width * scale)).border_color(c);
+            }
         }
-        if let Some((width, c)) = self.stroke {
-            panel = panel.border(px(width * scale)).border_color(c);
-        }
-        if self.radius > 0. {
-            panel = panel.rounded(px(self.radius * scale));
-        }
-        if let Some(([x, y, blur, spread], c)) = self.shadow {
+        let [tl, tr, br, bl] = self.corners.map(|v| px(v * scale));
+        panel = panel
+            .rounded_tl(tl)
+            .rounded_tr(tr)
+            .rounded_br(br)
+            .rounded_bl(bl);
+        if let Some(([x, y, blur, spread], c)) = self.shadow
+            && !self.inset
+            && !self.art.as_ref().is_some_and(|a| a.shaped())
+        {
             panel = panel.shadow(vec![BoxShadow {
                 color: c.into(),
                 offset: point(px(x * scale), px(y * scale)),
                 blur_radius: px(blur * scale),
                 spread_radius: px(spread * scale),
             }]);
+        }
+        if let Some(shadow) = self.shadow
+            && self.inset
+        {
+            panel = crate::shapes::inset(panel, scale, self.corners, shadow, self.art.clone());
         }
         let [t, r, b, l] = self.padding.map(|v| px(v * scale));
         panel.opacity(self.opacity).pt(t).pr(r).pb(b).pl(l)
@@ -265,7 +330,7 @@ mod tests {
         assert!(paint("rgba(NaN,1,1,1)").is_none());
         let p=Panel::read("background-color:rgba(10, 20, 30, .8);padding:5px 12px 7px;box-shadow:3px -2px 4px rgba(0, 0, 0, 0.7);border:6px solid #fff;border-radius:50%;",[0.,0.,500.,200.]).unwrap();
         assert_eq!(p.padding, [5., 12., 7., 12.]);
-        assert_eq!(p.radius, 100.);
+        assert_eq!(p.corners, [100.; 4]);
         assert_eq!(p.shadow.unwrap().0, [3., -2., 4., 0.]);
         assert_eq!(p.stroke.unwrap().0, 6.);
         assert_eq!(p.fill.unwrap().a, 0.8);
