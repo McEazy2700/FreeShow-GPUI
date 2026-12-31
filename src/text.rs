@@ -9,7 +9,7 @@ mod pdf;
 #[path = "pptx/mod.rs"]
 mod pptx;
 
-fn group_name(code: &str) -> String {
+pub(crate) fn group_name(code: &str) -> String {
     let code = code.trim().trim_start_matches('[').trim_end_matches(']');
     let Some(first) = code.chars().next() else {
         return "Verse".into();

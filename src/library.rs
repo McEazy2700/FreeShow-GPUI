@@ -11,7 +11,7 @@ impl Player {
         self.0 = None;
         self.1.stop_all();
     }
-    pub fn play(&mut self, p: &Path) -> Result<()> {
+    pub fn play(&mut self, p: &Path, output: Option<freeshow_media::Endpoint>) -> Result<()> {
         ensure!(
             local_file(p)
                 && matches!(
@@ -20,7 +20,7 @@ impl Player {
                 ),
             "Select a supported audio file"
         );
-        self.0 = Some(freeshow_media::Player::open(p, false)?);
+        self.0 = Some(freeshow_media::Player::open_on(p, false, output)?);
         Ok(())
     }
 }

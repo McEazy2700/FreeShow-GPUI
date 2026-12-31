@@ -445,6 +445,12 @@ impl Desk {
                     .bg(crate::theme::chrome(LIGHT))
                     .child(tabs)
                     .child(button(cx, "add", "", AddLayout))
+                    .child(button(
+                        cx,
+                        "text",
+                        if width >= 600. { "Quick edit" } else { "" },
+                        Quick(quickedit::Action::Open(false)),
+                    ))
                     .child(
                         button(cx, "grid", mode.label(), ViewMode(mode.next()))
                             .border_l_1()
@@ -861,6 +867,7 @@ impl Desk {
         let main = col().size_full().bg(crate::theme::chrome(DARK));
         match self.page {
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
+            "Quick" => self.quick_panel(main, width, cx),
             "Organize" => self.organization_panel(main, cx),
             "Library" => self.catalog_panel(main, cx),
             "Edit" => self.edit_panel(main, width, cx),
@@ -874,6 +881,7 @@ impl Desk {
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
+            "Routing" => self.routing_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
             "Themes" => self.themes_panel(main, cx),
             "Language" => main.child(
@@ -1025,6 +1033,7 @@ impl Desk {
                 "Keyboard shortcuts",
                 Page("Shortcuts"),
             ))
+            .child(button(cx, "audio", "Audio outputs", Page("Routing")))
             .child(button(cx, "settings", "FreeShow API", Page("API")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(button(cx, "paint", "Themes", Page("Themes")))
@@ -1559,6 +1568,7 @@ impl Render for Desk {
                     vec![
                         ("New project", NewProject),
                         ("New show", New),
+                        ("New show from text…", Quick(quickedit::Action::Open(true))),
                         ("Import shows…", Open("Shows")),
                         ("Show library…", Page("Library")),
                         ("Organize shows and projects…", Page("Organize")),
@@ -1579,6 +1589,7 @@ impl Render for Desk {
                         ("Undo", Undo(false)),
                         ("Redo", Undo(true)),
                         ("Edit slide", Page("Edit")),
+                        ("Quick edit…", Quick(quickedit::Action::Open(false))),
                         ("Add slide", Add),
                         ("Copy slide", CopySlide),
                         ("Cut slide", CutSlide),

@@ -198,7 +198,7 @@ fn lines(s: &str, style: &str) -> V {
             .collect(),
     )
 }
-fn make_item(s: &str) -> V {
+pub(crate) fn make_item(s: &str) -> V {
     json!({"style":"top:88px;left:50px;height:904px;width:1820px;","align":"align-items:center;justify-content:center;text-align:center;","lines":lines(s,"font-size:92px;color:#ffffff;font-weight:bold;")})
 }
 impl Show {
@@ -450,6 +450,10 @@ impl Show {
     ) -> Result<()> {
         let text = &layer.text;
         let parent = string(&self.order()[c.index]["id"]).to_owned();
+        ensure!(
+            self.data["slides"][&c.id]["locked"] != true,
+            "This slide is locked"
+        );
         let g = &mut self.data["slides"][&parent];
         ensure!(g["locked"] != true, "This group is locked");
         if group != c.group {
@@ -458,14 +462,15 @@ impl Show {
         }
         let slide = &mut self.data["slides"][&c.id];
         slide["notes"] = json!(notes);
-        let slide_locked = slide["locked"] == true;
+        if slide["items"].is_null() {
+            slide["items"] = json!([]);
+        }
         let items = slide["items"].as_array_mut().context("Invalid items")?;
         if layer.item == items.len() {
             items.push(make_item(text));
         }
         let item = items.get_mut(layer.item).context("Missing text box")?;
         if item["type"] == "table" {
-            ensure!(!slide_locked, "This slide is locked");
             return Ok(());
         }
         ensure!(item["lines"].is_array(), "Select a text box");
@@ -663,6 +668,92 @@ fn atomic_write(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn child_lock_prevents_edits_without_partial_changes() {
+        let mut s = Show::new("Order", &[("A", "Parent"), ("B", "Child")]);
+        let parent = s.cues[0].id.to_string();
+        let child = s.cues[1].id.to_string();
+        s.data["slides"][&parent]["children"] = json!([child]);
+        s.data["slides"][&child]["locked"] = json!(true);
+        s.order().truncate(1);
+        s.compile().unwrap();
+        let before = s.export().unwrap();
+        let c = s.cues[1].clone();
+        let mut format = (*c.layers)[0].clone();
+        format.text = "Override".into();
+        assert!(s.edit(&c, &format, "Modified", "Private", false).is_err());
+        assert_eq!(s.export().unwrap(), before);
+    }
+
+    #[test]
+    fn itemless_slides_accept_their_first_text_box() {
+        let mut s = Show::new("Order", &[("Break", "")]);
+        let key = s.cues[0].id.to_string();
+        s.data["slides"][&key]
+            .as_object_mut()
+            .unwrap()
+            .remove("items");
+        s.compile().unwrap();
+        let cue = s.cues[0].clone();
+        let mut layer = Layer::blank(0);
+        layer.text = "Return at 12".into();
+        s.edit(&cue, &layer, "Break", "", false).unwrap();
+        s.compile().unwrap();
+        assert_eq!(s.cues[0].text, "Return at 12");
+    }
+
+    #[test]
+    fn damaged_show_fields_can_be_rejected_or_safely_edited() {
+        // Mutation corpus for the load -> compile -> edit -> reload path.
+        let mut s = Show::new("Service", &[("Intro", "Welcome 🌎"), ("Verse", "Next")]);
+        s.order()[0]["transition"] = json!({"type":"slide","duration":450});
+        let base = serde_json::to_value((&s.key, &s.data)).unwrap();
+        fn collect(v: &V, p: &str, paths: &mut Vec<String>) {
+            paths.push(p.into());
+            if let Some(children) = v.as_object() {
+                for (k, child) in children {
+                    collect(child, &format!("{p}/{k}"), paths);
+                }
+            }
+            if let Some(children) = v.as_array() {
+                for (i, child) in children.iter().enumerate() {
+                    collect(child, &format!("{p}/{i}"), paths);
+                }
+            }
+        }
+        let mut paths = vec![];
+        collect(&base, "", &mut paths);
+        for path in paths {
+            for invalid in [
+                V::Null,
+                json!({}),
+                json!([]),
+                json!(false),
+                json!(-1),
+                json!("坏"),
+                json!(1e200),
+            ] {
+                let mut corrupted = base.clone();
+                *corrupted.pointer_mut(&path).unwrap() = invalid;
+                let Ok(mut opened) = Show::parse(&corrupted.to_string()) else {
+                    continue;
+                };
+                for cue in opened.cues.clone() {
+                    let mut layer = cue
+                        .layers
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| Layer::blank(0));
+                    layer.text = "Edited α\n第二".into();
+                    if opened.edit(&cue, &layer, "Intro", "Note", true).is_ok() {
+                        opened.compile().unwrap();
+                        Show::parse(&String::from_utf8(opened.export().unwrap()).unwrap()).unwrap();
+                    }
+                }
+            }
+        }
+    }
+
     use super::*;
     #[test]
     fn partial_writes_do_not_replace_existing_session() {

@@ -8,7 +8,9 @@ use crate::{Cmd, Desk, Editor, Show, col, row, value};
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::input::Input;
-pub use notation::{Sheet, apply, parse, parse_line, reanchor, transpose_show};
+pub use notation::{
+    Sheet, apply, encode, parse, parse_line, reanchor, transpose_show, transpose_text,
+};
 pub use render::{Frame, Setting, Style, standard};
 
 #[derive(Clone, Debug)]

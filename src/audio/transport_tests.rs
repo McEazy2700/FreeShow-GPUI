@@ -3,6 +3,7 @@ use std::cell::Cell;
 
 struct Fake {
     state: Cell<Status>,
+    output: Option<Endpoint>,
     broken: Cell<bool>,
 }
 impl Fake {
@@ -14,7 +15,7 @@ impl Fake {
     }
 }
 impl Stream for Fake {
-    fn start(path: &Path, volume: u8) -> Result<Self> {
+    fn start(path: &Path, volume: u8, output: Option<Endpoint>) -> Result<Self> {
         ensure!(path != Path::new("missing.wav"), "Missing test file");
         Ok(Self {
             state: Cell::new(Status {
@@ -22,6 +23,7 @@ impl Stream for Fake {
                 duration_ms: 10_000,
                 ..Default::default()
             }),
+            output,
             broken: Cell::new(false),
         })
     }
@@ -53,7 +55,7 @@ fn list() -> Playlist {
     p
 }
 fn play(p: Playlist) -> Deck<Fake> {
-    Deck::play("example".into(), p, 0, 0, 42, None).unwrap()
+    Deck::play("example".into(), p, 0, 0, 42, None, None).unwrap()
 }
 fn active(d: &Deck<Fake>) -> &Fake {
     &d.main.as_ref().unwrap().stream
@@ -157,7 +159,7 @@ fn broken_files_do_not_spin_and_bad_decoder_errors_surface() {
     assert!(!d.notice.is_empty());
     p.looping = true;
     p.songs.fill("missing.wav".into());
-    assert!(Deck::<Fake>::play("broken".into(), p, 0, 0, 77, None).is_err());
+    assert!(Deck::<Fake>::play("broken".into(), p, 0, 0, 77, None, None).is_err());
     let mut d = play(list());
     active(&d).broken.set(true);
     assert!(d.tick(20, false).unwrap());
@@ -190,7 +192,7 @@ fn manual_replacement_preserves_the_old_voice_and_mute() {
     old.control(Control::Mute(true)).unwrap();
     let mut p = list();
     p.crossfade = 2.;
-    let mut next = Deck::play("second".into(), p, 2, 20, 41, Some(&mut old)).unwrap();
+    let mut next = Deck::play("second".into(), p, 2, 20, 41, None, Some(&mut old)).unwrap();
     assert!(active(&next).state.get().muted);
     assert_eq!(active(&next).state.get().volume, 0);
     assert_eq!(tail(&next).state.get().volume, 100);
@@ -198,4 +200,30 @@ fn manual_replacement_preserves_the_old_voice_and_mute() {
     next.tick(1020, false).unwrap();
     assert_eq!(tail(&next).state.get().volume, 50);
     assert_eq!(active(&next).state.get().volume, 50);
+}
+
+#[test]
+fn route_stays_with_each_deck_and_crossfades_do_not_leak_to_an_old_device() {
+    let a = Some(Endpoint::new("a".into(), "Main".into()).unwrap());
+    let b = Some(Endpoint::new("b".into(), "Monitor".into()).unwrap());
+    let mut first = Deck::<Fake>::play("A".into(), list(), 0, 0, 41, a.clone(), None).unwrap();
+    let other = Deck::<Fake>::play("B".into(), list(), 0, 0, 42, b.clone(), None).unwrap();
+    assert_eq!(active(&first).output, a);
+    assert_eq!(active(&other).output, b);
+    first.step(false).unwrap();
+    assert_eq!(active(&first).output, a);
+    let mut replacement = list();
+    replacement.crossfade = 2.;
+    let new = Deck::<Fake>::play(
+        "A".into(),
+        replacement,
+        0,
+        0,
+        43,
+        b.clone(),
+        Some(&mut first),
+    )
+    .unwrap();
+    assert_eq!(active(&new).output, b);
+    assert!(new.tail.is_none());
 }

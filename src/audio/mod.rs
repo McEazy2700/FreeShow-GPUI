@@ -380,7 +380,15 @@ impl Desk {
                     }
                 });
                 let slot = &mut self.player.1.decks[a.target];
-                let deck = Deck::play(a.key.clone(), list, first, a.now(), seed, slot.as_mut())?;
+                let deck = Deck::play(
+                    a.key.clone(),
+                    list,
+                    first,
+                    a.now(),
+                    seed,
+                    self.routing.deck(a.target)?,
+                    slot.as_mut(),
+                )?;
                 *slot = Some(deck);
             }
             Button::Deck(n, cmd) => {

@@ -14,9 +14,9 @@ pub fn video(path: &Path) -> bool {
 }
 pub struct Decoder(pub Player);
 impl Decoder {
-    pub fn start(path: &Path) -> Result<Self> {
+    pub fn start(path: &Path, output: Option<freeshow_media::Endpoint>) -> Result<Self> {
         ensure!(local_file(path) && video(path), "Select a local video file");
-        Ok(Self(Player::open(path, true)?))
+        Ok(Self(Player::open_on(path, true, output)?))
     }
     pub fn poll(&self) -> Result<Option<Arc<RenderImage>>> {
         let Some(frame) = self.0.poll()? else {

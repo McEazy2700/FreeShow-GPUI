@@ -3,16 +3,16 @@
 //! The supplied monotonic clock drives manual fades and startup watchdogs.
 use super::model::{Cue, Playlist};
 use anyhow::{Result, ensure};
-use freeshow_media::{Control, Player, Status};
+use freeshow_media::{Control, Endpoint, OutputUnavailable, Player, Status};
 use std::path::Path;
 
 pub(super) trait Stream: Sized {
-    fn start(path: &Path, level: u8) -> Result<Self>;
+    fn start(path: &Path, level: u8, output: Option<Endpoint>) -> Result<Self>;
     fn sample(&self) -> Result<Status>;
     fn command(&self, c: Control) -> Result<()>;
 }
 impl Stream for Player {
-    fn start(path: &Path, level: u8) -> Result<Self> {
+    fn start(path: &Path, level: u8, output: Option<Endpoint>) -> Result<Self> {
         ensure!(
             crate::show::local_file(path)
                 && matches!(
@@ -21,7 +21,7 @@ impl Stream for Player {
                 ),
             "Choose local audio"
         );
-        Player::open_audio(path, level)
+        Player::open_audio_on(path, level, output)
     }
     fn command(&self, c: Control) -> Result<()> {
         self.control(c)
@@ -106,14 +106,21 @@ struct Voice<T> {
     end: Option<u64>,
 }
 impl<T: Stream> Voice<T> {
-    fn start(list: &Playlist, i: usize, cross: u64, now: u64, muted: bool) -> Result<Self> {
+    fn start(
+        list: &Playlist,
+        i: usize,
+        cross: u64,
+        now: u64,
+        muted: bool,
+        output: Option<Endpoint>,
+    ) -> Result<Self> {
         let cue = list.gpui_cues[i].clone();
         let level = if cue.start_ms > 0 || muted {
             0
         } else {
             cue.gain(list.level(), 0, cue.end_ms, cross)
         };
-        let stream = T::start(&list.songs[i], level)?;
+        let stream = T::start(&list.songs[i], level, output)?;
         Ok(Self {
             stream,
             cross,
@@ -194,6 +201,7 @@ impl<T: Stream> Tail<T> {
 pub(super) struct Deck<T: Stream = Player> {
     pub id: String,
     pub list: Playlist,
+    output: Option<Endpoint>,
     order: Order,
     main: Option<Voice<T>>,
     tail: Option<Tail<T>>,
@@ -211,6 +219,7 @@ impl<T: Stream> Deck<T> {
         first: usize,
         now: u64,
         seed: u64,
+        output: Option<Endpoint>,
         previous: Option<&mut Self>,
     ) -> Result<Self> {
         list.prepare()?;
@@ -219,6 +228,7 @@ impl<T: Stream> Deck<T> {
         let mut s = Self {
             id,
             list,
+            output,
             order,
             main: None,
             tail: None,
@@ -232,7 +242,7 @@ impl<T: Stream> Deck<T> {
         // Open the replacement first so a missing file cannot silence a live deck.
         let span = if previous
             .as_ref()
-            .is_some_and(|d| !d.paused && d.main.is_some())
+            .is_some_and(|d| !d.paused && d.main.is_some() && d.output == s.output)
         {
             s.list.cross_ms()
         } else {
@@ -259,6 +269,7 @@ impl<T: Stream> Deck<T> {
                 cross,
                 self.clock,
                 self.muted,
+                self.output.clone(),
             ) {
                 Ok(voice) => {
                     if self.muted {
@@ -267,6 +278,7 @@ impl<T: Stream> Deck<T> {
                     self.main = Some(voice);
                     return Ok(());
                 }
+                Err(e) if e.is::<OutputUnavailable>() => return Err(e),
                 Err(e) => {
                     self.notice = format!("Skipped {} • {e}", self.list.title(self.index()));
                     if !self.order.step(&self.list, back) {
@@ -376,6 +388,9 @@ impl<T: Stream> Deck<T> {
                 }
                 done
             }
+            // A routing failure affects the entire playlist. Do not try all
+            // remaining files, or silently move to a different audio output.
+            Err(e) if e.is::<OutputUnavailable>() => return Err(e),
             Err(e) => {
                 self.failures += 1;
                 if !auto || self.failures >= self.list.songs.len().min(32) {

@@ -65,6 +65,9 @@ fn operator_windows() {
                         if (102..=109).contains(&step) && !desk.read(cx).organization_ready() {
                             return false;
                         }
+                        if (114..=120).contains(&step) && !desk.read(cx).quick_ready() {
+                            return false;
+                        }
                         if step == 18 && desk.read(cx).screen.motion.is_none() {
                             assert!(desk.read(cx).decoder.is_some(), "{}", desk.read(cx).status);
                             return false;
@@ -283,7 +286,8 @@ fn operator_windows() {
                                     d.handle(Undo(false), w, cx);
                                     assert_eq!(d.show().cues.len(), before);
                                 }
-                                113 => {
+                                113..=120 => d.exercise_quick_edit(step - 113, w, cx),
+                                121 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -293,7 +297,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 113 {
+                if step == 121 {
                     break;
                 }
                 if advance {

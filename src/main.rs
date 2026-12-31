@@ -28,9 +28,11 @@ mod panes;
 mod planning;
 mod position;
 mod project;
+mod quickedit;
 mod remote;
 mod reveal;
 mod rich;
+mod routing;
 mod screen;
 mod scripture;
 mod search;
@@ -199,6 +201,11 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                     return false;
                                 }
                             }
+                            if let Err(e) = d.check_quick_edit(cx) {
+                                d.status = e.to_string();
+                                cx.notify();
+                                return false;
+                            }
                             if let Err(e) = d.writer.flush() {
                                 d.status = format!("{e} • Export a project copy before exiting.");
                                 cx.notify();
@@ -285,6 +292,7 @@ enum Cmd {
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
+    Quick(quickedit::Action),
     Organize(organization::Action),
     Catalog(catalog::Action),
     OverlayTool(overlays::Action),
@@ -525,6 +533,7 @@ struct Desk {
     macros: macros::Deck,
     api: api::Panel,
     probe_frame: bool,
+    routing: routing::Panel,
     shortcuts: shortcuts::Preferences,
     obs: obs::Panel,
     audio: audio::Library,
@@ -559,6 +568,7 @@ struct Desk {
     drawing: drawing::Board,
     editor: Editor,
     finder: search::Finder,
+    quick: Option<quickedit::Draft>,
     organization: organization::State,
     catalog: catalog::Catalog,
     overlay: Field,
@@ -600,6 +610,7 @@ impl Desk {
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
             probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
+            routing: routing::Panel::new(),
             shortcuts: shortcuts::Preferences::new(w, cx),
             obs: obs::Panel::new(w, cx),
             audio: audio::Library::new(w, cx),
@@ -632,6 +643,7 @@ impl Desk {
             grid: UniformListScrollHandle::new(),
             finder: search::Finder::new(w, cx),
             code: field("", "QR text or link", 1, w, cx),
+            quick: None,
             organization: Default::default(),
             catalog: Default::default(),
             overlay: field("", "Message", 1, w, cx),
@@ -903,7 +915,10 @@ impl Desk {
                 self.screen.timer = None;
             }
             if let Some(p) = a.audio
-                && let Err(e) = self.player.play(&p)
+                && let Err(e) = self
+                    .routing
+                    .audio()
+                    .and_then(|route| self.player.play(&p, route))
             {
                 self.status = e.to_string();
             }
@@ -915,7 +930,7 @@ impl Desk {
                 self.stop_motion(cx);
                 if let Some(media) = linked {
                     let start = || -> Result<_> {
-                        let decoder = video::Decoder::start(&media.path)?;
+                        let decoder = video::Decoder::start(&media.path, self.routing.video()?)?;
                         decoder
                             .0
                             .control(freeshow_media::Control::Mute(media.muted))?;
@@ -1033,6 +1048,7 @@ impl Desk {
                     | Widget(_)
                     | RemoveWidget(_)
                     | AddBox
+                    | Quick(quickedit::Action::Open(_))
                     | Page(_)
                     | Plan(
                         planning::Action::NewTimer
@@ -1114,6 +1130,9 @@ impl Desk {
                 locale::select(&lang.0)?;
             }
             Page(p) => {
+                if p == "Routing" {
+                    self.scan_outputs(cx);
+                }
                 if p == "Organize" {
                     self.open_organization(w, cx);
                 }
@@ -1265,6 +1284,7 @@ impl Desk {
             Erase => self.clear_drawing(),
             Undo(redo) if self.page == "Draw" => self.undo_drawing(redo)?,
             Quit => {
+                self.check_quick_edit(cx)?;
                 self.writer.flush()?;
                 w.remove_window();
             }
@@ -1283,6 +1303,7 @@ impl Desk {
             ExportPacked => self.export_packed(cx)?,
             ExportLyrics => self.export_lyrics(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
+            Quick(action) => self.quick_action(action, w, cx)?,
             Organize(action) => self.organize(action, w, cx)?,
             Catalog(action) => self.catalog_action(action, w, cx)?,
             OverlayTool(action) => self.overlay_action(action, w, cx)?,
@@ -1305,7 +1326,10 @@ impl Desk {
                 }
                 self.stop_motion(cx);
                 if let Some(i) = i {
-                    self.decoder = Some(video::Decoder::start(&self.project().media[i])?);
+                    self.decoder = Some(video::Decoder::start(
+                        &self.project().media[i],
+                        self.routing.video()?,
+                    )?);
                     self.screen.hide_bg = false;
                 }
             }
@@ -1313,7 +1337,8 @@ impl Desk {
                 if !self.wait_for_video {
                     self.advance_on_end = false;
                 }
-                self.player.play(&self.selection.project.audio[i])?;
+                self.player
+                    .play(&self.selection.project.audio[i], self.routing.audio()?)?;
             }
             ToggleRemote => {
                 if self.remote.take().is_none() {
@@ -1493,6 +1518,10 @@ impl Desk {
                 };
                 let parent = string(&s.order()[c.index]["id"]).to_owned();
                 if !matches!(cmd, Layout(_) | AddLayout | Add | Group(_)) {
+                    ensure!(
+                        s.data["slides"][&c.id]["locked"] != true,
+                        "This slide is locked"
+                    );
                     ensure!(
                         s.data["slides"][parent]["locked"] != true,
                         "This group is locked"
