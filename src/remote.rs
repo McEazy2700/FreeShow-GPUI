@@ -35,7 +35,7 @@ impl Remote {
         }
         Self::bind(ip)
     }
-    fn bind(ip: IpAddr) -> std::io::Result<Self> {
+    pub(super) fn bind(ip: IpAddr) -> std::io::Result<Self> {
         let server = TcpListener::bind((ip, 0))?;
         let token = id();
         let url = format!("http://{}/{}", server.local_addr()?, token);
@@ -76,8 +76,20 @@ fn respond(
 ) -> std::io::Result<()> {
     client.set_read_timeout(Some(Duration::from_millis(600)))?;
     client.set_write_timeout(Some(Duration::from_millis(600)))?;
+    // Wait for a complete HTTP header even if TCP splits a request.
     let mut request = [0; 4096];
-    let size = client.read(&mut request)?;
+    let mut size = 0;
+    let deadline = std::time::Instant::now() + Duration::from_millis(600);
+    while !request[..size].windows(4).any(|part| part == b"\r\n\r\n") {
+        if size == request.len() || std::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        let n = client.read(&mut request[size..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        size += n;
+    }
     let first = std::str::from_utf8(&request[..size])
         .unwrap_or("")
         .lines()
@@ -91,12 +103,7 @@ fn respond(
         .trim_start_matches('/')
         .split('/');
     let mut status = "200 OK";
-    let mut mime = "application/json";
     let data = match (parts.next(), method, parts.next()) {
-        (Some(k), "GET", None) if k == key => {
-            mime = "text/html";
-            include_str!("remote.html").to_owned()
-        }
         (Some(k), "GET", Some("state")) if k == key => {
             snapshot.read().map(|s| s.clone()).unwrap_or_default()
         }
@@ -118,7 +125,7 @@ fn respond(
     };
     write!(
         client,
-        "HTTP/1.1 {status}\r\nContent-Type: {mime}; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",
         data.len()
     )
 }

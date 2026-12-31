@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod controller;
 mod library;
 #[cfg(test)]
 mod operator;
@@ -78,6 +79,24 @@ fn main() {
             .len(),
             12
         );
+        return;
+    }
+    if args.first().is_some_and(|p| p.as_os_str() == "--remote") {
+        Application::new().with_assets(Assets).run(|cx| {
+            gpui_component::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            controller::open(cx).expect("open remote controller");
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.spawn(async |cx| {
+                        let _ = cx.update(|cx| cx.quit());
+                    })
+                    .detach();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
         return;
     }
     launch(args, |_, _, _| {});
@@ -191,6 +210,7 @@ enum Cmd {
     StartTimer,
     ToggleRemote,
     CopyRemote,
+    OpenController,
     Planning,
     Search,
     Verse(usize),
@@ -838,6 +858,7 @@ impl Desk {
                     self.remote = Some(remote::Remote::start()?);
                 }
             }
+            OpenController => controller::open(cx)?,
             CopyRemote => {
                 if let Some(r) = &self.remote {
                     cx.write_to_clipboard(ClipboardItem::new_string(r.url.clone()));

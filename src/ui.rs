@@ -941,6 +941,7 @@ impl Desk {
                             },
                             ToggleRemote,
                         ))
+                        .child(button(cx, "display", "Connect to host", OpenController))
                         .child(button(cx, "stage", "Stage window", ToggleOutput(true)))
                         .child(button(cx, "draw", "Draw", Page("Draw")))
                         .child(button(cx, "refresh", "Loop slides", Loop))
@@ -949,7 +950,7 @@ impl Desk {
                 body = if let Some(r) = &self.remote {
                     body.child(
                         row()
-                            .child(button(cx, "", "Copy private link", CopyRemote).bg(rgb(LIGHT)))
+                            .child(button(cx, "", "Copy address", CopyRemote).bg(rgb(LIGHT)))
                             .child(r.url.clone()),
                     )
                 } else {
