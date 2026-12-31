@@ -1,8 +1,12 @@
 //! Translations from FreeShow's language files, keyed only by operator labels.
 //! No lookup is ever performed on editable show titles, slides or audience text.
+mod hints;
+#[cfg(test)]
+mod tests;
 use crate::{Assets, home, save};
 use anyhow::{Context, Result, ensure};
 use gpui::SharedString;
+pub(crate) use hints::watch;
 use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
 
 #[derive(Default)]
@@ -36,14 +40,20 @@ fn load(code: &str) -> Result<Catalog> {
         labels,
     })
 }
-pub fn select(code: &str) -> Result<()> {
+pub fn select(code: &str, w: &mut gpui::Window, cx: &mut gpui::App) -> Result<()> {
     let next = load(code)?;
     save(&home().join("language.txt"), code.as_bytes())?;
     CURRENT.set(next);
+    hints::refresh(w, cx);
     Ok(())
 }
 pub fn init() {
-    let code = std::fs::read_to_string(home().join("language.txt")).unwrap_or_default();
+    // A language code is a short, validated entry from names.json.
+    use std::io::Read;
+    let mut code = String::new();
+    if let Ok(file) = std::fs::File::open(home().join("language.txt")) {
+        let _ = file.take(64).read_to_string(&mut code);
+    }
     CURRENT.set(load(code.trim()).unwrap_or_else(|_| Catalog {
         code: "en".to_string(),
         ..Default::default()
@@ -53,26 +63,55 @@ pub fn selected(code: &str) -> bool {
     CURRENT.with_borrow(|c| c.code == code)
 }
 pub fn tr(label: &'static str) -> SharedString {
-    CURRENT
-        .with_borrow(|c| c.labels.get(label).cloned())
-        .unwrap_or_else(|| label.into())
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn every_pack_loads_and_falls_back() {
-        for (code, _) in choices() {
-            CURRENT.set(load(code).unwrap());
-            assert_eq!(
-                tr("Untranslated operator label"),
-                "Untranslated operator label"
-            );
-        }
-        assert!(load("../names").is_err());
-        CURRENT.set(load("es").unwrap());
-        assert_eq!(tr("Calendar"), "Calendario");
-        CURRENT.set(load("en").unwrap());
-        assert_eq!(tr("Calendar"), "Calendar");
+    if label.is_empty() {
+        return SharedString::new_static(label);
     }
+    CURRENT.with_borrow(|c| {
+        if !c.labels.is_empty()
+            && let Some(found) = c.labels.get(label)
+        {
+            return found.clone();
+        }
+        SharedString::new_static(label)
+    })
+}
+
+/// Preserve the distinction between a program label and data. Owned names,
+/// paths, status text and already localized captions must bypass lookup, even
+/// if their full value happens to match a built-in English label.
+pub(crate) trait ButtonLabel {
+    fn localized(self) -> SharedString;
+}
+
+impl ButtonLabel for &'static str {
+    fn localized(self) -> SharedString {
+        tr(self)
+    }
+}
+impl ButtonLabel for String {
+    fn localized(self) -> SharedString {
+        self.into()
+    }
+}
+impl ButtonLabel for SharedString {
+    fn localized(self) -> SharedString {
+        self
+    }
+}
+impl ButtonLabel for &SharedString {
+    fn localized(self) -> SharedString {
+        self.clone()
+    }
+}
+impl ButtonLabel for &String {
+    fn localized(self) -> SharedString {
+        self.clone().into()
+    }
+}
+
+/// In calendar controls "Show" is a verb, unlike the presentation menu.
+pub(crate) fn show_verb() -> SharedString {
+    CURRENT
+        .with_borrow(|c| c.labels.get("@show_verb").cloned())
+        .unwrap_or_else(|| "Show".into())
 }
