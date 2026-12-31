@@ -4,6 +4,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::{collections::HashMap, io::Read, path::Path};
 
+#[path = "pdf/mod.rs"]
+mod pdf;
 #[path = "pptx/mod.rs"]
 mod pptx;
 
@@ -63,6 +65,7 @@ pub fn read(path: &Path, limit_mb: u64) -> Result<String> {
 pub fn load(path: &Path) -> Result<Show> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     match ext(path).as_str() {
+        "pdf" => pdf::read(path),
         "pptx" | "ppsx" => pptx::read(path),
         "show" => Show::parse(&read(path, 64)?),
         "txt" => text_show(&name, &read(path, 4)?, false),
@@ -70,7 +73,7 @@ pub fn load(path: &Path) -> Result<Show> {
         "cho" | "chordpro" | "chopro" | "crd" | "pro" => chordpro(&name, &read(path, 4)?),
         "png" | "jpg" | "jpeg" | "webp" | "gif" => Show::load(path),
         _ => anyhow::bail!(
-            "Select a .show, PowerPoint, text, OpenSong, OpenLyrics, ChordPro or image file"
+            "Select a .show, PDF, PowerPoint, text, OpenSong, OpenLyrics, ChordPro or image file"
         ),
     }
 }
