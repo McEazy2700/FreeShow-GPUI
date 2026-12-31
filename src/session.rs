@@ -1,6 +1,6 @@
 //! Serialize off the presentation thread. Keep at most one pending snapshot.
 //! A single writer guarantees that a stale snapshot cannot win a save race.
-use crate::show::{Project, save};
+use crate::show::{Project, save_json};
 use std::{
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
@@ -31,9 +31,7 @@ impl Writer {
                 let Some(p) = q.pending.take() else { return };
                 q.writing = true;
                 drop(q);
-                let result = serde_json::to_vec(&p)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|bytes| save(&path, &bytes));
+                let result = save_json(&path, &p);
                 let mut q = lock.lock().unwrap();
                 q.writing = false;
                 q.error = result.err().map(|e| format!("Autosave failed • {e}"));

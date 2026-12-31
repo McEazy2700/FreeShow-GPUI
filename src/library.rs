@@ -236,8 +236,8 @@ impl Export {
                 return Ok(format!("Saved {} with {count} media files", path.display()));
             }
             Self::Exchange(p) => save(path, &p.interchange()?)?,
-            Self::Native(p) => save(path, &serde_json::to_vec(&p)?)?,
-            Self::Show(s) => save(path, &s.export()?)?,
+            Self::Native(p) => save_json(path, p)?,
+            Self::Show(s) => save_json(path, &(&s.key, &s.data))?,
         }
         Ok(format!("Saved {}", path.display()))
     }

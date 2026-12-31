@@ -264,6 +264,9 @@ impl Show {
             .context("Missing active layout")?;
         let mut cues: Vec<Arc<Cue>> = Vec::with_capacity(order.len());
         let mut seen = std::collections::HashMap::<&str, usize>::new();
+        // Only a bare reference to a childless slide is context independent.
+        // Inherited media still comes from the *current* position in the service.
+        let mut simple = std::collections::HashMap::<&str, usize>::new();
         let mut groups = vec![];
         for field in ["media", "meta", "timestamps"] {
             ensure!(
@@ -275,7 +278,31 @@ impl Show {
         let mut motion = None;
         for (index, entry) in order.iter().enumerate() {
             let key = entry["id"].as_str().context("Invalid slide reference")?;
+            let bare = entry.as_object().is_some_and(|o| o.len() == 1);
+            if bare && let Some(&from) = simple.get(key) {
+                ensure!(cues.len() < 20000, "Too many slide references");
+                let source = &cues[from];
+                cues.push(Arc::new(Cue {
+                    index,
+                    image: image.clone(),
+                    motion: motion.clone(),
+                    id: source.id.clone(),
+                    group: source.group.clone(),
+                    accent: source.accent,
+                    text: source.text.clone(),
+                    notes: source.notes.clone(),
+                    layers: source.layers.clone(),
+                    bg: source.bg.clone(),
+                    child: false,
+                    disabled: false,
+                    delay: 0,
+                }));
+                continue;
+            }
             let parent = &data["slides"][key];
+            if bare && array(&parent["children"]).is_empty() {
+                simple.insert(key, cues.len());
+            }
             let raw = string(&parent["group"]);
             let group = if raw.is_empty() || raw == "." {
                 string(&parent["globalGroup"])
@@ -343,7 +370,7 @@ impl Show {
                     )
                 };
                 let disabled = opts["disabled"] == true || entry["disabled"] == true;
-                let prior = (image.clone(), motion.clone());
+                let prior = disabled.then(|| (image.clone(), motion.clone()));
                 let mut transient = false;
                 if let Some(key) = opts["background"].as_str() {
                     let media = &data["media"][key];
@@ -385,7 +412,7 @@ impl Show {
                     disabled,
                     delay: opts["nextTimer"].as_u64().unwrap_or(0),
                 }));
-                if disabled {
+                if let Some(prior) = prior {
                     (image, motion) = prior;
                 } else if transient {
                     image = None;
@@ -586,8 +613,18 @@ impl Project {
         }
     }
     pub fn read(path: &Path) -> Result<Self> {
-        let mut p: Self =
-            serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        let mut file = std::fs::File::open(path)?;
+        // Slice deserialization avoids a Read call for every input byte. Keep a
+        // streaming path for large sessions so the input buffer stays bounded.
+        let len = file.metadata()?.len();
+        let mut p: Self = if len <= 16 * 1024 * 1024 {
+            use std::io::Read;
+            let mut bytes = Vec::with_capacity(len as usize);
+            file.read_to_end(&mut bytes)?;
+            serde_json::from_slice(&bytes)?
+        } else {
+            serde_json::from_reader(std::io::BufReader::with_capacity(65536, file))?
+        };
         ensure!(!p.shows.is_empty(), "Empty project");
         p.media.retain(|p| local_file(p));
         p.audio.retain(|p| local_file(p));
@@ -600,10 +637,22 @@ impl Project {
 }
 pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
+    atomic_write(path, |f| Ok(f.write_all(bytes)?))
+}
+pub fn save_json(path: &Path, data: &impl Serialize) -> Result<()> {
+    use std::io::{BufWriter, Write};
+    atomic_write(path, |f| {
+        let mut writer = BufWriter::with_capacity(65536, f);
+        serde_json::to_writer(&mut writer, data)?;
+        writer.flush()?;
+        Ok(())
+    })
+}
+fn atomic_write(path: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
     let dir = path.parent().context("Missing destination")?;
     std::fs::create_dir_all(dir)?;
     let mut f = tempfile::NamedTempFile::new_in(dir)?;
-    f.write_all(bytes)?;
+    write(f.as_file_mut())?;
     f.as_file().sync_all()?;
     f.persist(path)?;
     Ok(())
@@ -612,6 +661,52 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_writes_do_not_replace_existing_session() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("service.fsproject");
+        let p = Project::example();
+        save_json(&path, &p).unwrap();
+        assert!(
+            atomic_write(&path, |file| {
+                file.write_all(b"{")?;
+                anyhow::bail!("injected failure")
+            })
+            .is_err()
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            serde_json::to_vec(&p).unwrap()
+        );
+        assert_eq!(Project::read(&path).unwrap().shows[1].cues.len(), 12);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+    #[test]
+    fn repeated_plain_cues_inherit_the_correct_media_and_options() {
+        let mut doc = Show::new("Order", &[("Intro", "First"), ("Section", "Middle")]);
+        let a = doc.order()[0].clone();
+        let b = doc.order()[1].clone();
+        let mut muted = a.clone();
+        muted["disabled"] = json!(true);
+        muted["nextTimer"] = json!(4);
+        let mut bg = b.clone();
+        bg["background"] = json!("bg");
+        doc.data["media"]["bg"] = json!({"path":"new.jpg"});
+        let mut clear = b.clone();
+        clear["actions"] = json!({"clearBackground":true});
+        *doc.order() = vec![a.clone(), bg, muted, a.clone(), clear, a];
+        doc.compile().unwrap();
+        assert!(doc.cues[0].image.is_none());
+        assert_eq!(doc.cues[3].image.as_deref(), Some(Path::new("new.jpg")));
+        assert!(doc.cues[5].image.is_none());
+        assert!(doc.cues[2].disabled);
+        assert!(!doc.cues[3].disabled);
+        assert_eq!(doc.cues[2].delay, 4);
+        assert_eq!(doc.cues[3].delay, 0);
+        assert_eq!(doc.cues[3].index, 3);
+        assert!(Arc::ptr_eq(&doc.cues[0].layers, &doc.cues[5].layers));
+    }
     #[test]
     fn imports_freeshow_layout() {
         let data = json!(["id",{"name":"Import","settings":{"activeLayout":"second"},

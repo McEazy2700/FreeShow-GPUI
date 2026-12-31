@@ -90,8 +90,29 @@ def fixture():
         "dynamic":[item("{show_name}\nPAGE {slide_number} OF {layout_slides}\n{meta_speaker?PENDING}",size=104)],
         "reveal":[item("OUTLINE",box=(30,100,1860,220)),
                   dict(item("MORNING\nEVENING",box=(30,350,1860,620)),lineReveal=True)],
+        "schedule":[dict(type="table",style="left:160px;top:240px;width:1600px;height:600px;font-size:90px;color:#ffffff;",
+                         table=dict(headers=True,borderColor="#569acc",borderWidth=5,rows=[
+                             dict(cells=[dict(text="TOPIC"),dict(text="ROOM")]),
+                             dict(cells=[dict(text="ART"),dict(text="WEST")])]))],
+        "deferred":[item("START",box=(70,120,1780,300)),
+                    dict(item("FINALE",box=(70,610,1780,280)),actions=dict(showTimer=3,transition={"type":"none"}))],
         "lines":[item("FIRST\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nLAST",size=154)],
     }
+
+def check_table(path,expected,check):
+    from io import BytesIO
+    img=Image.open(path).convert("L")
+    for index,word in enumerate(expected):
+        # Check the words by row and column so a transposed table fails.
+        left=160+800*(index%2)
+        top=240+300*(index//2)
+        bounds=((left+30)*img.width//1920,(top+30)*img.height//1080,
+                (left+770)*img.width//1920,(top+270)*img.height//1080)
+        data=BytesIO()
+        img.crop(bounds).point(lambda p:0 if p>175 else 255).save(data,format="PNG")
+        result=subprocess.run(["tesseract","stdin","stdout","--psm","7"],input=data.getvalue(),capture_output=True,check=True)
+        text=result.stdout.decode().strip().upper()
+        check(word==text,f"Cell {index+1} expected {word}, saw {text}")
 
 def run(binary,private):
     tests=fixture()
@@ -122,6 +143,7 @@ def run(binary,private):
         send("Home")
         send("Control_L+o")
         audience=wait_for(lambda:window("FreeShow • Output"))
+        time.sleep(.8)
         send("Control_L+Shift_L+o")
         stage=wait_for(lambda:window("FreeShow • Stage"))
         time.sleep(1)
@@ -188,19 +210,36 @@ def run(binary,private):
                     prev=after_change(audience,"reveal-"+step,previous)
                     previous=prev
                 check(grab(audience,"reveal-final").tobytes()==previous.tobytes(),"Unstable line reveal")
+            if name=="deferred":
+                # Compare only this text box, which starts hidden at take time.
+                area=(0,int(img.height*.55),img.width,img.height)
+                check(max(img.crop(area).getextrema()[0])<80,"Deferred text appeared too early")
+                previous=after_change(audience,"deferred-ready",img,area)
             if name=="reading":
                 rows=sum(any(min(img.getpixel((u,v)))>155 for u in range(0,img.width,2)) for v in range(img.height))
                 check(rows>55,"Reading shrank to an illegible single line")
             if name=="wide":
                 bright=[i%img.width for i,p in enumerate(pixels) if min(p)>180]
                 check(bool(bright) and min(bright)>28 and max(bright)<img.width-28, "Wide glyphs hit the text-box edge")
+        def drawer_open(shot):
+            r,g,b=shot.getpixel((int(shot.width*.68),shot.height-150))
+            return abs(r-47)+abs(g-53)+abs(b-66)<6
+        def found():
+            shot=grab(desk,"search")
+            if not drawer_open(shot):
+                return False
+            def result_at(offset):
+                return any(r>190 and g<50 and 80<b<180
+                           for x in range(34) for y in range(30)
+                           for r,g,b in [shot.getpixel((x,shot.height-130+offset+y))])
+            return result_at(0) and not result_at(30)
         send("Control_L+f")
+        wait_for(lambda:drawer_open(grab(desk,"search-open")))
         for key in "checks":
             send(key)
-        time.sleep(.55)
-        grab(desk,"search")
+        wait_for(found)
         send("Return")
-        time.sleep(.55)
+        wait_for(lambda:not drawer_open(grab(desk,"search-selected")))
         check(grab(audience,"search-held").tobytes()==previous.tobytes(),"Searching took the selection live")
         send("Return")
         wait_for(lambda:grab(audience,"search-taken").tobytes()==intro.tobytes())
@@ -214,12 +253,16 @@ def run(binary,private):
             process.terminate()
             process.wait(timeout=8)
     expected_pages={
+        "schedule":["TOPIC","ROOM","ART","WEST"],"deferred":["START"],"deferred-ready":["START","FINALE"],
         "panel":["SPEAKER"],"dynamic":["VISUAL","CHECKS","PAGE","PENDING"],
         "reveal":["OUTLINE"],"reveal-first":["OUTLINE","MORNING"],
         "reveal-both":["MORNING","EVENING"],"reveal-back":["MORNING"],
         "reveal-again":["MORNING","EVENING"],
         "intro":["CONFERENCE","WELCOME"],"reading":["FINISH"],"lines":["FIRST","LAST"],"lower":["JORDAN","SPEAKER"],"mixed":["ALPHA","BETA"]}
     for name,expected in expected_pages.items():
+        if name=="schedule":
+            check_table(OUT/"schedule.png",expected,check)
+            continue
         if name=="panel":
             # Tesseract treats the outlined lower third as a graphic. Read the
             # interior separately while checking its geometry in the pixel test.
