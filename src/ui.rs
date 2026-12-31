@@ -1,0 +1,873 @@
+use super::*;
+
+const PANEL: u32 = 0x242832;
+const LIGHT: u32 = 0x2f3542;
+const DARK: u32 = 0x191923;
+const TEXT: u32 = 0xf0f0ff;
+const PINK: u32 = 0xf0008c;
+const MUTED: u32 = 0xbcbccc;
+const RED: u32 = 0x752737;
+const PALETTE: [u32; 7] = [
+    0xffffff, 0xffcf51, 0xff426d, 0x9e7bff, 0x63bbff, 0x4de6b3, 0x090918,
+];
+
+fn icon(name: &str, n: f32, c: u32) -> Svg {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(n))
+        .flex_none()
+        .text_color(rgb(c))
+}
+fn button(
+    cx: &Context<Desk>,
+    symbol: &str,
+    label: impl Into<SharedString>,
+    cmd: Cmd,
+) -> Stateful<Div> {
+    let label = label.into();
+    let key = SharedString::from(format!("{cmd:?}-{label}-{symbol}"));
+    row()
+        .id(key)
+        .justify_center()
+        .h(px(30.))
+        .px_2()
+        .gap_2()
+        .cursor_pointer()
+        .flex_none()
+        .hover(|s| s.bg(rgba(0xffffff18)))
+        .active(|s| s.bg(rgba(0xffffff28)))
+        .when(!symbol.is_empty(), |d| d.child(icon(symbol, 16., PINK)))
+        .when(!label.is_empty(), |d| {
+            d.child(div().min_w_0().truncate().child(label))
+        })
+        .on_click(cx.listener(move |d, _, w, cx| d.handle(cmd.clone(), w, cx)))
+}
+fn title(text: &str) -> Div {
+    div()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(0xff54b0))
+        .py_1()
+        .child(text.to_owned())
+}
+fn bar() -> Div {
+    row().bg(rgb(DARK)).flex_none().justify_between()
+}
+fn spacer() -> Div {
+    div().flex_1()
+}
+fn input(f: &Field) -> Input {
+    Input::new(f)
+}
+
+impl Desk {
+    fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let k = e.keystroke.key.as_str();
+        let cmd = if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
+            match k {
+                "n" => New,
+                "o" => ToggleOutput(false),
+                "i" => Open("Shows"),
+                "s" if self.page == "Edit" => Apply,
+                "s" => Save(true),
+                "z" => Undo(false),
+                "y" => Undo(true),
+                "d" => Duplicate,
+                _ => return,
+            }
+        } else if k == "escape" {
+            if !self.menu.is_empty() {
+                Dismiss
+            } else if !self.drawer.is_empty() {
+                Drawer(self.drawer)
+            } else if self.page != "Show" {
+                Page("Show")
+            } else {
+                Clear("All")
+            }
+        } else if !self.focus.is_focused(w) {
+            return;
+        } else {
+            match k {
+                "f11" => Fullscreen,
+                "f5" => ToggleOutput(false),
+                "f1" => Clear("All"),
+                "right" | "space" | "pagedown" => Move(1),
+                "left" | "pageup" => Move(-1),
+                "home" => Move(-99),
+                "end" => Move(99),
+                "b" => Clear("Text"),
+                "l" => Lock,
+                "up" => Move(-(self.project().cols as i32)),
+                "down" => Move(self.project().cols as i32),
+                "enter" => Take(self.selection.cue),
+                _ => return,
+            }
+        };
+        self.handle(cmd, w, cx)
+    }
+    fn top(&self, side: f32, cx: &Context<Self>) -> Div {
+        let mut top = row()
+            .h(px(54.))
+            .bg(rgb(LIGHT))
+            .flex_none()
+            .child(
+                row()
+                    .w(px(side))
+                    .justify_center()
+                    .text_size(px(28.))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .text_color(rgb(PINK))
+                    .child("FreeShow"),
+            )
+            .child(spacer());
+        for (name, svg) in [("Show", "show"), ("Edit", "edit"), ("Stage", "stage")] {
+            let on = self.page == name;
+            top = top.child(
+                button(cx, "", "", Page(name))
+                    .h_full()
+                    .px_4()
+                    .when(on, |d| d.bg(rgb(DARK)))
+                    .child(icon(svg, 25., if on { TEXT } else { PINK }))
+                    .child(name),
+            );
+        }
+        top.child(spacer()).child(
+            row()
+                .w(px(side))
+                .justify_end()
+                .child(button(cx, "", "", Page("Draw")).h_full().py_3().child(icon(
+                    "draw",
+                    25.,
+                    if self.page == "Draw" { TEXT } else { PINK },
+                )))
+                .child(
+                    button(cx, "", "", Page("Settings"))
+                        .h_full()
+                        .py_3()
+                        .child(icon(
+                            "settings",
+                            24.,
+                            if self.page == "Settings" { TEXT } else { PINK },
+                        )),
+                )
+                .child(
+                    button(cx, "", "", ToggleOutput(false))
+                        .py_3()
+                        .h_full()
+                        .px_4()
+                        .border_b_2()
+                        .border_color(rgb(PINK))
+                        .when(self.outputs[0].is_some(), |d| d.bg(rgb(RED)))
+                        .child(icon("outputs", 25., TEXT)),
+                ),
+        )
+    }
+    fn left(&self, side: f32, cx: &Context<Self>) -> Div {
+        let p = self.project();
+        let pane = col()
+            .w(px(side))
+            .h_full()
+            .bg(rgb(LIGHT))
+            .overflow_hidden()
+            .flex_none();
+        let mut list = col().id("order").flex_1().overflow_y_scroll();
+        if self.page == "Edit" {
+            for (i, c) in self.show().cues.iter().enumerate() {
+                list = list.child(
+                    button(cx, "", format!("{}   {}", i + 1, c.group), Take(i))
+                        .w_full()
+                        .justify_start()
+                        .text_color(rgb(c.accent))
+                        .when(i == self.selection.cue, |v| v.bg(rgb(DARK))),
+                );
+            }
+            return pane
+                .child(
+                    bar()
+                        .child(button(cx, "back", "Show", Page("Show")))
+                        .child(button(cx, "add", "Slide", Add)),
+                )
+                .child(list)
+                .child(
+                    bar()
+                        .child(button(cx, "up", "", Shift(-1)))
+                        .child(button(cx, "down", "", Shift(1)))
+                        .child(button(cx, "duplicate", "", Duplicate))
+                        .child(button(cx, "delete", "", Delete)),
+                );
+        }
+        for (i, s) in p.shows.iter().enumerate() {
+            let active = self.selection.show == i;
+            list = list.child(
+                button(
+                    cx,
+                    if s.cues.len() > 3 { "music" } else { "project" },
+                    s.name().to_owned(),
+                    Select(i),
+                )
+                .w_full()
+                .h(px(36.))
+                .gap_3()
+                .justify_start()
+                .border_1()
+                .border_color(rgb(if active { PINK } else { LIGHT }))
+                .when(active, |x| x.bg(rgb(DARK)))
+                .when(
+                    self.screen
+                        .position
+                        .as_ref()
+                        .is_some_and(|(key, _)| *key == s.key),
+                    |x| x.child(spacer()).child(icon("show", 14., TEXT)),
+                ),
+            );
+        }
+        pane.child(
+            bar()
+                .child(button(cx, "folder", "", Open("Project")))
+                .child(
+                    button(cx, "", p.name.clone(), Drawer("Calendar"))
+                        .flex_1()
+                        .min_w_0()
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(button(cx, "add", "", New)),
+        )
+        .child(list)
+        .child(
+            bar()
+                .child(button(cx, "up", "", Sort(-1)))
+                .child(button(cx, "down", "", Sort(1)))
+                .child(button(cx, "import", "", Open("Shows")))
+                .child(button(cx, "delete", "", Remove)),
+        )
+    }
+    fn grid(&self, width: f32, cx: &Context<Self>) -> Div {
+        let cols = self.project().cols;
+        let cw = ((width - 8.) / cols as f32).floor();
+        let tw = cw - 10.;
+        let list = uniform_list(
+            "slides",
+            self.show().cues.len().div_ceil(cols),
+            cx.processor(move |d, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|r| {
+                        let mut line = row().pl(px(4.)).h(px(tw * 9. / 16. + 36.));
+                        for n in r * cols..((r + 1) * cols).min(d.show().cues.len()) {
+                            let cue = &d.show().cues[n];
+                            let active = d
+                                .screen
+                                .position
+                                .as_ref()
+                                .is_some_and(|(k, i)| k == &d.show().key && *i == n);
+                            let caption = row()
+                                .w(px(tw))
+                                .h(px(24.))
+                                .bg(rgb(0x161620))
+                                .border_b_2()
+                                .border_color(rgb(cue.accent))
+                                .text_color(rgb(cue.accent))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::BOLD)
+                                .px_1()
+                                .child((n + 1).to_string())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_center()
+                                        .truncate()
+                                        .child(cue.group.clone()),
+                                )
+                                .when(cue.delay > 0, |x| x.child(icon("timer", 13., TEXT)));
+                            line = line.child(
+                                col()
+                                    .id(("slide", n))
+                                    .w(px(cw))
+                                    .p(px(3.))
+                                    .border_2()
+                                    .border_color(rgb(if active { PINK } else { DARK }))
+                                    .cursor_pointer()
+                                    .hover(|b| b.bg(rgb(LIGHT)))
+                                    .when(cue.disabled, |v| v.opacity(0.4))
+                                    .child(slide(Some(cue), tw, false, false))
+                                    .child(caption)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |d, e: &MouseDownEvent, w, cx| {
+                                            if e.click_count == 2 || e.modifiers.shift {
+                                                d.selection.cue = n;
+                                                d.handle(Page("Edit"), w, cx)
+                                            } else {
+                                                d.handle(Take(n), w, cx)
+                                            }
+                                        }),
+                                    ),
+                            );
+                        }
+                        line
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.grid.clone())
+        .size_full();
+        let mut tabs = row().id("layouts").min_w_0().flex_1().overflow_x_scroll();
+        for (key, l) in self.show().data["layouts"].as_object().unwrap() {
+            tabs = tabs.child(
+                button(cx, "", string(&l["name"]).to_owned(), Layout(key.clone()))
+                    .px_3()
+                    .when(key == self.show().layout(), |b| b.bg(rgb(DARK))),
+            );
+        }
+        col()
+            .size_full()
+            .bg(rgb(DARK))
+            .child(div().pt_1().flex_1().min_h_0().child(list))
+            .child(
+                row()
+                    .h(px(36.))
+                    .flex_none()
+                    .bg(rgb(LIGHT))
+                    .child(tabs)
+                    .child(button(cx, "add", "", AddLayout))
+                    .child(
+                        button(cx, "grid", "", Zoom(4 - cols as i32))
+                            .border_l_1()
+                            .border_color(rgb(DARK)),
+                    )
+                    .child(button(cx, "remove", "", Zoom(1)))
+                    .child(button(cx, "add", "", Zoom(-1)))
+                    .child(
+                        div()
+                            .px_2()
+                            .text_color(rgb(MUTED))
+                            .child(format!("{}%", 100 / cols)),
+                    ),
+            )
+    }
+    fn right(&self, side: f32, cx: &Context<Self>) -> Div {
+        let s = self.show();
+        let mut nav = row().justify_around();
+        for (i, c, on) in [
+            ("previousFull", Move(-99), false),
+            ("previous", Move(-1), false),
+            (
+                if self.locked { "locked" } else { "unlocked" },
+                Lock,
+                self.locked,
+            ),
+            ("refresh", Loop, self.cycle),
+            ("next", Move(1), false),
+            ("nextFull", Move(99), false),
+        ] {
+            nav = nav.child(button(cx, i, "", c).when(on, |d| d.bg(rgb(DARK))));
+        }
+        let mut clear = bar();
+        for (i, t) in [
+            ("image", "Media"),
+            ("text", "Text"),
+            ("overlays", "Overlays"),
+            ("audio", "Audio"),
+            ("timer", "Timer"),
+        ] {
+            clear = clear.child(button(cx, i, "", Clear(t)).flex_1().when(
+                (t == "Text" && self.screen.hide_text) || (t == "Media" && self.screen.hide_bg),
+                |v| v.bg(rgb(RED)),
+            ));
+        }
+        let mut right = col()
+            .w(px(side))
+            .h_full()
+            .flex_none()
+            .bg(rgb(LIGHT))
+            .child(self.screen.frame(side))
+            .child(nav)
+            .child(
+                button(cx, "", "×   Clear all", Clear("All"))
+                    .bg(rgb(RED))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(clear)
+            .child(
+                row()
+                    .h(px(38.))
+                    .flex_none()
+                    .justify_between()
+                    .px_2()
+                    .text_color(rgb(MUTED))
+                    .child(div().flex_1().truncate().child(s.name().to_owned()))
+                    .child(format!("{}/{}", self.selection.cue + 1, s.cues.len())),
+            );
+        if self.page == "Edit" {
+            let e = &self.editor;
+            return right.child(
+                col()
+                    .id("format")
+                    .overflow_y_scroll()
+                    .p_3()
+                    .gap_2()
+                    .child(title("Text"))
+                    .child(
+                        row()
+                            .child(button(cx, "bold", "", Format("bold")))
+                            .child(button(cx, "italic", "", Format("italic")))
+                            .child(button(cx, "remove", "", Format("-")))
+                            .child(format!("{}", e.style.size))
+                            .child(button(cx, "add", "", Format("+"))),
+                    )
+                    .child(
+                        row().children(
+                            [
+                                ("alignLeft", "left"),
+                                ("alignCenter", "center"),
+                                ("alignRight", "right"),
+                            ]
+                            .map(|(i, f)| {
+                                button(cx, i, "", Format(f))
+                                    .when(e.style.align == f, |b| b.bg(rgb(DARK)))
+                            }),
+                        ),
+                    )
+                    .child(row().gap_1().children(
+                        PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.))),
+                    ))
+                    .child(title("Auto-advance (seconds)"))
+                    .child(input(&e.seconds))
+                    .child(title("Author"))
+                    .child(input(&e.author))
+                    .child(button(cx, "media", "Background", Drawer("Media"))),
+            );
+        }
+        let mut tabs = row().bg(rgb(PANEL)).flex_wrap().flex_none();
+        for (i, t) in [
+            ("groups", "Groups"),
+            ("layout", "Layout"),
+            ("media", "Media"),
+            ("meta", "Metadata"),
+            ("notes", "Notes"),
+        ] {
+            tabs = tabs.child(
+                button(cx, i, t, Tool(t))
+                    .h(px(27.))
+                    .px_1()
+                    .text_size(px(12.))
+                    .w(relative(if t == "Notes" { 1. } else { 0.5 }))
+                    .when(t == self.tool, |v| v.bg(rgb(DARK))),
+            );
+        }
+        right = right.child(tabs);
+        let mut content = col().id("tools").overflow_y_scroll().flex_1().p_2();
+        match self.tool {
+            "Groups" => {
+                let mut current = col().flex_1().gap_1().text_center().child(title("Current"));
+                let mut global = col().flex_1().gap_1().text_center().child(title("Global"));
+                let mut seen = std::collections::HashSet::new();
+                for (n, c) in s.cues.iter().enumerate() {
+                    if !c.child && seen.insert(&c.id) {
+                        current = current.child(
+                            button(cx, "", c.group.clone(), Take(n))
+                                .bg(rgb(DARK))
+                                .h(px(25.))
+                                .text_color(rgb(c.accent))
+                                .border_b_1()
+                                .border_color(rgb(c.accent)),
+                        );
+                    }
+                }
+                for (g, c) in GROUPS {
+                    global = global.child(
+                        button(cx, "", g, Group(g.into()))
+                            .bg(rgb(DARK))
+                            .h(px(25.))
+                            .text_color(rgb(c))
+                            .border_b_1()
+                            .border_color(rgb(c)),
+                    );
+                }
+                content = content.child(
+                    row()
+                        .items_start()
+                        .gap_3()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(current)
+                        .child(global),
+                );
+            }
+            "Notes" => {
+                content = content
+                    .child(title("Speaker notes"))
+                    .child(self.cue().notes.clone())
+                    .child(button(cx, "edit", "Edit", Page("Edit")))
+            }
+            "Media" => {
+                content = content
+                    .child(button(cx, "image", "Select background", Drawer("Media")))
+                    .child(button(cx, "close", "Remove image", Image(None)))
+            }
+            "Metadata" => {
+                if let Some(meta) = s.data["meta"].as_object() {
+                    for (k, v) in meta {
+                        content = content.child(title(k)).child(string(v).to_owned());
+                    }
+                }
+                content = content.child(button(cx, "edit", "Edit details", Page("Edit")));
+            }
+            _ => {
+                content = content.child(title("Repeat group")).child(
+                    row()
+                        .child(button(cx, "up", "", Shift(-1)))
+                        .child(button(cx, "down", "", Shift(1)))
+                        .child(button(cx, "delete", "", Delete)),
+                );
+                for c in s.cues.iter().filter(|c| !c.child) {
+                    content = content
+                        .child(button(cx, "add", c.group.clone(), Repeat(c.index)).justify_start());
+                }
+            }
+        }
+        right.child(content)
+    }
+    fn center(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        let main = col().size_full().bg(rgb(DARK));
+        match self.page{
+            "Edit"=>{
+                let e=&self.editor;
+                let mut preview=e.style.clone();preview.text=value(&e.body,cx);
+                main.child(col().id("editor").size_full().overflow_y_scroll().p_4().gap_2()
+                    .child(row().gap_2().child(div().flex_1().child(input(&e.title))).child(div().w(relative(0.32)).child(input(&e.group))))
+                    .child(row().justify_center().child(slide(Some(&preview),(width-38.).min(480.),false,false)))
+                    .child(title("Slide text")).child(input(&e.body).h(px(114.))).child(title("Speaker notes")).child(input(&e.notes).h(px(67.))))
+                    .child(bar().bg(rgb(PANEL)).p_1().child(button(cx,"undo","Undo",Undo(false))).child(button(cx,"duplicate","Duplicate",Duplicate))
+                    .child(spacer()).child(button(cx,"save","Apply changes",Apply).bg(rgb(LIGHT))))
+            }
+            "Stage"=>main.items_center().justify_center().gap_3().child(self.screen.stage(width.min((height-86.)*16./9.))).child(button(cx,"stage",if self.outputs[1].is_some(){"Close stage window"}else{"Open stage window"},ToggleOutput(true)).bg(rgb(LIGHT))),
+            "Draw"=>{
+                let cw=width.min((height-60.).max(80.)*16./9.);
+                let bounds=std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+                let start=bounds.clone();let mov=bounds.clone();
+                let area=self.screen.frame(cw).id("draw").cursor_crosshair()
+                    .child(canvas(move|b,_,_|bounds.set(b),|_,_,_,_|{}).absolute().size_full())
+                    .on_mouse_down(MouseButton::Left,cx.listener(move|d,ev:&MouseDownEvent,_,cx|d.stroke(ev.position,start.get(),true,cx)))
+                    .on_mouse_move(cx.listener(move|d,ev:&MouseMoveEvent,_,cx|if ev.pressed_button==Some(MouseButton::Left){d.stroke(ev.position,mov.get(),false,cx)}));
+                main.items_center().justify_center().gap_2().child(area).child(row().gap_2().children(PALETTE.map(|c|button(cx,"","",Pen(c)).size(px(24.)).bg(rgb(c)).when(c==self.pen,|b|b.border_2().border_color(rgb(PINK))))).child(button(cx,"delete","Clear drawing",Erase)))
+            }
+            "Settings"=>main.p_6().gap_2().child(title("Output display")).children(cx.displays().into_iter().enumerate().map(|(i,d)|{
+                let b=d.bounds();button(cx,"display",format!("Display {}    {} × {}",i+1,f32::from(b.size.width),f32::from(b.size.height)),Display(i)).justify_start().when(i==self.display,|v|v.bg(rgb(LIGHT)))
+            })).child("Reopen the output to use a different display. Double-click the output or press F11 to toggle full screen.").child(title("Project")).child(button(cx,"folder","Open project",Open("Project"))).child(button(cx,"save","Save project as…",Save(true))).child(button(cx,"back","Return to show",Page("Show"))),
+            "Help"=>main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Left / Right    Previous / next slide     •     Space    Advance").child("Home / End    First / last slide     •     B    Toggle text").child("Ctrl+O    Output window     •     L    Lock     •     F1    Clear all").child("Ctrl+I    Import     •     Ctrl+N    New show     •     Ctrl+S    Save").child("Ctrl+Z / Ctrl+Y    Undo / redo     •     F11    Full screen").child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").child(button(cx,"back","Back",Page("Show"))),
+            _=>self.grid(width,cx),
+        }
+    }
+    fn stroke(
+        &mut self,
+        pos: Point<Pixels>,
+        b: Bounds<Pixels>,
+        start: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.locked || !b.contains(&pos) {
+            return;
+        }
+        if start {
+            self.screen.strokes.push((self.pen, vec![]));
+        }
+        if let Some((_, points)) = self.screen.strokes.last_mut() {
+            let p = pos - b.origin;
+            points.push((p.x / b.size.width, p.y / b.size.height));
+            self.sync(cx);
+        }
+    }
+    fn tray(&self, cx: &Context<Self>) -> Div {
+        let p = self.project();
+        let mut body = col()
+            .id("drawer-body")
+            .overflow_y_scroll()
+            .flex_1()
+            .p_2()
+            .gap_2();
+        let mut bar = bar()
+            .justify_start()
+            .px_2()
+            .gap_1()
+            .h(px(40.))
+            .font_weight(FontWeight::BOLD);
+        for (i, t) in [
+            ("shows", "Shows"),
+            ("media", "Media"),
+            ("audio", "Audio"),
+            ("overlays", "Overlays"),
+            ("templates", "Templates"),
+            ("scripture", "Scripture"),
+            ("calendar", "Calendar"),
+            ("functions", "Functions"),
+        ] {
+            bar = bar.child(
+                button(cx, i, t, Drawer(t))
+                    .h_full()
+                    .when(t == self.drawer, |v| v.bg(rgb(LIGHT))),
+            );
+        }
+        bar = bar.child(spacer());
+        if !self.drawer.is_empty() {
+            bar = bar.child(button(cx, "close", "", Drawer(self.drawer)));
+        }
+        let mut controls = row().flex_none().gap_2().bg(rgb(LIGHT)).px_2().h(px(42.));
+        match self.drawer {
+            "Shows" | "Scripture" => {
+                controls = controls
+                    .child(button(
+                        cx,
+                        "import",
+                        if self.drawer == "Scripture" {
+                            "Import Bible XML"
+                        } else {
+                            "Import shows"
+                        },
+                        Open(self.drawer),
+                    ))
+                    .child(div().w(px(245.)).child(input(&self.query)))
+                    .child(button(cx, "search", "Search", Search));
+                if self.drawer == "Shows" {
+                    controls = controls.child(button(cx, "add", "New show", New));
+                    body = body.child(
+                        row().flex_wrap().gap_2().children(
+                            p.shows
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, s)| s.name().to_lowercase().contains(&self.filter))
+                                .map(|(i, s)| {
+                                    button(cx, "show", s.name().to_owned(), Select(i)).bg(rgb(DARK))
+                                }),
+                        ),
+                    );
+                } else {
+                    for &i in &self.results {
+                        let (r, t) = &self.bible[i];
+                        body = body.child(
+                            button(cx, "add", format!("{r}     {t}"), Verse(i)).justify_start(),
+                        );
+                    }
+                }
+            }
+            "Media" => {
+                controls = controls
+                    .child(button(cx, "import", "Add images", Open("Media")))
+                    .child(button(cx, "close", "Remove background", Image(None)))
+                    .child("Click an image to set the slide background.");
+                body = body.child(row().gap_2().flex_wrap().children(
+                    p.media.iter().enumerate().map(|(i, path)| {
+                        button(cx, "", "", Image(Some(i))).h(px(88.)).child(
+                            img(path.clone())
+                                .w(px(150.))
+                                .h(px(84.))
+                                .object_fit(ObjectFit::Cover),
+                        )
+                    }),
+                ));
+            }
+            "Audio" => {
+                controls = controls
+                    .child(button(cx, "import", "Add audio", Open("Audio")))
+                    .child(button(cx, "stop", "Stop", Clear("Audio")));
+                for (i, path) in p.audio.iter().enumerate() {
+                    body = body.child(
+                        button(
+                            cx,
+                            "play",
+                            path.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_string(),
+                            Audio(i),
+                        )
+                        .justify_start(),
+                    );
+                }
+            }
+            "Overlays" => {
+                controls = controls
+                    .child(div().w(px(360.)).child(input(&self.overlay)))
+                    .child(button(cx, "add", "Add message", AddOverlay))
+                    .child(button(cx, "close", "Clear", Clear("Overlays")));
+                body =
+                    body.child(row().gap_2().flex_wrap().children(
+                        p.overlays.iter().enumerate().map(|(i, t)| {
+                            button(cx, "overlays", t.clone(), Overlay(i)).bg(rgb(DARK))
+                        }),
+                    ));
+            }
+            "Templates" => {
+                controls = controls.child("Apply a background to the current show");
+                body = body.child(
+                    row().gap_2().flex_wrap().children(
+                        [
+                            ("Night", "night"),
+                            ("Black", "#000000"),
+                            ("Violet", "#402852"),
+                            ("Indigo", "#1e2650"),
+                            ("Pine", "#184643"),
+                            ("Wine", "#622441"),
+                        ]
+                        .map(|(n, b)| {
+                            button(cx, "", n, Template(b))
+                                .w(px(125.))
+                                .h(px(75.))
+                                .bg(rgb(color(b, 0x111728)))
+                        }),
+                    ),
+                );
+            }
+            "Calendar" => {
+                controls = controls
+                    .child("Project")
+                    .child(div().w(px(220.)).child(input(&self.project_title)))
+                    .child("Date")
+                    .child(div().w(px(160.)).child(input(&self.date)))
+                    .child(button(cx, "save", "Save event", Planning));
+                body = body.child(input(&self.agenda).h(px(75.)));
+            }
+            "Functions" => {
+                controls = controls
+                    .child(icon("timer", 20., PINK))
+                    .child("Countdown")
+                    .child(div().w(px(70.)).child(input(&self.minutes)))
+                    .child("minutes")
+                    .child(button(cx, "play", "Start", StartTimer))
+                    .child(button(cx, "stop", "Stop", Clear("Timer")));
+                body = body.child(
+                    row()
+                        .child(button(cx, "stage", "Stage window", ToggleOutput(true)))
+                        .child(button(cx, "draw", "Draw", Page("Draw")))
+                        .child(button(cx, "refresh", "Loop slides", Loop))
+                        .child(button(cx, "settings", "Settings", Page("Settings"))),
+                );
+            }
+            _ => {}
+        }
+        col()
+            .flex_none()
+            .bg(rgb(PANEL))
+            .child(bar)
+            .when(!self.drawer.is_empty(), |x| {
+                x.h(px(212.)).child(controls).child(body)
+            })
+    }
+}
+impl Render for Desk {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = w.viewport_size();
+        let width = f32::from(view.width);
+        let side = (width * 0.193).clamp(200., 310.).floor();
+        let height = f32::from(view.height) - if self.drawer.is_empty() { 120. } else { 292. };
+        let mut head = row()
+            .h(px(26.))
+            .flex_none()
+            .text_size(px(12.))
+            .bg(rgb(DARK));
+        for t in ["File", "Edit", "View", "Help"] {
+            head = head.child(
+                button(cx, "", t, if t == "Help" { Page("Help") } else { Menu(t) })
+                    .h_full()
+                    .when(self.menu == t, |b| b.bg(rgb(LIGHT))),
+            );
+        }
+        if !self.status.is_empty() {
+            head = head.child(
+                button(cx, "", self.status.clone(), Dismiss)
+                    .h_full()
+                    .min_w_0()
+                    .flex_1()
+                    .text_color(rgb(0xffdc96)),
+            );
+        }
+        let mut root = col()
+            .relative()
+            .font_family(if cfg!(windows) {
+                "Segoe UI"
+            } else {
+                "DejaVu Sans"
+            })
+            .size_full()
+            .track_focus(&self.focus)
+            .text_size(px(if width < 1100. { 12. } else { 13. }))
+            .line_height(px(18.))
+            .text_color(rgb(TEXT))
+            .bg(rgb(PANEL))
+            .on_key_down(cx.listener(Self::keys))
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
+                s.import(paths.paths().to_vec(), "Shows", w, cx)
+            }))
+            .child(head)
+            .child(self.top(side, cx))
+            .child(
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.left(side, cx))
+                    .child(div().flex_1().h_full().min_w_0().child(self.center(
+                        width - 2. * side,
+                        height,
+                        cx,
+                    )))
+                    .child(self.right(side, cx)),
+            )
+            .child(self.tray(cx));
+        if !self.menu.is_empty() {
+            let (x, items) = match self.menu {
+                "File" => (
+                    0.,
+                    vec![
+                        ("New show", New),
+                        ("Import shows…", Open("Shows")),
+                        ("Export show…", Save(false)),
+                        ("Open project…", Open("Project")),
+                        ("Save project as…", Save(true)),
+                        ("Quit", Quit),
+                    ],
+                ),
+                "Edit" => (
+                    42.,
+                    vec![
+                        ("Undo", Undo(false)),
+                        ("Redo", Undo(true)),
+                        ("Edit slide", Page("Edit")),
+                        ("Add slide", Add),
+                        ("Duplicate slide", Duplicate),
+                        ("Remove from layout", Delete),
+                    ],
+                ),
+                _ => (
+                    85.,
+                    vec![
+                        ("Output", ToggleOutput(false)),
+                        ("Stage", ToggleOutput(true)),
+                        ("Full screen", Fullscreen),
+                        ("Settings", Page("Settings")),
+                    ],
+                ),
+            };
+            root = root
+                .child(div().absolute().inset_0().occlude().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| s.handle(Dismiss, w, cx)),
+                ))
+                .child(
+                    col()
+                        .absolute()
+                        .top(px(26.))
+                        .left(px(x))
+                        .w(px(185.))
+                        .bg(rgb(LIGHT))
+                        .shadow_lg()
+                        .occlude()
+                        .children(
+                            items
+                                .into_iter()
+                                .map(|(t, c)| button(cx, "", t, c).justify_start()),
+                        ),
+                );
+        }
+        root
+    }
+}
