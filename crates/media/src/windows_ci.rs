@@ -176,9 +176,24 @@ fn winrt_motion() -> Result<()> {
     probe.seek(167, Phase::Early)?;
     // Reproduce the operator's private cue workflow. Require the actual
     // image to change in both directions, with no Play call in between.
-    for _ in 0..3 {
+    for pair in 0..3 {
+        // Force the intermittent paused transport path on every runner. The
+        // decoder, SeekCompleted event, position and D3D readback stay real.
+        let lost = pair == 1;
+        probe
+            .backend
+            .events
+            .suppress_frame_events
+            .store(lost, Ordering::Release);
+        let started = Instant::now();
         probe.seek(1000, Phase::Late)?;
         probe.seek(167, Phase::Early)?;
+        if lost {
+            ensure!(
+                started.elapsed() >= Duration::from_millis(200),
+                "Missing-event test did not exercise both held-frame probes"
+            );
+        }
     }
     probe.backend.control(Control::Pause(false))?;
     probe.status.paused = false;

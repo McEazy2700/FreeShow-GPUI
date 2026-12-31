@@ -125,6 +125,8 @@ impl Drop for Watch {
 #[derive(Default)]
 struct Events {
     frame: AtomicBool,
+    #[cfg(test)]
+    suppress_frame_events: AtomicBool,
     seek_complete: AtomicBool,
     failed: AtomicBool,
     ended: AtomicBool,
@@ -186,6 +188,10 @@ impl Backend {
             let flag = events.clone();
             player.VideoFrameAvailable(&TypedEventHandler::<MediaPlayer, IInspectable>::new(
                 move |_, _| {
+                    #[cfg(test)]
+                    if flag.suppress_frame_events.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
                     flag.frame.store(true, Ordering::Release);
                     Ok(())
                 },
