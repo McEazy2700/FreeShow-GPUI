@@ -320,6 +320,8 @@ impl Desk {
                         )
                         .child(button(cx, "›", Action::Month(1)))
                         .child(button(cx, "Today", Action::Today))
+                        .child(button(cx, "Import .ics", Action::ImportCalendar))
+                        .child(button(cx, "Export .ics", Action::ExportCalendar))
                         .child(space())
                         .child(button(cx, "+  Event", Action::NewEvent).bg(rgb(FOCUS))),
                 )
@@ -454,7 +456,11 @@ impl Desk {
                     row()
                         .flex_wrap()
                         .gap_2()
-                        .child(action_name(&e.action))
+                        .child(if let Some(s) = &e.source {
+                            format!("iCalendar • {}", s.zone_name())
+                        } else {
+                            action_name(&e.action).to_owned()
+                        })
                         .child(e.frequency.name())
                         .child(space())
                         .child(button(
@@ -489,81 +495,90 @@ impl Desk {
                     .gap_2()
                     .child(field("Name", &f.name))
                     .child(field("Location", &f.location)),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .child(field("Start date", &f.start))
-                    .child(field("End date", &f.end)),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .child(checkbox(cx, "All day", e.all_day, Action::AllDay))
-                    .when(!e.all_day, |d| {
-                        d.child(field("From", &f.from_time))
-                            .child(field("To", &f.to_time))
-                    }),
-            )
-            .child(
+            );
+        if let Some(source) = &e.source {
+            form=form.child(caption(&format!("iCalendar • {} • {}",source.zone_name(),e.frequency.name())))
+                .child(format!("{} – {}",e.from,e.to))
+                .child(div().text_color(rgb(MUTED)).child("Update dates and repeat rules in the original calendar, then reimport it. Imported events cannot run actions."));
+        } else {
+            form = form
+                .child(
+                    row()
+                        .gap_2()
+                        .child(field("Start date", &f.start))
+                        .child(field("End date", &f.end)),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .child(checkbox(cx, "All day", e.all_day, Action::AllDay))
+                        .when(!e.all_day, |d| {
+                            d.child(field("From", &f.from_time))
+                                .child(field("To", &f.to_time))
+                        }),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(caption("Repeat"))
+                        .child(button(
+                            cx,
+                            &format!("{}   ›", e.frequency.name()),
+                            Action::Repeat,
+                        )),
+                );
+            if e.frequency != Frequency::Once {
+                form=form.child(row().gap_2().child(field("Every",&f.interval))
+                .child(field("Occurrences",&f.count)).child(field("Through",&f.until)))
+                .child(div().text_color(rgb(MUTED)).child("Edit and delete apply to the whole series. Leave both limits blank to repeat indefinitely."));
+            }
+            form = form.child(
                 row()
                     .gap_2()
                     .flex_wrap()
-                    .child(caption("Repeat"))
+                    .child(caption("At start"))
                     .child(button(
                         cx,
-                        &format!("{}   ›", e.frequency.name()),
-                        Action::Repeat,
+                        &format!("{}   ›", action_name(&e.action)),
+                        Action::ChangeAction,
                     )),
             );
-        if e.frequency != Frequency::Once {
-            form=form.child(row().gap_2().child(field("Every",&f.interval))
-                .child(field("Occurrences",&f.count)).child(field("Through",&f.until)))
-                .child(div().text_color(rgb(MUTED)).child("Edit and delete apply to the whole series. Leave both limits blank to repeat indefinitely."));
-        }
-        form = form.child(
-            row()
-                .gap_2()
-                .flex_wrap()
-                .child(caption("At start"))
-                .child(button(
-                    cx,
-                    &format!("{}   ›", action_name(&e.action)),
-                    Action::ChangeAction,
-                )),
-        );
-        form = match &e.action {
-            Trigger::Show(key) => form.child(row().gap_1().flex_wrap().children(
-                self.project().shows.iter().map(|show| {
-                    button(
-                        cx,
-                        show.name(),
-                        Action::SetAction(Trigger::Show(show.key.clone())),
-                    )
-                    .max_w(px(210.))
-                    .when(show.key == *key, |d| d.bg(rgb(FOCUS)))
-                }),
-            )),
-            Trigger::Timer(key) => {
-                form.when(p.library.timers.is_empty(), |d| {
-                    d.child("Save a timer in Timers first.")
-                })
-                .child(row().gap_1().flex_wrap().children(
-                    p.library.timers.iter().map(|timer| {
+            form = match &e.action {
+                Trigger::Show(key) => form.child(row().gap_1().flex_wrap().children(
+                    self.project().shows.iter().map(|show| {
                         button(
                             cx,
-                            &timer.name,
-                            Action::SetAction(Trigger::Timer(timer.id.clone())),
+                            show.name(),
+                            Action::SetAction(Trigger::Show(show.key.clone())),
                         )
                         .max_w(px(210.))
-                        .when(timer.id == *key, |d| d.bg(rgb(FOCUS)))
+                        .when(show.key == *key, |d| d.bg(rgb(FOCUS)))
                     }),
-                ))
+                )),
+                Trigger::Timer(key) => form
+                    .when(p.library.timers.is_empty(), |d| {
+                        d.child("Save a timer in Timers first.")
+                    })
+                    .child(
+                        row()
+                            .gap_1()
+                            .flex_wrap()
+                            .children(p.library.timers.iter().map(|timer| {
+                                button(
+                                    cx,
+                                    &timer.name,
+                                    Action::SetAction(Trigger::Timer(timer.id.clone())),
+                                )
+                                .max_w(px(210.))
+                                .when(timer.id == *key, |d| d.bg(rgb(FOCUS)))
+                            })),
+                    ),
+                _ => form,
+            };
+            if e.action != Trigger::Notice {
+                form=form.child(div().text_color(rgb(0xffce56)).child("This action changes live output. It runs only while the app is open, unlocked and outside Edit."));
             }
-            _ => form,
-        };
-        if e.action != Trigger::Notice {
-            form=form.child(div().text_color(rgb(0xffce56)).child("This action changes live output. It runs only while the app is open, unlocked and outside Edit."));
         }
         form = form
             .child(row().gap_2().child(caption("Color")).children(

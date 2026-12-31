@@ -1,5 +1,6 @@
 //! Native timers and event scheduling. Definitions are global to this user,
 //! while running counters, selected output and the current edit are per session.
+mod ical;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,8 @@ pub enum Action {
     Day(NaiveDate),
     Today,
     NewEvent,
+    ImportCalendar,
+    ExportCalendar,
     EditEvent(String),
     CancelEvent,
     SaveEvent,
@@ -149,6 +152,11 @@ impl EventForm {
         e.name = value(&self.name, cx).trim().to_owned();
         e.location = value(&self.location, cx);
         e.notes = value(&self.notes, cx);
+        if e.source.is_some() {
+            e.action = Trigger::Notice;
+            e.valid()?;
+            return Ok(e);
+        }
         let start = date(&value(&self.start, cx))?;
         let end = date(&value(&self.end, cx))?;
         e.from = if e.all_day {
@@ -546,7 +554,7 @@ impl Desk {
         let tick = p.tick();
         let active = self.screen.named_timer.as_ref().map(|t| t.id.as_str());
         let affects_output = match &action {
-            Show(_) | ResetAll | PauseAll => true,
+            ImportCalendar | Show(_) | ResetAll | PauseAll => true,
             Toggle(id) | Reset(id) | ConfirmTimer(id) => {
                 active == Some(id) || self.designer.uses_timer(Some(id))
             }
@@ -565,6 +573,11 @@ impl Desk {
         ensure!(!self.locked || !affects_output, "Unlock output first");
         let confirming = p.confirmation.take();
         match action {
+            ImportCalendar => {
+                self.import_calendar(cx);
+                return Ok(());
+            }
+            ExportCalendar => return self.export_calendar(cx),
             NewTimer | EditTimer(_) => {
                 let t = if let EditTimer(ref k) = action {
                     p.spec(k).cloned().context("Timer unavailable")?
@@ -696,6 +709,7 @@ impl Desk {
                         count: None,
                         until: None,
                         action: Trigger::Notice,
+                        source: None,
                     }
                 };
                 p.event_form = Some(EventForm::new(event, w, cx));

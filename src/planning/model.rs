@@ -255,7 +255,7 @@ pub enum Trigger {
     Clear,
 }
 
-mod iso {
+pub(super) mod iso {
     use super::Wall;
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn serialize<S: Serializer>(v: &Wall, s: S) -> Result<S::Ok, S::Error> {
@@ -283,9 +283,18 @@ pub struct Event {
     pub count: Option<u32>,
     pub until: Option<String>,
     pub action: Trigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<std::sync::Arc<super::ical::Series>>,
 }
 impl Event {
     pub fn valid(&self) -> Result<()> {
+        if let Some(source) = &self.source {
+            ensure!(
+                self.action == Trigger::Notice,
+                "Imported events cannot run actions"
+            );
+            source.validate()?;
+        }
         ensure!(!self.name.trim().is_empty(), "Give the event a name");
         ensure!(self.to >= self.from, "End must follow the start");
         ensure!(
@@ -359,11 +368,17 @@ impl Event {
         count / self.interval.max(1)
     }
     pub fn next(&self, from: Wall) -> Option<Wall> {
+        if let Some(s) = &self.source {
+            return s.nearest(from, true);
+        }
         let i = self.bucket(from);
         let t = self.at(i)?;
         if t >= from { Some(t) } else { self.at(i + 1) }
     }
     pub fn last_before(&self, wall: Wall) -> Option<Wall> {
+        if let Some(s) = &self.source {
+            return s.nearest(wall, false);
+        }
         let cap = self
             .until
             .as_ref()
@@ -382,9 +397,20 @@ impl Event {
         self.at(i.checked_sub(1)?)
     }
     pub fn overlaps(&self, day: NaiveDate) -> Option<Wall> {
+        if self.frequency == Frequency::Once
+            && self
+                .source
+                .as_ref()
+                .is_none_or(|s| s.extra.is_empty() && s.excluded.is_empty())
+        {
+            return (self.from.date() <= day
+                && self.to.date() >= day
+                && (self.from.date() == day || self.to > day.and_hms_opt(0, 0, 0)?))
+            .then_some(self.from);
+        }
         let last = self.last_before(day.and_hms_opt(23, 59, 59)?)?;
         let end = last.checked_add_signed(self.to - self.from)?;
-        (end.date() >= day).then_some(last)
+        (last.date() == day || end > day.and_hms_opt(0, 0, 0)?).then_some(last)
     }
 }
 
@@ -474,6 +500,9 @@ impl Scheduler {
             );
         let mut result = vec![];
         for e in events {
+            if e.source.is_some() {
+                continue;
+            }
             if let Some(at) = e.next(from)
                 && at <= wall
                 && !self.played.get(&e.id).is_some_and(|seen| *seen >= at)

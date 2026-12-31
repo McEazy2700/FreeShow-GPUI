@@ -25,6 +25,7 @@ fn event(from: Wall, frequency: Frequency) -> Event {
         count: None,
         until: None,
         action: Trigger::Notice,
+        source: None,
     }
 }
 
