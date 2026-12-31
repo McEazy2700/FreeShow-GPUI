@@ -114,6 +114,19 @@ impl Desk {
                     self.page = "Show";
                 }
                 Ok(Loaded::Show(mut s)) => {
+                    if s.data["origin"] == "propresenter" {
+                        let issues = s.data["gpuiProPresenter"]["review"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(V::as_str)
+                            .collect::<Vec<_>>();
+                        self.status = if issues.is_empty() {
+                            format!("Imported {} static ProPresenter slides", s.cues.len())
+                        } else {
+                            format!("ProPresenter • review {}", issues.join(", "))
+                        };
+                    }
                     if s.data["origin"] == "powerpoint" {
                         let issues = s.data["gpuiPptx"]["unsupported"]
                             .as_array()
@@ -183,6 +196,12 @@ impl Desk {
         };
         self.save_as(document, cx)
     }
+    pub fn export_lyrics(&self, cx: &mut Context<Self>) -> Result<()> {
+        self.save_as(
+            Export::Lyrics(self.project().shows[self.selection.show].clone()),
+            cx,
+        )
+    }
     pub fn export_packed(&self, cx: &mut Context<Self>) -> Result<()> {
         self.save_as(Export::Packed(self.project().clone()), cx)
     }
@@ -226,6 +245,7 @@ enum Export {
     Exchange(Project),
     Packed(Project),
     Show(Arc<Show>),
+    Lyrics(Arc<Show>),
 }
 impl Export {
     fn name(&self) -> (&str, &'static str) {
@@ -233,6 +253,7 @@ impl Export {
             Self::Native(p) => (&p.name, "fsproject"),
             Self::Exchange(p) | Self::Packed(p) => (&p.name, "project"),
             Self::Show(s) => (s.name(), "show"),
+            Self::Lyrics(s) => (s.name(), "xml"),
         }
     }
     fn write(&self, path: &Path) -> Result<String> {
@@ -244,6 +265,13 @@ impl Export {
             Self::Exchange(p) => save(path, &p.interchange()?)?,
             Self::Native(p) => save_json(path, p)?,
             Self::Show(s) => save_json(path, &(&s.key, &s.data))?,
+            Self::Lyrics(s) => {
+                save(path, &crate::formats::openlyrics(s)?)?;
+                return Ok(format!(
+                    "Exported enabled lyrics and chord annotations • {}",
+                    path.display()
+                ));
+            }
         }
         Ok(format!("Saved {}", path.display()))
     }

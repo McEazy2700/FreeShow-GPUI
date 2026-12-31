@@ -20,6 +20,8 @@ pub struct Transition {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub opacity: f32,
+    pub blur: f32,
+    pub rotation: f32,
     pub scale: f32,
     pub left: f32,
     pub top: f32,
@@ -27,6 +29,8 @@ pub struct Pose {
 impl Pose {
     pub const REST: Self = Self {
         opacity: 1.,
+        blur: 0.,
+        rotation: 0.,
         scale: 1.,
         left: 0.,
         top: 0.,
@@ -54,8 +58,13 @@ impl Transition {
         } else {
             data
         };
+        Self::part(v, media)
+    }
+    pub fn part(v: &Value, media: bool) -> Self {
         let kind = match v["type"].as_str() {
-            Some("fly") => "slide",
+            Some("fly") => "fly",
+            Some("spin") => "spin",
+            Some("blur") => "blur",
             _ => pick(&KINDS, &v["type"], "fade"),
         };
         let duration = number(&v["duration"], if media { 800 } else { 500 }, 60000);
@@ -95,8 +104,12 @@ impl Transition {
                 ..Pose::REST
             };
             match self.kind {
-                "slide" => {
-                    pose.opacity = 1.;
+                "spin" => pose.rotation = t * 360.,
+                "blur" => pose.blur = (1. - opacity) * 5.,
+                "slide" | "fly" => {
+                    if self.kind == "slide" {
+                        pose.opacity = 1.;
+                    }
                     match self.direction {
                         "right_left" => pose.left = 1. - t,
                         "bottom_top" => pose.top = 1. - t,

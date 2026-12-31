@@ -125,6 +125,9 @@ impl Hidden {
     fn apply(&self, screen: &Screen) -> Screen {
         let mut copy = screen.clone();
         copy.hide_text |= self.text;
+        if self.text {
+            copy.item_visibility = None;
+        }
         copy.hide_bg |= self.media;
         if copy.hide_bg {
             copy.motion = None;

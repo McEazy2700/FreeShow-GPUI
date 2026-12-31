@@ -7,6 +7,7 @@ use std::time::Instant;
 
 #[derive(Clone)]
 struct Active {
+    start: Instant,
     card: Card,
     expires: Option<Instant>,
     entrance: Option<Take>,
@@ -88,6 +89,7 @@ impl Stack {
             .max()
             .unwrap_or_default();
         let next = Active {
+            start: now,
             entrance: (item_end > 0).then_some(Take {
                 start: now,
                 media: cut,
@@ -116,7 +118,7 @@ impl Stack {
         mut view: Div,
         under: bool,
         width: f32,
-        canvas:crate::styles::Canvas,
+        canvas: crate::styles::Canvas,
         fonts: &WindowTextSystem,
     ) -> Div {
         for pinned in self.0.iter().filter(|a| a.card.under() == under) {
@@ -124,16 +126,21 @@ impl Stack {
                 .entrance
                 .filter(|t| t.active())
                 .map(|t| (t, t.elapsed(), true));
-            let w=width.min(canvas.height(width)*16./9.);
-            view = view.child(items(
-                &pinned.card.cue,
-                w,
-                Default::default(),
-                false,
-                false,
-                fonts,
-                progress,
-            ).left(gpui::px((width-w)*0.5)).top(gpui::px((canvas.height(width)-w*9./16.)*0.5)));
+            let w = width.min(canvas.height(width) * 16. / 9.);
+            view = view.child(
+                items(
+                    &pinned.card.cue,
+                    w,
+                    Default::default(),
+                    false,
+                    false,
+                    fonts,
+                    progress,
+                    Some(pinned.start),
+                )
+                .left(gpui::px((width - w) * 0.5))
+                .top(gpui::px((canvas.height(width) - w * 9. / 16.) * 0.5)),
+            );
         }
         view
     }

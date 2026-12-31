@@ -32,7 +32,7 @@ fn operator_windows() {
     let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/motion.mp4");
     show.data["media"]["clip"] = json!({"path":clip,"loop":false,"muted":true});
     show.order()[3]["background"] = json!("clip");
-    show.order()[3]["actions"] = json!({"nextAfterMedia":true,"clearOverlays":true});
+    show.order()[3]["actions"] = json!({"clearOverlays":true});
     show.order()[1]["transition"] =
         json!({"type":"slide","duration":250,"custom":{"direction":"right_left"}});
 
@@ -167,6 +167,16 @@ fn operator_windows() {
                                         saved.transitions(&saved.cues[1])[0].direction,
                                         "bottom_top"
                                     );
+                                    // Arm only for the playback test. A slow renderer can take
+                                    // longer than this 1.5 s fixture during keyboard navigation.
+                                    d.handle(Page("Edit"), w, cx);
+                                    d.handle(Take(3), w, cx);
+                                    d.handle(Attach(crate::bindings::Binding::Advance), w, cx);
+                                    assert!(
+                                        crate::actions::Actions::read(d.show(), d.cue())
+                                            .next_after_media
+                                    );
+                                    d.handle(Page("Show"), w, cx);
                                     d.handle(Overlay(0), w, cx);
                                     d.handle(Take(3), w, cx);
                                     assert!(d.screen.overlay.is_empty());
@@ -241,7 +251,8 @@ fn operator_windows() {
                                 75..=79 => d.exercise_overlays(step - 75, w, cx),
                                 80..=84 => d.exercise_styles(step - 80, w, cx),
                                 85..=90 => d.exercise_catalog(step - 85, w, cx),
-                                91 => {
+                                91..=95 => d.exercise_animation(step - 91, w, cx),
+                                96 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -251,7 +262,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 91 {
+                if step == 96 {
                     break;
                 }
                 if advance {

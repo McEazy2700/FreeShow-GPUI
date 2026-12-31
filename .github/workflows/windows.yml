@@ -92,12 +92,22 @@ jobs:
             Start-Sleep -Seconds 3
             $app.Refresh()
             if ($app.HasExited -or !$app.Responding) { throw "Operator window stopped responding" }
+            $mib=[math]::Round($app.WorkingSet64 / 1MB,1)
+            Write-Host "::notice::Windows working set 3 s after first frame $mib MiB"
+            ./scripts/windows-frame.ps1 -Window $app.MainWindowHandle
             Write-Host "Responsive operator window: $($app.MainWindowTitle)"
             if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw "Close failed" }
             if ($app.ExitCode -ne 0) { throw "Exit code $($app.ExitCode)" }
           } finally {
             if (!$app.HasExited) { $app.Kill() }
           }
+      - name: Save Windows operator inspection
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Windows-operator
+          path: windows-operator.png
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v6
         with:
           name: FreeShow-GPUI-windows-x64

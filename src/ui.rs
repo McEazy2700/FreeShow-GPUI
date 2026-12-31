@@ -590,6 +590,7 @@ impl Desk {
                             .child(tr("Out"))
                             .child(div().flex_1().child(input(&e.item_delays[1]))),
                     )
+                    .child(self.animation_tools(cx))
                     .child(title("Reveal"))
                     .child(
                         row()
@@ -1458,6 +1459,7 @@ impl Render for Desk {
                         ("Show library…", Page("Library")),
                         ("Import shows folder…", Open("Folder")),
                         ("Export show…", Save(false)),
+                        ("Export OpenLyrics…", ExportLyrics),
                         ("Open project…", Open("Project")),
                         ("Previous projects", Archive),
                         ("Save project as…", Save(true)),

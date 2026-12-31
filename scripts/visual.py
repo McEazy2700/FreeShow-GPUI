@@ -99,6 +99,13 @@ def fixture():
                              dict(cells=[dict(text="ART"),dict(text="WEST")])]))],
         "deferred":[item("START",box=(70,120,1780,300)),
                     dict(item("FINALE",box=(70,610,1780,280)),actions=dict(showTimer=3,transition={"type":"none"}))],
+        "effects":[dict(item("ROTATE",size=145,box=(80,100,850,880)),
+                        actions={"transition":{"between":{"type":"spin","duration":4000,"easing":"linear"}}}),
+                   dict(item("FOCUS",size=145,box=(990,100,850,880)),
+                        actions={"transition":{"between":{"type":"blur","duration":4000,"easing":"linear"}}})],
+        "ticker":[item("ANNOUNCEMENTS",size=110,box=(90,110,1740,450)),
+                  dict(item("TICKER",size=100,box=(170,620,1580,270)),
+                       scrolling={"type":"right_left","speed":12,"gap":240})],
         "lines":[item("FIRST\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nLAST",size=154)],
     }
 
@@ -225,6 +232,18 @@ def run(binary,private):
                 area=(0,int(img.height*.55),img.width,img.height)
                 check(max(img.crop(area).getextrema()[0])<80,"Deferred text appeared too early")
                 previous=after_change(audience,"deferred-ready",img,area)
+            if name=="effects":
+                # Capture the changing text before the final OCR check.
+                previous=after_change(audience,"effects-moving",img)
+                time.sleep(4.15)
+                previous=grab(audience,"effects-final")
+                check(previous.tobytes()!=img.tobytes(),"No item transition seen")
+            if name=="ticker":
+                area=(0,int(img.height*.55),img.width,img.height)
+                moving=after_change(audience,"ticker-moving",img,area)
+                fixed=(0,0,img.width,int(img.height*.5))
+                check(moving.crop(fixed).tobytes()==img.crop(fixed).tobytes(),"Ticker moved stationary heading")
+                previous=moving
             if name=="reading":
                 rows=sum(any(min(img.getpixel((u,v)))>155 for u in range(0,img.width,2)) for v in range(img.height))
                 check(rows>55,"Reading shrank to an illegible single line")
@@ -269,6 +288,7 @@ def run(binary,private):
             process.wait(timeout=8)
     expected_pages={
         "schedule":["TOPIC","ROOM","ART","WEST"],"deferred":["START"],"deferred-ready":["START","FINALE"],
+        "effects-final":["ROTATE","FOCUS"],"ticker":["ANNOUNCEMENTS"],
         "panel":["SPEAKER"],"dynamic":["VISUAL","CHECKS","PAGE","PENDING"],
         "reveal":["OUTLINE"],"reveal-first":["OUTLINE","MORNING"],
         "reveal-both":["MORNING","EVENING"],"reveal-back":["MORNING"],

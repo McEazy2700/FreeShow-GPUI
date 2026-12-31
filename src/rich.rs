@@ -63,6 +63,9 @@ fn run(l: &Layer, style: &str, len: usize) -> TextRun {
     }
 }
 impl Rich {
+    pub(crate) fn animation_runs(&self) -> &[TextRun] {
+        &self.runs
+    }
     // Substitutions inherit the style of the opening brace, even when a
     // placeholder crosses a run boundary. Walk the run lengths only once.
     pub fn substitute(

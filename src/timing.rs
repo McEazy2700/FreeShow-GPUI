@@ -6,7 +6,7 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Timing {
     pub delays: [u32; 2],
-    pub custom: Option<[Transition; 3]>,
+    pub custom: Option<crate::animation::Phases>,
 }
 impl Timing {
     pub fn read(v: &Value) -> Self {
@@ -17,19 +17,15 @@ impl Timing {
         let t = &v["transition"];
         Self {
             delays: [delay("showTimer"), delay("hideTimer")],
-            custom: t.is_object().then(|| {
-                ["in", "out", "between"].map(|key| {
-                    let part = if t[key].is_object() { &t[key] } else { t };
-                    Transition::read(part, false)
-                })
-            }),
+            custom: crate::animation::Phases::read(t),
         }
     }
     fn settings(self, t: Transition, enter: bool, between: bool) -> (u32, Transition) {
         let index = usize::from(!enter);
         let transition = self
             .custom
-            .map_or(t, |s| s[if between { 2 } else { index }]);
+            .and_then(|s| s.choose(enter, between))
+            .unwrap_or(t);
         (self.delays[index], transition)
     }
     pub fn end(self, t: Transition, enter: bool, between: bool) -> u32 {

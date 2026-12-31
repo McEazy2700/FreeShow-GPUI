@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod actions;
+mod animation;
 mod api;
 mod audio;
 mod bindings;
@@ -11,6 +12,7 @@ mod decoration;
 mod displays;
 mod drawing;
 mod dynamic;
+mod formats;
 mod formatting;
 mod library;
 mod live;
@@ -251,6 +253,7 @@ enum Cmd {
     Open(&'static str),
     Save(bool),
     ExportProject,
+    ExportLyrics,
     ExportPacked,
     Apply,
     Chords(chords::Action),
@@ -263,6 +266,7 @@ enum Cmd {
     RemoveBox,
     Position(&'static str),
     TransitionEdit(bool, &'static str),
+    Animate(animation::Action),
     Color(u32),
     Format(&'static str),
     Template(&'static str),
@@ -309,6 +313,7 @@ fn value(f: &Field, cx: &App) -> String {
 struct Editor {
     table: Option<table::Draft>,
     item_delays: [Field; 2],
+    animation: animation::Draft,
     original_delays: [String; 2],
     chord_mode: bool,
     drag: Option<position::Drag>,
@@ -371,6 +376,7 @@ impl Editor {
             drag: None,
             table,
             item_delays,
+            animation: animation::Draft::new(&s.data["slides"][&c.id]["items"][style.item]),
             original_delays,
             title: field(s.name(), "Show title", 1, w, cx),
             group: field(&c.group, "Group", 1, w, cx),
@@ -393,6 +399,7 @@ impl Editor {
                 .iter()
                 .enumerate()
                 .any(|(i, f)| value(f, cx) != self.original_delays[i])
+            || self.animation.changed()
             || self.transition_changed.contains(&true)
             || self.table.as_ref().map_or_else(
                 || self.body_changed(cx),
@@ -424,6 +431,10 @@ impl Editor {
         )?;
         if let Some(sheet) = annotations {
             chords::apply(&mut s.data["slides"][&c.id]["items"][layer.item], &sheet)?;
+        }
+        if self.animation.changed() {
+            self.animation
+                .write(&mut s.data["slides"][&c.id]["items"][layer.item])?;
         }
         for (i, key) in ["showTimer", "hideTimer"].iter().enumerate() {
             let input = value(&self.item_delays[i], cx);
@@ -1010,6 +1021,7 @@ impl Desk {
                     | Open(_)
                     | Save(_)
                     | ExportProject
+                    | ExportLyrics
                     | ExportPacked
                     | Quit
                     | Attach(_)
@@ -1171,7 +1183,7 @@ impl Desk {
                 }
             }
             Clear(layer) => match layer {
-                "Text" => self.screen.hide_text = !self.screen.hide_text,
+                "Text" => self.screen.toggle_text(),
                 "Media" if self.live.on_air() => self.stop_motion(cx),
                 "Media" => self.screen.hide_bg = !self.screen.hide_bg,
                 "Overlays" => self.screen.clear_overlays(false),
@@ -1225,6 +1237,7 @@ impl Desk {
             Save(project) => self.export(project, false, cx)?,
             ExportProject => self.export(true, true, cx)?,
             ExportPacked => self.export_packed(cx)?,
+            ExportLyrics => self.export_lyrics(cx)?,
             Overlay(i) => self.toggle_overlay(i)?,
             Catalog(action) => self.catalog_action(action, w, cx)?,
             OverlayTool(action) => self.overlay_action(action, w, cx)?,
@@ -1296,6 +1309,10 @@ impl Desk {
             Chords(a) => self.chord_action(a, w, cx)?,
             Table(action) => self.table_command(action, w, cx)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
+            Animate(action) => self
+                .editor
+                .animation
+                .command(action, self.editor.transitions[0]),
             TransitionEdit(media, field) => {
                 use transition::{DIRECTIONS, EASINGS, KINDS, cycle};
                 let i = media as usize;

@@ -14,7 +14,10 @@ pub struct Screen {
     pub(crate) scripture: bool,
     pub(crate) previous_scripture: bool,
     pub(crate) canvas: OutputCanvas,
-    change: Option<Change>,
+    pub(crate) change: Option<Change>,
+    pub(crate) item_visibility: Option<crate::animation::Visibility>,
+    item_clock: Option<Instant>,
+    previous_clock: Option<Instant>,
     was_hidden: [bool; 2],
     pub motion: Option<Arc<RenderImage>>,
     pub current: Option<Arc<Cue>>,
@@ -41,6 +44,11 @@ impl Screen {
             .as_ref()
             .is_some_and(|(key, i)| key == &s.key && *i == index)
             && self.current.as_ref().is_some_and(|c| c.id == next.id);
+        self.item_visibility = None;
+        self.previous_clock = self.item_clock;
+        if !same {
+            self.item_clock = Some(Instant::now());
+        }
         self.previous = self.current.take().filter(|_| !same);
         self.previous_scripture = self.scripture;
         self.scripture = s.data["origin"] == "scripture";
@@ -144,6 +152,13 @@ impl Screen {
     // The ordinary operator tick wakes delayed transitions. Idle waits should
     // not redraw a full projector at the display refresh rate.
     pub fn pulse(&mut self) -> bool {
+        if let Some(v) = self.item_visibility {
+            if !v.change.active() {
+                self.item_visibility = None;
+                return true;
+            }
+            return self.visibility_changing();
+        }
         let Some(change) = self.change else {
             return false;
         };
@@ -155,7 +170,8 @@ impl Screen {
         change.item_end > 0 && self.in_motion(change)
     }
     pub fn animate(&self, w: &Window) {
-        if self.overlay_layers.moving()
+        if self.visibility_changing()
+            || self.overlay_layers.moving()
             || self.change.is_some_and(|c| c.active() && self.in_motion(c))
         {
             w.request_animation_frame();
@@ -163,6 +179,31 @@ impl Screen {
     }
     fn compose(&self, w: f32, fonts: &WindowTextSystem) -> Div {
         let canvas = self.canvas;
+        if let Some(v) = self.item_visibility.filter(|v| v.change.active())
+            && let Some(c) = &self.current
+        {
+            let base = render_slide(
+                Some(c),
+                w,
+                true,
+                self.hide_bg,
+                self.motion.clone(),
+                fonts,
+                Some(&self.overlay_layers),
+                canvas,
+                self.item_clock,
+            );
+            return base.child(items(
+                c,
+                w,
+                canvas,
+                false,
+                true,
+                fonts,
+                Some((v.change, v.change.elapsed(), v.enter)),
+                self.item_clock,
+            ));
+        }
         let Some((change, new)) = self
             .change
             .filter(|c| c.active())
@@ -177,6 +218,7 @@ impl Screen {
                 fonts,
                 Some(&self.overlay_layers),
                 canvas,
+                self.item_clock,
             );
         };
         let old = self.previous.as_deref().unwrap_or(new);
@@ -214,6 +256,7 @@ impl Screen {
                 self.hide_bg || self.was_hidden[1],
                 fonts,
                 Some((change, ms, false)),
+                self.previous_clock,
             ));
         }
         view = view.child(items(
@@ -224,6 +267,7 @@ impl Screen {
             self.hide_bg,
             fonts,
             Some((change, ms, true)),
+            self.item_clock,
         ));
         view
     }
@@ -403,6 +447,7 @@ pub fn slide(
         fonts,
         None,
         OutputCanvas::default(),
+        None,
     )
 }
 fn render_slide(
@@ -414,6 +459,7 @@ fn render_slide(
     fonts: &WindowTextSystem,
     overlays: Option<&crate::overlays::Stack>,
     canvas: OutputCanvas,
+    clock: Option<Instant>,
 ) -> Div {
     let mut view = frame_base(w, canvas);
     if !hide_bg {
@@ -427,7 +473,7 @@ fn render_slide(
         view = overlays.draw(view, true, w, canvas, fonts);
     }
     if let Some(c) = c {
-        view = view.child(items(c, w, canvas, hide_text, hide_bg, fonts, None));
+        view = view.child(items(c, w, canvas, hide_text, hide_bg, fonts, None, clock));
     }
     view
 }
@@ -494,6 +540,7 @@ pub(crate) fn items(
     hide_bg: bool,
     fonts: &WindowTextSystem,
     progress: Option<(Change, u32, bool)>,
+    clock: Option<Instant>,
 ) -> Div {
     let mut view = plane(w, canvas);
     let global = progress.map_or(Some(Pose::REST), |(change, ms, enter)| {
@@ -518,63 +565,79 @@ pub(crate) fn items(
         let center = (1. - pose.scale) * 0.5;
         x += w * (pose.left + center);
         y += canvas.height(w) * (pose.top + center);
-        let container = col()
-            .opacity(pose.opacity)
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(width))
-            .h(px(height))
-            .overflow_hidden();
-        let container = if let Some(panel) = &layer.panel {
-            panel.draw(container, scale)
-        } else {
-            container
-        };
-        if let Some(path) = &layer.image {
-            if !hide_bg {
-                view = view.child(
-                    container.child(img(path.clone()).size_full().object_fit(layer.fit.mode())),
-                );
+        for (dx, dy, opacity) in crate::animation::samples(pose, w / 1920.) {
+            let x = x + dx;
+            let y = y + dy;
+            let container = col()
+                .opacity(opacity)
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(width))
+                .h(px(height))
+                .overflow_hidden();
+            let container = if let Some(panel) = &layer.panel {
+                panel
+                    .draw(container, scale)
+                    .opacity(panel.opacity * opacity)
+            } else {
+                container
+            };
+            if let Some(path) = &layer.image {
+                if !hide_bg {
+                    view = view.child(
+                        container.child(img(path.clone()).size_full().object_fit(layer.fit.mode())),
+                    );
+                }
+                continue;
             }
-            continue;
-        }
-        if hide_text {
-            continue;
-        }
-        if let Some(item) = &layer.widget {
-            view = view.child(item.render(layer, container, w));
-            continue;
-        }
-        if layer.text.is_empty() {
-            if layer.panel.is_some() {
-                view = view.child(container);
+            if hide_text {
+                continue;
             }
-            continue;
-        }
-        if let Some(label) = layer.rich.typeset(layer, fonts) {
+            if let Some(item) = &layer.widget {
+                view = view.child(item.render(layer, container, w));
+                continue;
+            }
+            if layer.text.is_empty() {
+                if layer.panel.is_some() {
+                    view = view.child(container);
+                }
+                continue;
+            }
+            if let (Some(scroll), Some(start)) = (layer.scrolling, clock)
+                && let Some(label) = scroll.render(layer, scale, fonts, start)
+            {
+                view = view.child(container.child(label));
+                continue;
+            }
+            if let Some(label) = crate::animation::rotated(layer, scale, pose.rotation, fonts) {
+                view = view.child(container.child(label));
+                continue;
+            }
+            if let Some(label) = layer.rich.typeset(layer, fonts) {
+                view = view.child(container.child(label));
+                continue;
+            }
+            let (size, rich) = layer.rich.label(layer, fonts);
+            let font = (size * scale).max(0.5);
+            let container = match layer.vertical.as_str() {
+                "flex-start" | "start" => container.justify_start(),
+                "flex-end" | "end" => container.justify_end(),
+                _ => container.justify_center(),
+            };
+            let label = div()
+                .w_full()
+                .text_align(match layer.align.as_str() {
+                    "left" => TextAlign::Left,
+                    "right" => TextAlign::Right,
+                    _ => TextAlign::Center,
+                })
+                .text_color(rgb(layer.fg))
+                .text_size(px(font))
+                .line_height(px(font * 1.16))
+                .child(rich);
             view = view.child(container.child(label));
-            continue;
         }
-        let (size, rich) = layer.rich.label(layer, fonts);
-        let font = (size * scale).max(0.5);
-        let container = match layer.vertical.as_str() {
-            "flex-start" | "start" => container.justify_start(),
-            "flex-end" | "end" => container.justify_end(),
-            _ => container.justify_center(),
-        };
-        let label = div()
-            .w_full()
-            .text_align(match layer.align.as_str() {
-                "left" => TextAlign::Left,
-                "right" => TextAlign::Right,
-                _ => TextAlign::Center,
-            })
-            .text_color(rgb(layer.fg))
-            .text_size(px(font))
-            .line_height(px(font * 1.16))
-            .child(rich);
-        view = view.child(container.child(label));
     }
     view
 }

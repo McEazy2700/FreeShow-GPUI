@@ -9,7 +9,71 @@ import json
 import os
 import zipfile
 
+def pro_examples():
+    """Synthetic native RVPresentationDocument and binary Presentation files."""
+    import base64
+    import struct
+
+    def rich(label):
+        return (r"{\rtf1\ansi\qc\b\fs192 " + label + r"\par}").encode("ascii")
+
+    def legacy(label, enabled="true"):
+        body = base64.b64encode(rich(label)).decode("ascii")
+        return f"""<RVDisplaySlide enabled="{enabled}" notes="PRIVATE">
+        <array rvXMLIvarName="displayElements"><RVTextElement>
+          <RVRect3D rvXMLIvarName="position">20 100 0 1240 520 0</RVRect3D>
+          <NSString rvXMLIvarName="RTFData">{body}</NSString>
+        </RVTextElement></array></RVDisplaySlide>"""
+
+    xml = f"""<RVPresentationDocument name="Workshop" docTypeSize="1280 720">
+      <array rvXMLIvarName="groups">
+        <RVSlideGrouping uuid="a" name="Workshop" color="0.4 0.6 1 1">
+          <array rvXMLIvarName="slides">
+          {legacy("WORKSHOP")}{legacy("PRIVATE", "false")}{legacy("DISCUSSION")}
+          </array>
+        </RVSlideGrouping>
+      </array>
+    </RVPresentationDocument>"""
+    yield "Workshop.pro6", xml.encode(), ["WORKSHOP", "DISCUSSION"]
+
+    def varint(number):
+        data = bytearray()
+        while number >= 128:
+            data.append((number & 127) | 128)
+            number >>= 7
+        data.append(number)
+        return bytes(data)
+
+    def field(n, data):
+        return varint(n * 8 + 2) + varint(len(data)) + data
+
+    def uid(n, value):
+        return field(n, field(1, value))
+
+    def pair(n, a, b):
+        return field(n, struct.pack("<BdBd", 9, a, 17, b))
+
+    def group(key, label):
+        return field(12, field(1, uid(1, key) + field(2, label.encode())) + uid(2, key))
+
+    def cue(key, label):
+        rect = field(3, pair(1, 0, 90) + pair(2, 1280, 540))
+        text = field(13, field(5, rich(label)) + bytes([6 * 8, 1]))
+        graphic = field(1, field(1, rect + text))
+        slide = field(1, graphic + pair(6, 1280, 720)) + field(2, field(1, rich("PRIVATE")))
+        action = field(10, field(23, field(2, slide)))
+        return field(13, uid(1, key) + action + bytes([12 * 8, 1]))
+
+    order = uid(3, b"a") + uid(3, b"b") + uid(3, b"a")
+    arrangement = field(11, uid(1, b"live") + field(2, b"Live") + order)
+    binary = (uid(2, b"meeting") + field(3, b"Meeting") + uid(10, b"live") + arrangement
+              + group(b"b", "Final") + group(b"a", "First")
+              + cue(b"b", "CLOSING") + cue(b"a", "SCHEDULE"))
+    yield "Meeting.pro", binary, ["SCHEDULE", "CLOSING", "SCHEDULE"]
+
+
 def examples():
+    yield from pro_examples()
     yield "Program.pdf", (Path(__file__).resolve().parents[1]/"tests/fixtures/Program.pdf").read_bytes(), ["OPENING","INTERVAL"]
     yield "Conference.pptx", (Path(__file__).resolve().parents[1]/"tests/fixtures/Conference.pptx").read_bytes(), ["PLENARY","BREAKOUT"]
     yield "Agenda.txt", "[Intro]\nREGISTRATION\n\n[Verse]\nThe doors open".encode("utf-16"), ["REGISTRATION"]

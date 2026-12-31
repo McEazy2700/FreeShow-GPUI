@@ -10,7 +10,7 @@ pub struct Panel {
     fill: Option<Rgba>,
     stroke: Option<(f32, Rgba)>,
     radius: f32,
-    opacity: f32,
+    pub(crate) opacity: f32,
     shadow: Option<([f32; 4], Rgba)>,
     pub padding: [f32; 4],
 }

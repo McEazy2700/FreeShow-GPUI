@@ -78,10 +78,15 @@ pub fn load(path: &Path) -> Result<Show> {
         "tsv" => crate::table::delimited(&name, &read(path, 4)?, '\t'),
         "txt" => text_show(&name, &read(path, 4)?, false),
         "" | "xml" | "opensong" | "openlyrics" => xml_show(&name, &read(path, 8)?),
-        "cho" | "chordpro" | "chopro" | "crd" | "pro" => chordpro(&name, &read(path, 4)?),
+        "pro4" | "pro5" | "pro6" => crate::formats::xml(path),
+        "pro" => match crate::formats::pro(path)? {
+            Some(s) => Ok(s),
+            None => chordpro(&name, &read(path, 4)?),
+        },
+        "cho" | "chordpro" | "chopro" | "crd" => chordpro(&name, &read(path, 4)?),
         "png" | "jpg" | "jpeg" | "webp" | "gif" => Show::load(path),
         _ => anyhow::bail!(
-            "Select a .show, PDF, PowerPoint, text, OpenSong, OpenLyrics, ChordPro or image file"
+            "Choose a FreeShow, ProPresenter, PDF, PowerPoint, CSV, text, OpenSong, OpenLyrics, ChordPro or media file"
         ),
     }
 }
