@@ -154,7 +154,13 @@ impl Package {
                 if link.attribute("TargetMode") == Some("External")
                     || !matches!(
                         kind,
-                        "slide" | "slideLayout" | "slideMaster" | "theme" | "notesSlide" | "image"
+                        "slide"
+                            | "slideLayout"
+                            | "slideMaster"
+                            | "theme"
+                            | "notesSlide"
+                            | "image"
+                            | "chart"
                     )
                 {
                     continue;

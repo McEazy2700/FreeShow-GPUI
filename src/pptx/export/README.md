@@ -8,6 +8,7 @@ The status line reports the number of slides exported and flags content that nee
 
 - Each enabled cue in the active layout becomes one widescreen slide. Child slides and repeated sections retain their position in the running order. Each repeated slide can be edited independently in PowerPoint.
 - Text remains editable. Boxes keep their position, dimensions, paragraphs, alignment, padding and supported run formatting, including size, color, face, bold, italic, underline, strikethrough and highlighting. Fonts are referenced by name. If the destination lacks a font, the presentation program may substitute another one.
+- Static column, line, pie and doughnut charts include [editable PowerPoint chart data](../charts/README.md). The generated worksheet carries only labels and numeric data.
 - Rectangular grids become editable PowerPoint tables with weighted columns and rows, cell text, headings, colors and borders.
 - Box, oval, triangle, star, speech bubble, diamond, arrows, hexagon, chevron, pentagon and parallelogram presets use native PowerPoint shapes. Preset gradients, solid fills, opacity and common line styles carry over. Corner radii, gradients, border patterns and custom outlines may look different.
 - Local PNG, JPEG, GIF and WebP pictures are embedded. Background images use a centered cover crop. Pictures use the item's fit setting. A repeated picture shares its embedded file. Animated images export as still frames. QR codes become static pictures.
@@ -18,7 +19,7 @@ The exporter omits speaker notes, disabled cues, hidden items, project metadata,
 
 **Review the visible content before sharing.** Text typed into slide boxes, labels and QR codes remains part of the presentation. PowerPoint crops are editable and keep the full image in the deck, including pixels outside the displayed crop. Crop sensitive photos in an image editor before importing them.
 
-This is a static presentation. Audio and video playback, timing, animations, chords, speaker displays, output-specific templates, shadows, live widgets, charts and linked variables are outside this export. Dynamic text tokens remain literal text. The status line summarizes unsupported items, unavailable pictures and simplified effects.
+This is a static presentation. Audio and video playback, timing, animations, chords, speaker displays, output-specific templates, shadows, live widgets, charts with dynamic values and linked variables are outside this export. Dynamic text tokens remain literal text. The status line summarizes unsupported items, unavailable pictures and simplified effects.
 
 ## Limits and failure handling
 

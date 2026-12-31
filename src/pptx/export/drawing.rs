@@ -383,6 +383,15 @@ impl Deck<'_> {
                 }
             } else if let Some(widget) = layer.widget.as_deref() {
                 match widget {
+                    Widget::Chart(_) => {
+                        if let Some((drawing, link)) =
+                            self.chart(page.id, layer, source, opacity).await?
+                        {
+                            page.xml.push_str(&drawing);
+                            page.links.push_str(&link);
+                            page.id += 1;
+                        }
+                    }
                     Widget::Table(_) if source["table"]["rows"].is_array() => {
                         table::draw(
                             &mut page.xml,

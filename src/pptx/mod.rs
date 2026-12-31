@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod art;
+mod charts;
 pub(crate) mod export;
 mod format;
 mod package;
@@ -190,10 +191,17 @@ impl Deck<'_> {
                     continue;
                 }
                 "graphicFrame" => {
+                    if child(shape, "nvGraphicFramePr")
+                        .and_then(|n| child(n, "cNvPr"))
+                        .and_then(|n| n.attribute("hidden"))
+                        .is_some_and(on)
+                    {
+                        continue;
+                    }
+                    let rect = child(shape, "xfrm")
+                        .and_then(|xf| tr.bounds(xf))
+                        .unwrap_or(self.canvas);
                     if let Some(table) = desc(shape, "tbl") {
-                        let rect = child(shape, "xfrm")
-                            .and_then(|xf| tr.bounds(xf))
-                            .unwrap_or(self.canvas);
                         let (item, count, merged) =
                             crate::table::powerpoint(table, rect.css(), self.scale, |n| {
                                 fill(n, &page.colors)
@@ -203,8 +211,28 @@ impl Deck<'_> {
                             self.work.warn("merged table cells");
                         }
                         page.items.push(item);
+                    } else if let Some(chart) = desc(shape, "chart") {
+                        let path = rel(chart, "id")
+                            .and_then(|key| links.get(key, "chart"))
+                            .filter(|path| {
+                                path.starts_with("ppt/")
+                                    && path.ends_with(".xml")
+                                    && self.package.parts.contains_key(*path)
+                            });
+                        if let Some(path) = path {
+                            let items = charts::read(
+                                self.package,
+                                path,
+                                rect,
+                                &page.colors,
+                                &mut self.work,
+                            )?;
+                            page.items.extend(items);
+                        } else {
+                            self.work.warn("missing or linked charts");
+                        }
                     } else {
-                        self.work.warn("charts or SmartArt");
+                        self.work.warn("unsupported graphics or SmartArt");
                     }
                     continue;
                 }

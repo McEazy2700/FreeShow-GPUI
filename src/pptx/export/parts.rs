@@ -67,6 +67,10 @@ impl Deck<'_> {
 <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="{CT}.slideMaster+xml"/>
 <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#
         );
+        for n in 1..=self.chart_count {
+            types.push_str(&format!(r#"<Override PartName="/ppt/charts/chart{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
+<Override PartName="/ppt/embeddings/values{n}.xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>"#));
+        }
         let mut list = String::new();
         let mut presentation = rel(1, "slideMaster", "slideMasters/slideMaster1.xml");
         for index in 1..=count {

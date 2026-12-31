@@ -10,12 +10,14 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
 };
+mod chart;
 mod drawing;
 mod parts;
 mod pictures;
 mod table;
 #[cfg(test)]
 mod tests;
+mod workbook;
 
 const MIB: usize = 1024 * 1024;
 const XML_LIMIT: usize = 4 * MIB;
@@ -81,6 +83,7 @@ struct Deck<'a> {
     input_bytes: u64,
     images: HashMap<PathBuf, Option<pictures::Image>>,
     media_count: usize,
+    chart_count: usize,
     work: Work,
 }
 
@@ -127,17 +130,20 @@ pub(crate) fn write(show: &Show, path: &Path) -> Result<String> {
             input_bytes: 256 * MIB as u64,
             images: HashMap::new(),
             media_count: 0,
+            chart_count: 0,
             work: Work {
                 left: 80_000,
                 warnings: BTreeMap::new(),
             },
         };
-        deck.structure(count).await?;
         for (i, cue) in show.cues.iter().filter(|c| !c.disabled).enumerate() {
             deck.slide(show, cue, i + 1, path)
                 .await
                 .with_context(|| format!("PowerPoint slide {}", i + 1))?;
         }
+        // OPC parts may occur in any order. Only declare charts and data
+        // sheets that were actually emitted, after validation and filtering.
+        deck.structure(count).await?;
         deck.zip.close().await?.flush().await?;
         Ok::<_, anyhow::Error>(deck.work.warnings)
     })?;
