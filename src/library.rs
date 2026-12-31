@@ -90,8 +90,7 @@ impl Desk {
                 Ok(Loaded::Image(path)) => p.media.push(path),
                 Ok(Loaded::Audio(path)) => p.audio.push(path),
                 Ok(Loaded::Bible(verses)) => {
-                    self.bible = verses;
-                    self.results = (0..self.bible.len().min(200)).collect();
+                    self.install_scripture(verses, w, cx);
                     continue;
                 }
                 Ok(Loaded::Project(project)) => {
@@ -232,7 +231,7 @@ enum Loaded {
     Project(Project),
     Image(PathBuf),
     Audio(PathBuf),
-    Bible(Vec<(String, String)>),
+    Bible(crate::scripture::Imported),
 }
 fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
     let mut files = vec![];
@@ -288,7 +287,7 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
                     );
                     Loaded::Audio(path.clone())
                 }
-                "Scripture" => Loaded::Bible(bible(&path)?),
+                "Scripture" => Loaded::Bible(crate::scripture::import(&path, bible(&path)?)?),
                 _ => Loaded::Show(crate::text::load(&path)?),
             })
         })();

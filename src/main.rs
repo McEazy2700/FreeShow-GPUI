@@ -7,14 +7,20 @@ mod library;
 #[cfg(test)]
 mod operator;
 mod planning;
+mod position;
 mod project;
 mod remote;
 mod reveal;
 mod rich;
 mod screen;
+mod scripture;
+mod sections;
 mod session;
 mod show;
+mod stage;
+mod templates;
 mod text;
+mod timeline;
 mod transition;
 mod ui;
 mod video;
@@ -170,12 +176,15 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
 }
 #[derive(Clone, Debug)]
 enum Cmd {
+    Stage(stage::Action),
     Plan(planning::Action),
     Page(&'static str),
     Tool(&'static str),
     Drawer(&'static str),
     Menu(&'static str),
     Select(usize),
+    Section(bool),
+    Fold(usize),
     Take(usize),
     Move(i32),
     Clear(&'static str),
@@ -228,7 +237,8 @@ enum Cmd {
     OpenController,
     Planning,
     Search,
-    Verse(usize),
+    Scripture(scripture::Action),
+    StyleTemplate(templates::Action),
     Pen(u32),
     Erase,
     Display(usize),
@@ -250,6 +260,7 @@ fn value(f: &Field, cx: &App) -> String {
     f.read(cx).value().to_string()
 }
 struct Editor {
+    drag: Option<position::Drag>,
     title: Field,
     group: Field,
     body: Field,
@@ -286,6 +297,7 @@ impl Editor {
             cx.notify()
         });
         Self {
+            drag: None,
             title: field(s.name(), "Show title", 1, w, cx),
             group: field(&c.group, "Group", 1, w, cx),
             body,
@@ -379,10 +391,13 @@ struct Selection {
     cue: usize,
 }
 struct Desk {
+    timeline: timeline::Sequencer,
+    designer: stage::Designer,
     planner: planning::Planner,
     controls: controls::Panel,
     fonts: Arc<WindowTextSystem>,
     selection: Selection,
+    order: sections::List,
     undo: Vec<Selection>,
     redo: Vec<Selection>,
     page: &'static str,
@@ -407,8 +422,8 @@ struct Desk {
     project_title: Field,
     date: Field,
     agenda: Field,
-    bible: Vec<(String, String)>,
-    results: Vec<usize>,
+    scripture: scripture::Library,
+    templates: templates::Library,
     filter: String,
     player: Player,
     writer: session::Writer,
@@ -442,6 +457,8 @@ impl Desk {
         let prefs = views::Preferences::read();
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let mut d = Self {
+            timeline: timeline::Sequencer::new(w, cx),
+            designer: stage::Designer::new(),
             planner: planning::Planner::new(w, cx),
             controls: controls::Panel::new(w, cx),
             prefs,
@@ -469,13 +486,14 @@ impl Desk {
             project_title: field(&project.name, "Project", 1, w, cx),
             date: field(&project.date, "YYYY-MM-DD", 1, w, cx),
             agenda: field(&project.agenda, "Event notes", 2, w, cx),
+            order: sections::List::new(&project, w, cx),
             selection: Selection {
                 project,
                 show,
                 cue: 0,
             },
-            bible: vec![],
-            results: vec![],
+            scripture: Default::default(),
+            templates: Default::default(),
             filter: String::new(),
             player: Player::default(),
             writer: session::Writer::new(path),
@@ -544,6 +562,7 @@ impl Desk {
                                 remote::Action::Previous => d.step(-1, cx),
                                 remote::Action::Next => d.step(1, cx),
                                 remote::Action::Clear => {
+                                    d.cancel_timeline(cx);
                                     d.stop_motion(cx);
                                     d.screen = Screen::default();
                                     d.advance_on_end = false;
@@ -575,17 +594,23 @@ impl Desk {
                         if repaint {
                             d.sync(cx);
                         } else if frame_ready {
-                            // Video has no effect on stage labels or the remote state.
-                            let output = &mut d.outputs[0];
-                            if let Some(handle) = output
-                                && handle
-                                    .update(cx, |o, _, cx| {
-                                        o.scene.motion = d.screen.motion.clone();
-                                        cx.notify();
-                                    })
-                                    .is_err()
-                            {
-                                *output = None;
+                            // Only layouts with a visible audience frame need video updates.
+                            let count = if d.outputs[1].is_some() && d.designer.has_output() {
+                                2
+                            } else {
+                                1
+                            };
+                            for output in &mut d.outputs[..count] {
+                                if let Some(handle) = output
+                                    && handle
+                                        .update(cx, |o, _, cx| {
+                                            o.scene.motion = d.screen.motion.clone();
+                                            cx.notify();
+                                        })
+                                        .is_err()
+                                {
+                                    *output = None;
+                                }
                             }
                             cx.notify();
                         }
@@ -619,6 +644,7 @@ impl Desk {
         self.redo.clear();
     }
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_timeline(cx);
         self.selection.show = self.selection.show.min(self.project().shows.len() - 1);
         self.selection.cue = self.selection.cue.min(self.show().cues.len() - 1);
         self.screen.advance = None;
@@ -641,6 +667,14 @@ impl Desk {
             }
         }
         self.reset_editor(w, cx);
+        self.order.refresh(&self.selection.project);
+        self.order.name = field(
+            self.project().section(self.selection.show).unwrap_or(""),
+            "Section title",
+            1,
+            w,
+            cx,
+        );
         self.project_title = field(&self.project().name, "Project", 1, w, cx);
         self.date = field(&self.project().date, "YYYY-MM-DD", 1, w, cx);
         self.agenda = field(&self.project().agenda, "Event notes", 2, w, cx);
@@ -663,11 +697,19 @@ impl Desk {
         if let Some(remote) = &self.remote {
             remote.publish(&self.screen, self.locked || self.page == "Edit");
         }
+        let mut stage_snapshot = if self.outputs[1].is_some() {
+            self.stage_snapshot()
+        } else {
+            None
+        };
         for out in &mut self.outputs {
             if let Some(handle) = out
                 && handle
                     .update(cx, |o, _, cx| {
                         o.scene = self.screen.clone();
+                        if o.stage {
+                            o.snapshot = stage_snapshot.take();
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -742,6 +784,7 @@ impl Desk {
                 &mut self.screen,
             );
             self.emit_controls(n);
+            self.timeline_capture(n, cx);
             self.reveal();
         }
     }
@@ -798,6 +841,7 @@ impl Desk {
         }
     }
     fn window(&mut self, stage: bool, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let snapshot = if stage { self.stage_snapshot() } else { None };
         let slot = &mut self.outputs[stage as usize];
         if let Some(old) = slot.take()
             && old.update(cx, |_, win, _| win.remove_window()).is_ok()
@@ -831,6 +875,7 @@ impl Desk {
                     let focus = cx.focus_handle();
                     win.focus(&focus);
                     Output {
+                        snapshot,
                         presented: Default::default(),
                         scene,
                         stage,
@@ -865,6 +910,7 @@ impl Desk {
                     | Move(_)
                     | Take(_)
                     | Select(_)
+                    | Section(_)
                     | Shift(_)
                     | Reorder(_, _)
                     | ReorderShow(_, _)
@@ -887,11 +933,15 @@ impl Desk {
                     | Template(_)
                     | Planning
                     | AddOverlay
-                    | Verse(_)
             )
             && self.editor.changed(self.show(), cx)
         {
             self.execute(Apply, w, cx)?;
+        }
+        if matches!(cmd, Clear("All") | Select(_) | Page(_) | Lock | Quit)
+            && !self.timeline.dispatching
+        {
+            self.cancel_timeline(cx);
         }
         let oldmenu = self.menu;
         self.menu = "";
@@ -922,6 +972,7 @@ impl Desk {
                 self.drawer = "";
                 self.reveal();
             }
+            Stage(action) => self.stage_action(action, w, cx)?,
             Plan(action) => self.plan(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
@@ -929,6 +980,11 @@ impl Desk {
                 self.drawer = if self.drawer == t { "" } else { t };
                 self.filter.clear();
                 self.query = field("", "Search…", 1, w, cx);
+                if self.drawer == "Scripture" {
+                    self.open_scripture(w, cx);
+                } else if self.drawer == "Templates" {
+                    self.open_templates(w, cx);
+                }
             }
             Archive => {
                 let dir = home().join("projects");
@@ -958,7 +1014,24 @@ impl Desk {
                 self.selection.cue = 0;
                 self.changed(w, cx);
             }
+            Section(remove) => {
+                let mut project = self.project().clone();
+                let name = value(&self.order.name, cx);
+                project.set_section(self.selection.show, (!remove).then_some(name.as_str()))?;
+                self.checkpoint();
+                self.selection.project = project;
+                self.changed(w, cx);
+            }
+            Fold(i) => self.order.toggle(&self.selection.project, i),
             Select(i) => {
+                ensure!(i < self.project().shows.len(), "Show no longer available");
+                self.order.name = field(
+                    self.project().section(i).unwrap_or(""),
+                    "Section title",
+                    1,
+                    w,
+                    cx,
+                );
                 self.screen.advance = None;
                 self.advance_on_end = false;
                 self.selection.show = i;
@@ -1087,18 +1160,9 @@ impl Desk {
             }
             Search => {
                 self.filter = value(&self.query, cx).to_lowercase();
-                self.results = self
-                    .bible
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| {
-                        v.0.to_lowercase().contains(&self.filter)
-                            || v.1.to_lowercase().contains(&self.filter)
-                    })
-                    .map(|(i, _)| i)
-                    .take(200)
-                    .collect();
             }
+            Scripture(action) => self.scripture_command(action, w, cx)?,
+            StyleTemplate(action) => self.template_action(action, w, cx)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
             TransitionEdit(media, field) => {
                 use transition::{DIRECTIONS, EASINGS, KINDS, cycle};
@@ -1158,7 +1222,7 @@ impl Desk {
                 self.writer.enqueue(self.project());
                 self.reveal();
             }
-            New | Remove | Sort(_) | Planning | AddOverlay | Verse(_) => {
+            New | Remove | Sort(_) | Planning | AddOverlay => {
                 let i = self.selection.show;
                 let mut project = self.project().clone();
                 match cmd {
@@ -1169,7 +1233,7 @@ impl Desk {
                     }
                     Remove => {
                         ensure!(project.shows.len() > 1, "Keep at least one show");
-                        project.shows.remove(i);
+                        project.detach_show(i)?;
                         self.page = "Show";
                     }
                     Sort(delta) => {
@@ -1191,13 +1255,6 @@ impl Desk {
                         project.overlays.push(t);
                         self.overlay = field("", "Message", 1, w, cx);
                     }
-                    Verse(k) => {
-                        let (r, v) = &self.bible[k];
-                        project
-                            .shows
-                            .push(Arc::new(Show::new(r, &[(r, &format!("{v}\n{r}"))])));
-                        self.page = "Show";
-                    }
                     _ => unreachable!(),
                 }
                 self.checkpoint();
@@ -1207,7 +1264,7 @@ impl Desk {
                             .saturating_add_signed(delta as isize)
                             .min(project.shows.len() - 1)
                     }
-                    New | Verse(_) => {
+                    New => {
                         self.selection.show = project.shows.len() - 1;
                         self.selection.cue = 0;
                     }

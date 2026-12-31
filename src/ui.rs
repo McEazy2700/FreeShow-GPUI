@@ -18,7 +18,7 @@ fn icon(name: &str, n: f32, c: u32) -> Svg {
         .flex_none()
         .text_color(rgb(c))
 }
-fn button(
+pub(super) fn button(
     cx: &Context<Desk>,
     symbol: &str,
     label: impl Into<SharedString>,
@@ -203,7 +203,6 @@ impl Desk {
             .bg(rgb(LIGHT))
             .overflow_hidden()
             .flex_none();
-        let mut list = col().id("order").flex_1().overflow_y_scroll();
         if self.page == "Edit" {
             let list = uniform_list(
                 "editing-list",
@@ -237,38 +236,73 @@ impl Desk {
                         .child(button(cx, "delete", "", Delete)),
                 );
         }
-        for (i, s) in p.shows.iter().enumerate() {
-            let active = self.selection.show == i;
-            list = list.child(
-                button(
-                    cx,
-                    if s.cues.len() > 3 { "music" } else { "project" },
-                    s.name().to_owned(),
-                    Select(i),
-                )
-                .w_full()
-                .h(px(36.))
-                .on_drag(DragShow(i, s.name().to_owned()), |info, _, _, cx| {
-                    cx.new(|_| info.clone())
-                })
-                .drag_over::<DragShow>(|s, _, _, _| s.bg(rgb(DARK)).border_color(rgb(PINK)))
-                .on_drop(cx.listener(move |d, row: &DragShow, w, cx| {
-                    d.handle(ReorderShow(row.0, i), w, cx)
-                }))
-                .gap_3()
-                .justify_start()
-                .border_1()
-                .border_color(rgb(if active { PINK } else { LIGHT }))
-                .when(active, |x| x.bg(rgb(DARK)))
-                .when(
-                    self.screen
-                        .position
-                        .as_ref()
-                        .is_some_and(|(key, _)| *key == s.key),
-                    |x| x.child(spacer()).child(icon("show", 14., TEXT)),
-                ),
-            );
-        }
+        let list = uniform_list(
+            "order",
+            self.order.rows.len(),
+            cx.processor(|d, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|r| {
+                        use sections::Row;
+                        let i = match &d.order.rows[r] {
+                            Row::Show(i) => *i,
+                            Row::Section {
+                                index,
+                                name,
+                                background,
+                                closed,
+                            } => {
+                                return row().w_full().h(px(30.)).bg(rgb(*background)).child(
+                                    button(
+                                        cx,
+                                        if *closed { "next" } else { "down" },
+                                        name.clone(),
+                                        Fold(*index),
+                                    )
+                                    .h_full()
+                                    .w_full()
+                                    .font_weight(FontWeight::BOLD),
+                                );
+                            }
+                        };
+                        let s = &d.project().shows[i];
+
+                        let active = d.selection.show == i;
+                        row().w_full().h(px(30.)).child(
+                            button(
+                                cx,
+                                if s.cues.len() > 3 { "music" } else { "project" },
+                                s.name().to_owned(),
+                                Select(i),
+                            )
+                            .w_full()
+                            .h(px(30.))
+                            .on_drag(DragShow(i, s.name().to_owned()), |info, _, _, cx| {
+                                cx.new(|_| info.clone())
+                            })
+                            .drag_over::<DragShow>(|s, _, _, _| {
+                                s.bg(rgb(DARK)).border_color(rgb(PINK))
+                            })
+                            .on_drop(cx.listener(move |d, row: &DragShow, w, cx| {
+                                d.handle(ReorderShow(row.0, i), w, cx)
+                            }))
+                            .gap_3()
+                            .justify_start()
+                            .border_1()
+                            .border_color(rgb(if active { PINK } else { LIGHT }))
+                            .when(active, |x| x.bg(rgb(DARK)))
+                            .when(
+                                d.screen
+                                    .position
+                                    .as_ref()
+                                    .is_some_and(|(key, _)| *key == s.key),
+                                |x| x.child(spacer()).child(icon("show", 14., TEXT)),
+                            ),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .flex_1();
         pane.child(
             bar()
                 .child(button(cx, "folder", "", Open("Project")))
@@ -397,7 +431,7 @@ impl Desk {
                                                             18.
                                                         }))
                                                         .child(if mode == Mode::Text {
-                                                            cue.text.replace('\n', "  •  ")
+                                                            cue.text.replace('\n', "  •  ").into()
                                                         } else {
                                                             cue.text.clone()
                                                         }),
@@ -553,6 +587,10 @@ impl Desk {
                         PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.))),
                     ))
                     .child(title("Position"))
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child({
+                        let [x, y, w, h] = e.style.bounds;
+                        format!("X {x:.0}   Y {y:.0}    {w:.0} × {h:.0}")
+                    }))
                     .child(row().children(
                         ["Top", "Center", "Bottom"].map(|p| button(cx, "", p, Position(p)).px_1()),
                     ))
@@ -731,6 +769,7 @@ impl Desk {
             "Stage" => self.stage_panel(main, width, height, cx),
             "Draw" => self.draw_panel(main, width, height, cx),
             "Controls" => self.controls_panel(main, cx),
+            "Timeline" => self.timeline_panel(main, width, cx),
             "Settings" => self.settings_panel(main, cx),
             "Help" => self.help_panel(main, cx),
             _ => self.grid(width, cx),
@@ -787,12 +826,10 @@ impl Desk {
                         .child(div().flex_1().child(input(&e.title)))
                         .child(div().w(relative(0.32)).child(input(&e.group))),
                 )
-                .child(row().justify_center().child(slide(
-                    Some(&preview),
+                .child(row().justify_center().child(self.position_preview(
+                    &preview,
                     (width - 38.).min(480.),
-                    false,
-                    false,
-                    &self.fonts,
+                    cx,
                 )))
                 .child(box_buttons)
                 .child(input(&e.body).h(px(114.)))
@@ -808,28 +845,6 @@ impl Desk {
                 .child(spacer())
                 .child(button(cx, "save", "Apply changes", Apply).bg(rgb(LIGHT))),
         )
-    }
-    fn stage_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        main.items_center()
-            .justify_center()
-            .gap_3()
-            .child(
-                self.screen
-                    .stage(width.min((height - 86.) * 16. / 9.), &self.fonts),
-            )
-            .child(
-                button(
-                    cx,
-                    "stage",
-                    if self.outputs[1].is_some() {
-                        "Close stage window"
-                    } else {
-                        "Open stage window"
-                    },
-                    ToggleOutput(true),
-                )
-                .bg(rgb(LIGHT)),
-            )
     }
     fn draw_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let cw = width.min((height - 60.).max(80.) * 16. / 9.);
@@ -978,41 +993,28 @@ impl Desk {
                 controls = controls.child(head);
                 body = body.child(content);
             }
-            "Shows" | "Scripture" => {
+            "Scripture" => {
+                let (head, content) = self.scripture_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
+            }
+            "Shows" => {
                 controls = controls
-                    .child(button(
-                        cx,
-                        "import",
-                        if self.drawer == "Scripture" {
-                            "Import Bible XML"
-                        } else {
-                            "Import shows"
-                        },
-                        Open(self.drawer),
-                    ))
+                    .child(button(cx, "import", "Import shows", Open(self.drawer)))
                     .child(div().w(px(245.)).child(input(&self.query)))
                     .child(button(cx, "search", "Search", Search));
-                if self.drawer == "Shows" {
-                    controls = controls.child(button(cx, "add", "New show", New));
-                    body = body.child(
-                        row().flex_wrap().gap_2().children(
-                            p.shows
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, s)| s.name().to_lowercase().contains(&self.filter))
-                                .map(|(i, s)| {
-                                    button(cx, "show", s.name().to_owned(), Select(i)).bg(rgb(DARK))
-                                }),
-                        ),
-                    );
-                } else {
-                    for &i in &self.results {
-                        let (r, t) = &self.bible[i];
-                        body = body.child(
-                            button(cx, "add", format!("{r}     {t}"), Verse(i)).justify_start(),
-                        );
-                    }
-                }
+                controls = controls.child(button(cx, "add", "New show", New));
+                body = body.child(
+                    row().flex_wrap().gap_2().children(
+                        p.shows
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, s)| s.name().to_lowercase().contains(&self.filter))
+                            .map(|(i, s)| {
+                                button(cx, "show", s.name().to_owned(), Select(i)).bg(rgb(DARK))
+                            }),
+                    ),
+                );
             }
             "Media" => {
                 controls = controls
@@ -1084,25 +1086,9 @@ impl Desk {
                     ));
             }
             "Templates" => {
-                controls = controls.child("Apply a background to the current show");
-                body = body.child(
-                    row().gap_2().flex_wrap().children(
-                        [
-                            ("Night", "night"),
-                            ("Black", "#000000"),
-                            ("Violet", "#402852"),
-                            ("Indigo", "#1e2650"),
-                            ("Pine", "#184643"),
-                            ("Wine", "#622441"),
-                        ]
-                        .map(|(n, b)| {
-                            button(cx, "", n, Template(b))
-                                .w(px(125.))
-                                .h(px(75.))
-                                .bg(rgb(color(b, 0x111728)))
-                        }),
-                    ),
-                );
+                let (head, content) = self.template_tray(cx);
+                controls = controls.child(head);
+                body = body.child(content);
             }
             "Calendar" => {
                 controls = controls
@@ -1111,10 +1097,39 @@ impl Desk {
                     .child("Date")
                     .child(div().w(px(160.)).child(input(&self.date)))
                     .child(button(cx, "save", "Save event", Planning));
-                body = body.child(input(&self.agenda).h(px(75.)));
+                body = body.child(
+                    row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(input(&self.agenda).h(px(75.))),
+                        )
+                        .child(
+                            col()
+                                .w(px(355.))
+                                .gap_1()
+                                .child(input(&self.order.name))
+                                .child(
+                                    row()
+                                        .gap_1()
+                                        .child(button(
+                                            cx,
+                                            "save",
+                                            "Section before show",
+                                            Section(false),
+                                        ))
+                                        .when(p.section(self.selection.show).is_some(), |b| {
+                                            b.child(button(cx, "delete", "Remove", Section(true)))
+                                        }),
+                                ),
+                        ),
+                );
             }
             "Functions" => {
                 controls = controls
+                    .child(button(cx, "timer", "Timeline", Page("Timeline")))
                     .child(icon("timer", 20., PINK))
                     .child("Countdown")
                     .child(div().w(px(70.)).child(input(&self.minutes)))

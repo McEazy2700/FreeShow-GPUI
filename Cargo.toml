@@ -20,6 +20,7 @@ libc = "=0.2.186"
 uuid = { version = "1", features = ["v4"] }
 rust-embed = { version = "8", features = ["debug-embed"] }
 chrono = "0.4"
+chrono-tz = "0.10"
 roxmltree = "0.21"
 image = { version = "0.25", default-features = false }
 dirs = "6"

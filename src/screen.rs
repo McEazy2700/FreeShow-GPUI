@@ -240,13 +240,13 @@ impl Screen {
             let next = self.next.as_deref();
             [
                 build(
-                    current.map(|c| c.text.clone()).unwrap_or_default(),
+                    current.map(|c| c.text.to_string()).unwrap_or_default(),
                     0xfefefe,
                     452.,
                     101.,
                 ),
                 build(
-                    current.map(|c| c.notes.clone()).unwrap_or_default(),
+                    current.map(|c| c.notes.to_string()).unwrap_or_default(),
                     0xffdc88,
                     116.,
                     42.,
@@ -438,6 +438,7 @@ fn items(c: &Cue, w: f32, hide_text: bool, hide_bg: bool, fonts: &WindowTextSyst
     view
 }
 pub struct Output {
+    pub snapshot: Option<crate::stage::Snapshot>,
     pub presented: video::Presented,
     pub scene: Screen,
     pub stage: bool,
@@ -445,9 +446,11 @@ pub struct Output {
 }
 impl Render for Output {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        if !self.stage {
+        if !self.stage || self.snapshot.as_ref().is_some_and(|v| v.has_output()) {
             self.presented.update(&self.scene.motion, window);
             self.scene.animate(window);
+        } else {
+            self.presented.update(&None, window);
         }
         let view = window.viewport_size();
         let w = f32::from(view.width).min(f32::from(view.height) * 16. / 9.);
@@ -468,7 +471,11 @@ impl Render for Output {
                 }
             })
             .child(if self.stage {
-                self.scene.stage(w, window.text_system())
+                if let Some(layout) = &self.snapshot {
+                    layout.draw(&self.scene, w, window.text_system())
+                } else {
+                    self.scene.stage(w, window.text_system())
+                }
             } else {
                 self.scene.frame(w, window.text_system())
             })

@@ -144,8 +144,8 @@ pub struct Cue {
     pub index: usize,
     pub child: bool,
     pub accent: u32,
-    pub notes: String,
-    pub text: String,
+    pub notes: gpui::SharedString,
+    pub text: gpui::SharedString,
     pub bg: String,
     pub layers: Arc<Vec<Layer>>,
     pub image: Option<PathBuf>,
@@ -287,8 +287,9 @@ impl Show {
                 );
                 // One set of text, position and font attributes per source slide.
                 // Background, timer and disabled flags belong to each occurrence.
-                let (layers, text) = if let Some(&pos) = seen.get(k) {
-                    (cues[pos].layers.clone(), cues[pos].text.clone())
+                let (layers, text, notes) = if let Some(&pos) = seen.get(k) {
+                    let base = &cues[pos];
+                    (base.layers.clone(), base.text.clone(), base.notes.clone())
                 } else {
                     seen.insert(k, cues.len());
                     if i == 0 {
@@ -309,7 +310,11 @@ impl Show {
                         .map(|l| l.text.as_str())
                         .collect::<Vec<_>>()
                         .join("\n");
-                    (Arc::new(layers), text)
+                    (
+                        Arc::new(layers),
+                        text.into(),
+                        gpui::SharedString::new(string(&slide["notes"])),
+                    )
                 };
                 let disabled = opts["disabled"] == true || entry["disabled"] == true;
                 let prior = (image.clone(), motion.clone());
@@ -345,7 +350,7 @@ impl Show {
                     accent,
                     index,
                     child: i > 0,
-                    notes: string(&slide["notes"]).into(),
+                    notes,
                     text,
                     bg: bg.into(),
                     layers,
@@ -625,6 +630,20 @@ mod tests {
         s.order().push(json!({"id":"bad"}));
         assert!(s.compile().is_err());
         assert!(Show::parse("{}").is_err());
+    }
+    #[test]
+    fn repeated_large_slides_share_notes_and_audience_text() {
+        let long = "Word ".repeat(10_000);
+        let mut s = Show::new("Reading", &[("Text", &long)]);
+        s.data["slides"][&s.cues[0].id]["notes"] = json!(long);
+        *s.order() = vec![s.order()[0].clone(); 1000];
+        s.compile().unwrap();
+        let first = &s.cues[0];
+        for cue in &s.cues {
+            assert_eq!(first.text.as_ptr(), cue.text.as_ptr());
+            assert_eq!(first.notes.as_ptr(), cue.notes.as_ptr());
+            assert!(Arc::ptr_eq(&first.layers, &cue.layers));
+        }
     }
     #[test]
     fn project_round_trip() {

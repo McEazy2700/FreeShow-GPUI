@@ -48,12 +48,15 @@ fn operator_windows() {
             loop {
                 Timer::after(Duration::from_millis(110)).await;
                 assert!(
-                    started.elapsed() < Duration::from_secs(45),
+                    started.elapsed() < Duration::from_secs(75),
                     "Window test stalled at {step}"
                 );
                 let advance = handle
                     .update(cx, |_, w, cx| {
                         if step == 0 && desk.read(cx).show().name() != "Rehearsal" {
+                            return false;
+                        }
+                        if matches!(step, 54 | 57) && !desk.read(cx).scripture_ready() {
                             return false;
                         }
                         if step == 18 && desk.read(cx).screen.motion.is_none() {
@@ -82,6 +85,7 @@ fn operator_windows() {
                                 0 => {
                                     assert_eq!(d.show().cues.len(), 5);
                                     d.controls_check(w, cx);
+                                    d.timeline_check(w, cx);
                                     d.handle(Take(0), w, cx);
                                 }
                                 2 => {
@@ -203,7 +207,27 @@ fn operator_windows() {
                                     assert_eq!(d.drawer, drawer);
                                     assert_eq!(live(d), Some(4));
                                 }
-                                42 => {
+                                42..=46 => d.exercise_stage(step - 42, w, cx),
+                                47..=52 => d.exercise_planner(step - 47, w, cx),
+                                53..=57 => d.exercise_scripture(step - 53, w, cx),
+                                58 => {
+                                    d.handle(Page("Show"), w, cx);
+                                    d.handle(Select(0), w, cx);
+                                    d.order
+                                        .name
+                                        .update(cx, |f, cx| f.set_value("Opening", w, cx));
+                                    d.handle(Section(false), w, cx);
+                                    assert_eq!(d.project().section(0), Some("Opening"));
+                                    d.handle(Fold(0), w, cx);
+                                    assert_eq!(d.order.rows.len(), 1);
+                                }
+                                59 => {
+                                    d.handle(Fold(0), w, cx);
+                                    assert!(d.order.rows.len() > 1);
+                                    d.handle(Section(true), w, cx);
+                                    assert_eq!(d.project().section(0), None);
+                                }
+                                60 => {
                                     completed.store(true, Ordering::Release);
                                     d.handle(Quit, w, cx);
                                 }
@@ -213,7 +237,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 42 {
+                if step == 60 {
                     break;
                 }
                 if advance {

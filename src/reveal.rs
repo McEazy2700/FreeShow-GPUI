@@ -65,7 +65,8 @@ impl Reveal {
             .filter(|l| l.image.is_none())
             .map(|l| l.text.as_str())
             .collect::<Vec<_>>()
-            .join("\n");
+            .join("\n")
+            .into();
         snapshot.layers = Arc::new(layers);
         Arc::new(snapshot)
     }
