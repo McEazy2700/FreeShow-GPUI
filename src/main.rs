@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod library;
+#[cfg(test)]
+mod operator;
 mod project;
 mod remote;
 mod screen;
@@ -49,6 +51,10 @@ fn col() -> Div {
     div().flex().flex_col()
 }
 fn home() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = operator::DATA.get() {
+        return dir.clone();
+    }
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("FreeShow-GPUI")
@@ -74,6 +80,10 @@ fn main() {
         );
         return;
     }
+    launch(args, |_, _, _| {});
+}
+
+fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut App) + 'static) {
     Application::new().with_assets(Assets).run(move |cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -90,6 +100,7 @@ fn main() {
                 if !args.is_empty() {
                     view.update(cx, |d, cx| d.import(args, "Shows", w, cx));
                 }
+                ready(view.clone(), w, cx);
                 let desk = view.downgrade();
                 let main_id = w.window_handle().window_id();
                 cx.on_window_closed(move |cx| {

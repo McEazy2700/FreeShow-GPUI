@@ -1,0 +1,176 @@
+//! End-to-end exercise of the real presenter, window manager, input and data path.
+//! Run in a dedicated process because GPUI owns the platform event loop.
+use super::Desk;
+use super::{Arc, Cmd::*, Duration, Instant, PathBuf, Project, Show, home, json, launch, save};
+use gpui::{Keystroke, Timer};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+pub(super) static DATA: OnceLock<PathBuf> = OnceLock::new();
+
+#[test]
+#[ignore = "requires a desktop and graphics driver"]
+fn operator_windows() {
+    let folder = tempfile::tempdir().unwrap();
+    DATA.set(folder.path().into()).unwrap();
+    let path = folder.path().join("exercise.show");
+    let mut show = Show::new(
+        "Rehearsal",
+        &[
+            ("Intro", "Welcome"),
+            ("Verse", "Original"),
+            ("Break", "Skip"),
+            ("End", "Thank you"),
+        ],
+    );
+    show.order()[2]["disabled"] = json!(true);
+    let repeated = show.order()[1].clone();
+    show.order().push(repeated);
+    let id = show.cues[1].id.clone();
+    show.data["slides"][&id]["notes"] = json!("Private stage note");
+    save(&path, &show.export().unwrap()).unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let completed = done.clone();
+    launch(vec![path], move |desk, window, cx| {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let mut step = 0;
+            let started = Instant::now();
+            loop {
+                Timer::after(Duration::from_millis(110)).await;
+                assert!(
+                    started.elapsed() < Duration::from_secs(45),
+                    "Window test stalled at {step}"
+                );
+                let advance = handle
+                    .update(cx, |_, w, cx| {
+                        if step == 0 && desk.read(cx).show().name() != "Rehearsal" {
+                            return false;
+                        }
+                        eprintln!("Operator step {step}");
+                        let key = match step {
+                            1 => Some("ctrl-o"),
+                            3 | 5 | 7 => Some("right"),
+                            4 | 6 => Some("l"),
+                            8 => Some("left"),
+                            16 => Some("f1"),
+                            _ => None,
+                        };
+                        if let Some(key) = key {
+                            w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                            return true;
+                        }
+                        desk.update(cx, |d, cx| {
+                            let live = |d: &Desk| d.screen.position.as_ref().map(|v| v.1);
+                            match step {
+                                0 => {
+                                    assert_eq!(d.show().cues.len(), 5);
+                                    d.handle(Take(0), w, cx);
+                                }
+                                2 => {
+                                    assert!(d.outputs[0].is_some(), "{}", d.status);
+                                    d.handle(ToggleOutput(true), w, cx);
+                                }
+                                9 => {
+                                    assert_eq!(live(d), Some(1));
+                                    for (i, slot) in d.outputs.iter().enumerate() {
+                                        let output =
+                                            slot.expect("window missing").read(cx).unwrap();
+                                        assert_eq!(output.stage, i == 1);
+                                        let scene = &output.scene;
+                                        let current = scene.current.as_ref().unwrap();
+                                        assert_eq!(current.text, "Original");
+                                        assert_eq!(current.notes, "Private stage note");
+                                        assert_eq!(scene.next.as_ref().unwrap().text, "Thank you");
+                                    }
+                                    d.handle(Page("Edit"), w, cx);
+                                }
+                                10 => {
+                                    d.editor.body.update(cx, |f, cx| {
+                                        f.set_value("Updated\nline two", w, cx)
+                                    });
+                                    d.handle(Apply, w, cx);
+                                    assert_eq!(d.show().cues[4].text, "Updated\nline two");
+                                    assert_eq!(d.screen.current.as_ref().unwrap().text, "Original");
+                                }
+                                11 => {
+                                    d.handle(Undo(false), w, cx);
+                                    assert_eq!(d.cue().text, "Original");
+                                }
+                                12 => {
+                                    d.handle(Undo(true), w, cx);
+                                    assert_eq!(d.cue().text, "Updated\nline two");
+                                    d.handle(Page("Show"), w, cx);
+                                }
+                                13 => {
+                                    d.handle(Take(4), w, cx);
+                                    assert_eq!(
+                                        d.screen.current.as_ref().unwrap().text,
+                                        "Updated\nline two"
+                                    );
+                                }
+                                14 => {
+                                    d.handle(Overlay(0), w, cx);
+                                    assert!(!d.screen.overlay.is_empty());
+                                }
+                                15 => {
+                                    d.handle(StartTimer, w, cx);
+                                    assert!(d.screen.timer.is_some());
+                                }
+                                17 => {
+                                    for out in d.outputs.iter().flatten() {
+                                        let scene = &out.read(cx).unwrap().scene;
+                                        assert!(
+                                            scene.current.is_none()
+                                                && scene.overlay.is_empty()
+                                                && scene.timer.is_none()
+                                        );
+                                    }
+                                    d.writer.flush().unwrap();
+                                    let p = Project::read(&home().join("session.json")).unwrap();
+                                    let saved = p.shows.last().unwrap();
+                                    assert_eq!(saved.cues[1].text, "Updated\nline two");
+                                    assert_eq!(saved.cues[4].text, saved.cues[1].text);
+                                    assert_eq!(saved.cues[1].notes, "Private stage note");
+                                    d.handle(ToggleOutput(true), w, cx);
+                                }
+                                18 => {
+                                    d.handle(ToggleOutput(false), w, cx);
+                                    assert!(d.outputs.iter().all(Option::is_none));
+                                }
+                                19 => {
+                                    completed.store(true, Ordering::Release);
+                                    d.handle(Quit, w, cx);
+                                }
+                                _ => unreachable!(),
+                            }
+                        });
+                        true
+                    })
+                    .unwrap();
+                if step == 19 {
+                    break;
+                }
+                if advance {
+                    desk.read_with(cx, |d, _| {
+                        let pos = d.screen.position.as_ref().map(|v| v.1);
+                        match step {
+                            3 | 4 | 5 | 6 => assert_eq!(pos, Some(1)),
+                            7 => assert_eq!(pos, Some(3)),
+                            _ => {}
+                        }
+                    })
+                    .unwrap();
+                    step += 1;
+                }
+            }
+        })
+        .detach();
+    });
+    assert!(
+        done.load(Ordering::Acquire),
+        "GPUI quit before completing the scenario"
+    );
+}

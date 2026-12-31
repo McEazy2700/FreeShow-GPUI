@@ -52,7 +52,7 @@ cargo build --locked --release
 cargo run --locked --release
 ```
 
-GitHub Actions requires a Windows build, unit tests and executable self-test. A separate diagnostic checks whether the GPUI window opens, responds and closes on the hosted runner. It is optional because desktop and graphics support vary on virtual machines. Passing builds produce an artifact. A version tag starting with v publishes a preview release with the standalone executable and checksum.
+GitHub Actions requires a Windows build, unit tests and executable self-test. Two required desktop checks exercise operator workflows in GPUI and confirm that the packaged executable opens, responds and closes. Run the first check in a desktop session with `cargo test --locked operator_windows -- --ignored --nocapture --test-threads=1`. It uses a temporary session directory and does not access your library. Passing builds produce an artifact. A version tag starting with v publishes a preview release with the standalone executable and checksum.
 
 ## Credits and license
 

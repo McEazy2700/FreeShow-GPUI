@@ -17,7 +17,7 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Select Rust and Windows shader compiler
@@ -43,11 +43,14 @@ jobs:
           if ($test.ExitCode) { throw "Smoke test failed" }
           $hash = (Get-FileHash FreeShow-GPUI.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  FreeShow-GPUI.exe" | Set-Content FreeShow-GPUI.exe.sha256 -Encoding ascii
-      # Some hosted VMs have no interactive desktop or usable Direct3D adapter.
-      # Report that separately from failures in the mandatory binary self-test.
+      - name: Exercise operator, audience, stage, editing and persistence
+        timeout-minutes: 5
+        env:
+          RUST_MIN_STACK: 16777216
+          RUST_BACKTRACE: 1
+        run: cargo test --locked --release operator_windows -- --ignored --nocapture --test-threads=1
       - name: Check Windows GUI startup and shutdown
         shell: pwsh
-        continue-on-error: true
         timeout-minutes: 2
         run: |
           $app = Start-Process .\FreeShow-GPUI.exe -PassThru
@@ -68,7 +71,7 @@ jobs:
           } finally {
             if (!$app.HasExited) { $app.Kill() }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: FreeShow-GPUI-windows-x64
           path: |
@@ -84,7 +87,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: FreeShow-GPUI-windows-x64
       - name: Publish preview
