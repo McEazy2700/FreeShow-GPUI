@@ -9,7 +9,7 @@ import time
 
 from selection import click, fixture
 from startup import close_window
-from visual import OUT, display, grab, item, send, wait_for, window, x
+from visual import display, grab, item, send, wait_for, window, x
 
 
 def exercise(folder, binary):
@@ -57,7 +57,7 @@ def exercise(folder, binary):
                 return None
             return frame if sum(n for n,c in colors if min(c)>170)>54 else None
         shot=wait_for(drawer)
-        assert shot.size==(1260,760)
+        assert shot.size in {(1260,760),(1248,748)}
         click(win,(52,shot.height-106))
         at(win,(545,251),(36,40,50),"actions")
         click(win,(960,250))

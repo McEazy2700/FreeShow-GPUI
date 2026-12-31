@@ -36,6 +36,12 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 ## Compatibility
 
+- **[Slide buttons](src/macros/README.md)** use press and release bindings. Configure the items in Functions → Actions. Review the action and enable output clicks explicitly.
+- **[Captions](src/captions/README.md)** support private drafts, sending and clearing captions, plus reviewed local SRT or WebVTT tracks synchronized to a specific video player.
+- **[Camera boxes](src/camera_item/README.md)** show a camera inside a slide after preview and **Take to boxes**. Only the selected camera is used. Imported identifiers cannot start capture.
+- **[Metronome](src/metronome/README.md)** adds beat strips to slides or stage layouts. Tap a tempo or read the show BPM. Click sounds require an explicit local start.
+- **[Stage chat](src/stage/README.md#stage-chat)** sends short messages to stage windows using the selected layout. The operator API chat stays separate.
+
 - **[Slide and project menus](src/context_menu/README.md)** open on right-click. Edit slides privately, make a repeated group independent, select groups or mark a show as played. Escape dismisses the menu. Enter confirms the highlighted command.
 - **[Performance monitor](src/performance/README.md)** in Settings shows process CPU, memory, redraws and I/O. Click a plot to pause and inspect the same instant across all four graphs. Sampling stops when you leave.
 - **[S3 backups](src/s3/README.md)** in Settings can download the current or previous shared ZIP for local review. Uploads create separate archives with unique names. The operator confirms each transfer and credentials last only while this panel is open.
