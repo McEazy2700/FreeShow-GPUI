@@ -117,13 +117,23 @@ pub(crate) fn hit_regions(mut frame: Div, scene: &Screen, w: f32, desk: &WeakEnt
                 .h(px(height))
                 .occlude()
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    // GPUI records the press during bubbling for on_click.
+                    // Stop only a double-click to prevent fullscreen changes.
+                    if event.click_count > 1 {
+                        cx.stop_propagation();
+                        return;
+                    }
                     press(cx);
                 })
-                .on_click(move |_, _, cx| {
+                .on_click(move |event, _, cx| {
                     cx.stop_propagation();
-                    release(cx);
+                    if let ClickEvent::Mouse(e) = event
+                        && e.up.button == MouseButton::Left
+                        && e.down.click_count == 1
+                    {
+                        release(cx);
+                    }
                 }),
         );
     }
@@ -132,7 +142,7 @@ pub(crate) fn hit_regions(mut frame: Div, scene: &Screen, w: f32, desk: &WeakEnt
 
 #[cfg(test)]
 mod tests {
-    use super::{Binding,json};
+    use super::{Binding, json};
     #[test]
     fn button_ids_are_bounded_and_independent() {
         assert!(Binding::read(&json!({"press":false,"release":" "})).is_none());

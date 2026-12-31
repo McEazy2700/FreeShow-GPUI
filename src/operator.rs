@@ -262,10 +262,17 @@ fn operator_windows() {
                                         d.handle(Overlay(0), w, cx);
                                         d.handle(Take(3), w, cx);
                                         assert!(d.screen.overlay.is_empty());
+                                        // A slow GPU can deliver the last frame before the next
+                                        // test step. Hold the cue until we inspect the output.
+                                        d.handle(Lock, w, cx);
+                                        assert!(d.locked);
                                     }
                                     18 => {
                                         let out = d.outputs[0].unwrap().read(cx).unwrap();
                                         assert!(out.scene.motion.is_some());
+                                        assert_eq!(live(d), Some(3));
+                                        d.handle(Lock, w, cx);
+                                        assert!(!d.locked);
                                     }
                                     19 => {
                                         assert_eq!(
