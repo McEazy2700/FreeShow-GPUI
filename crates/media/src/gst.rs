@@ -1,21 +1,130 @@
-use super::{Control, Frame, Status};
+use super::{Control, Endpoint, Frame, Status, output};
 use anyhow::{Context, Result, ensure};
 use gstreamer::{self as gst, ClockTime, MessageView, State, prelude::*};
 use gstreamer_app::AppSink;
+use std::sync::atomic::AtomicBool;
+
+// Prefer persistent provider identifiers (e.g. a Pulse sink name). Numeric
+// indices, descriptions and device order can point at different speakers
+// after a hotplug. Providers without a stable identity remain default-only.
+fn identity(props: &gst::StructureRef) -> Option<String> {
+    let read = |key: &str| props.get::<&str>(key).ok().filter(|s| !s.trim().is_empty());
+    let api = read("device.api").unwrap_or("gst");
+    for key in [
+        "node.name",
+        "device.string",
+        "device.name",
+        "device.path",
+        "object.path",
+        "api.alsa.path",
+    ] {
+        if let Some(id) = read(key)
+            && !id.bytes().all(|v| v.is_ascii_digit())
+        {
+            return Some(format!("gst:{}:{api}:{key}:{id}", api.len()));
+        }
+    }
+    None
+}
+
+fn monitor() -> Result<gst::DeviceMonitor> {
+    gst::init()?;
+    let monitor = gst::DeviceMonitor::new();
+    monitor
+        .add_filter(Some("Audio/Sink"), None)
+        .context("No GStreamer audio output provider is installed")?;
+    Ok(monitor)
+}
+
+fn devices(monitor: &gst::DeviceMonitor) -> Vec<(Endpoint, gst::Device)> {
+    let mut devices = Vec::new();
+    for device in monitor.devices().iter().take(256) {
+        let Some(id) = device.properties().and_then(|p| identity(&p)) else {
+            continue;
+        };
+        if let Ok(info) = Endpoint::new(id, device.display_name().to_string()) {
+            devices.push((info, device.clone()));
+        }
+    }
+    devices
+}
+
+pub(super) fn outputs() -> Result<Vec<Endpoint>> {
+    // An inactive monitor performs a one-shot probe without opening a stream.
+    Ok(devices(&monitor()?).into_iter().map(|(d, _)| d).collect())
+}
+
+struct Watch {
+    monitor: gst::DeviceMonitor,
+    bus: gst::Bus,
+    pin: Endpoint,
+}
+impl Watch {
+    fn start(pin: &Endpoint) -> Result<Self> {
+        let monitor = monitor()?;
+        let bus = monitor.bus();
+        monitor.start()?;
+        Ok(Self {
+            monitor,
+            bus,
+            pin: pin.clone(),
+        })
+    }
+    fn check(&self) -> Result<()> {
+        while let Some(message) = self.bus.pop() {
+            if let MessageView::DeviceRemoved(removed) = message.view()
+                && removed
+                    .device()
+                    .properties()
+                    .and_then(|p| identity(&p))
+                    .as_deref()
+                    == Some(self.pin.id())
+            {
+                return Err(self.pin.failure("was disconnected").into());
+            }
+        }
+        Ok(())
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.monitor.stop();
+    }
+}
 
 pub(super) struct Backend {
     player: gst::Element,
     bus: gst::Bus,
     sink: Option<AppSink>,
+    watch: Option<Watch>,
 }
 impl Backend {
-    pub fn open(uri: &str, video: bool, volume: u8) -> Result<Self> {
+    pub fn open(
+        uri: &str,
+        video: bool,
+        volume: u8,
+        device: Option<&Endpoint>,
+        cancelled: &AtomicBool,
+    ) -> Result<Self> {
         gst::init()?;
         let player = gst::ElementFactory::make("playbin")
             .property("uri", uri)
             .property("mute", video)
             .property("volume", volume as f64 / 100.)
             .build()?;
+        let watch = device
+            .map(|pin| {
+                Watch::start(pin).map_err(|_| pin.failure("cannot be monitored by GStreamer"))
+            })
+            .transpose()?;
+        if let Some(watch) = &watch {
+            let pin = &watch.pin;
+            let endpoint = output::resolve(pin, Ok(devices(&watch.monitor)))?;
+            let output = endpoint
+                .create_element(None)
+                .map_err(|_| pin.failure("could not be opened by GStreamer"))?;
+            player.set_property("audio-sink", &output);
+        }
         let sink = if video {
             let caps = gst::Caps::builder("video/x-raw")
                 .field("format", "BGRA")
@@ -36,7 +145,16 @@ impl Backend {
             None
         };
         let bus = player.bus().context("Missing media bus")?;
-        let backend = Self { player, bus, sink };
+        if let Some(watch) = &watch {
+            watch.check()?;
+        }
+        let backend = Self {
+            player,
+            bus,
+            sink,
+            watch,
+        };
+        output::before_play(cancelled)?;
         backend.player.set_state(State::Playing)?;
         Ok(backend)
     }
@@ -68,6 +186,9 @@ impl Backend {
         }
     }
     pub fn tick(&mut self, state: &mut Status) -> Result<Option<Frame>> {
+        if let Some(watch) = &self.watch {
+            watch.check()?;
+        }
         while let Some(message) = self.bus.pop() {
             match message.view() {
                 MessageView::Error(e) => anyhow::bail!("Playback failed: {}", e.error()),
@@ -106,5 +227,28 @@ impl Backend {
 impl Drop for Backend {
     fn drop(&mut self) {
         let _ = self.player.set_state(State::Null);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn output_identity_is_independent_of_label_and_session_index() {
+        gst::init().unwrap();
+        let mut p = gst::Structure::builder("properties")
+            .field("device.description", "Headphones")
+            .field("device.id", "2")
+            .field("device.string", "2")
+            .build();
+        assert_eq!(identity(&p), None);
+        p.set("device.api", "pulse");
+        p.set("device.string", "alsa_output.usb.test");
+        let old = identity(&p).unwrap();
+        p.set("device.description", "Booth");
+        p.set("device.id", "12");
+        assert_eq!(identity(&p).as_deref(), Some(old.as_str()));
+        p.set("device.api", "pipewire");
+        assert_ne!(identity(&p).as_deref(), Some(old.as_str()));
     }
 }

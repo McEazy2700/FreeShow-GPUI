@@ -1,11 +1,14 @@
 //! In-process media playback. Each player owns a platform session on a worker
 //! thread. A slow UI can skip frames but can never build up a queue of them.
 pub mod camera;
+mod output;
 use anyhow::{Context, Result, ensure};
+pub use output::{Endpoint, OutputUnavailable, outputs};
 use std::{
     path::Path,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError, SyncSender},
     },
     time::{Duration, Instant},
@@ -43,23 +46,41 @@ pub struct Frame {
 #[derive(Default)]
 struct Shared {
     frame: Option<Frame>,
-    error: Option<String>,
+    error: Option<anyhow::Error>,
     status: Status,
 }
 pub struct Player {
+    cancelled: Arc<AtomicBool>,
     send: SyncSender<Control>,
     shared: Arc<Mutex<Shared>>,
 }
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
 impl Player {
     pub fn open(path: &Path, video: bool) -> Result<Self> {
-        Self::open_at(path, video, 100, false)
+        Self::open_on(path, video, None)
+    }
+    pub fn open_on(path: &Path, video: bool, device: Option<Endpoint>) -> Result<Self> {
+        Self::open_at(path, video, 100, false, device)
     }
     /// Start at the requested gain before the first sample is audible.
     pub fn open_audio(path: &Path, volume: u8) -> Result<Self> {
-        ensure!(volume <= 100, "Maximum volume is 100%");
-        Self::open_at(path, false, volume, true)
+        Self::open_audio_on(path, volume, None)
     }
-    fn open_at(path: &Path, video: bool, volume: u8, precise: bool) -> Result<Self> {
+    pub fn open_audio_on(path: &Path, volume: u8, device: Option<Endpoint>) -> Result<Self> {
+        ensure!(volume <= 100, "Maximum volume is 100%");
+        Self::open_at(path, false, volume, true, device)
+    }
+    fn open_at(
+        path: &Path,
+        video: bool,
+        volume: u8,
+        precise: bool,
+        device: Option<Endpoint>,
+    ) -> Result<Self> {
         ensure!(path.is_file(), "Media file missing");
         let uri = url::Url::from_file_path(path.canonicalize()?)
             .map_err(|_| anyhow::anyhow!("Unsupported media path"))?;
@@ -76,18 +97,29 @@ impl Player {
             ..Default::default()
         }));
         let out = shared.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stopped = cancelled.clone();
         let (send, rx) = mpsc::sync_channel::<Control>(32);
         std::thread::Builder::new()
             .name("freeshow-media".into())
             .spawn(move || {
                 let run = || -> Result<()> {
-                    let mut backend = platform::Backend::open(uri.as_str(), video, volume)?;
+                    let mut backend = platform::Backend::open(
+                        uri.as_str(),
+                        video,
+                        volume,
+                        device.as_ref(),
+                        &stopped,
+                    )?;
                     let mut state = status;
                     let start = Instant::now();
                     let mut received = false;
                     let mut last_position = None;
                     let mut wake = Duration::ZERO;
                     loop {
+                        if stopped.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
                         match rx.recv_timeout(wake) {
                             Err(RecvTimeoutError::Disconnected) => return Ok(()),
                             Err(RecvTimeoutError::Timeout) => {}
@@ -136,11 +168,15 @@ impl Player {
                     }
                 };
                 if let Err(e) = run() {
-                    out.lock().unwrap().error = Some(format!("{e:#}"));
+                    out.lock().unwrap().error = Some(e);
                 }
             })
             .context("Start media worker")?;
-        Ok(Self { send, shared })
+        Ok(Self {
+            send,
+            shared,
+            cancelled,
+        })
     }
     pub fn control(&self, c: Control) -> Result<()> {
         if let Control::Volume(n) = c {
@@ -153,7 +189,10 @@ impl Player {
     pub fn poll(&self) -> Result<Option<Frame>> {
         let mut slot = self.shared.lock().unwrap();
         if let Some(e) = &slot.error {
-            anyhow::bail!("{e}");
+            if let Some(route) = e.downcast_ref::<OutputUnavailable>() {
+                return Err(route.clone().into());
+            }
+            anyhow::bail!("{e:#}");
         }
         Ok(slot.frame.take())
     }

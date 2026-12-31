@@ -1,12 +1,15 @@
 //! WinRT owns demux, decode, clock and audio sync. Copy only frames that are
 //! requested by the player worker, reusing the same two Direct3D surfaces.
-use super::{Control, Frame, Status};
+use super::{Control, Endpoint, Frame, Status, output};
 use anyhow::{Context as _, Result, ensure};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 use windows::{
+    Devices::Enumeration::{
+        DeviceClass, DeviceInformation, DeviceInformationUpdate, DeviceWatcher,
+    },
     Foundation::{TimeSpan, TypedEventHandler, Uri},
     Graphics::DirectX::Direct3D11::IDirect3DSurface,
     Media::{
@@ -32,12 +35,89 @@ use windows::{
 };
 
 struct Apartment;
+impl Apartment {
+    fn enter() -> Result<Self> {
+        // Each media or enumeration worker owns a separate MTA initialization.
+        unsafe {
+            RoInitialize(RO_INIT_MULTITHREADED)?;
+        }
+        Ok(Self)
+    }
+}
 impl Drop for Apartment {
     fn drop(&mut self) {
         // The worker that initialized this apartment owns all of its objects.
         unsafe { RoUninitialize() }
     }
 }
+fn devices() -> Result<Vec<(Endpoint, DeviceInformation)>> {
+    let all = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::AudioRender)?.get()?;
+    let mut devices = Vec::new();
+    for i in 0..all.Size()?.min(256) {
+        let device = all.GetAt(i)?;
+        if device.IsEnabled()?
+            && let Ok(info) = Endpoint::new(device.Id()?.to_string(), device.Name()?.to_string())
+        {
+            devices.push((info, device));
+        }
+    }
+    Ok(devices)
+}
+
+pub(super) fn outputs() -> Result<Vec<Endpoint>> {
+    let _apartment = Apartment::enter()?;
+    Ok(devices()?.into_iter().map(|(d, _)| d).collect())
+}
+
+// Only named sessions own a watcher. A callback may race shutdown, so it
+// holds no COM handles and never talks to the media player or the GPUI desk.
+struct Watch {
+    watcher: DeviceWatcher,
+    pin: Endpoint,
+    removed: Arc<AtomicBool>,
+}
+impl Watch {
+    fn start(pin: &Endpoint) -> Result<Self> {
+        let watcher = DeviceInformation::CreateWatcherDeviceClass(DeviceClass::AudioRender)?;
+        let removed = Arc::new(AtomicBool::new(false));
+        let flag = removed.clone();
+        let id = HSTRING::from(pin.id());
+        // Register the full discovery lifecycle before Start as required
+        // by DeviceWatcher. Only removal of this endpoint stops playback.
+        watcher.Added(&TypedEventHandler::<DeviceWatcher, DeviceInformation>::new(
+            |_, _| Ok(()),
+        ))?;
+        watcher.Updated(
+            &TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(|_, _| Ok(())),
+        )?;
+        watcher.Removed(
+            &TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(move |_, update| {
+                if update.ok()?.Id()? == id {
+                    flag.store(true, Ordering::Release);
+                }
+                Ok(())
+            }),
+        )?;
+        watcher.Start()?;
+        Ok(Self {
+            watcher,
+            pin: pin.clone(),
+            removed,
+        })
+    }
+    fn check(&self) -> Result<()> {
+        if self.removed.load(Ordering::Acquire) {
+            return Err(self.pin.failure("was disconnected").into());
+        }
+        Ok(())
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.watcher.Stop();
+    }
+}
+
 #[derive(Default)]
 struct Events {
     frame: AtomicBool,
@@ -49,21 +129,41 @@ pub(super) struct Backend {
     session: MediaPlaybackSession,
     events: Arc<Events>,
     surface: Option<Surface>,
+    watch: Option<Watch>,
     _apartment: Apartment,
 }
 
 impl Backend {
-    pub fn open(uri: &str, video: bool, volume: u8) -> Result<Self> {
-        // A dedicated worker is created for each session. Only successful
-        // initialization is balanced by the guard, after the COM handles drop.
-        unsafe {
-            RoInitialize(RO_INIT_MULTITHREADED)?;
-        }
-        let apartment = Apartment;
+    pub fn open(
+        uri: &str,
+        video: bool,
+        volume: u8,
+        device: Option<&Endpoint>,
+        cancelled: &AtomicBool,
+    ) -> Result<Self> {
+        let apartment = Apartment::enter()?;
         let events = Arc::new(Events::default());
         let player = MediaPlayer::new()?;
         let session = player.PlaybackSession()?;
         player.SetAutoPlay(false)?;
+        // Leave AudioDevice unset for the Windows default. Explicit routes
+        // must resolve to an enabled render endpoint before loading the URI.
+        let watch = device
+            .map(|pin| Watch::start(pin).map_err(|_| pin.failure("cannot be monitored by Windows")))
+            .transpose()?;
+        if let Some(pin) = device {
+            let endpoint = output::resolve(pin, devices())?;
+            player
+                .SetAudioDevice(&endpoint)
+                .map_err(|_| pin.failure("could not be assigned by Windows"))?;
+            let assigned = player
+                .AudioDevice()
+                .and_then(|d| d.Id())
+                .map_err(|_| pin.failure("could not be verified by Windows"))?;
+            if assigned.to_string() != pin.id() {
+                return Err(pin.failure("was not selected by Windows").into());
+            }
+        }
         player.SetVolume(volume as f64 / 100.)?;
         player.SetIsLoopingEnabled(video)?;
         player.SetIsMuted(video)?;
@@ -93,12 +193,17 @@ impl Backend {
         ))?;
         let source = MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(uri))?)?;
         player.SetSource(&source)?;
+        if let Some(watch) = &watch {
+            watch.check()?;
+        }
+        output::before_play(cancelled)?;
         player.Play()?;
         Ok(Self {
             player,
             session,
             events,
             surface: None,
+            watch,
             _apartment: apartment,
         })
     }
@@ -127,6 +232,9 @@ impl Backend {
         }
     }
     pub fn tick(&mut self, state: &mut Status) -> Result<Option<Frame>> {
+        if let Some(watch) = &self.watch {
+            watch.check()?;
+        }
         ensure!(
             !self.events.failed.load(Ordering::Acquire),
             "Windows could not play this file. Check its format and installed codecs."
