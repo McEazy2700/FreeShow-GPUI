@@ -253,7 +253,7 @@ impl<T: Stream> Deck<T> {
     fn open(&mut self, cross: u64, back: bool) -> Result<()> {
         // A broken imported playlist must never spin on a looping entry.
         for _ in 0..self.list.songs.len().min(32) {
-            match Voice::start(
+            match Voice::<T>::start(
                 &self.list,
                 self.order.current(),
                 cross,
