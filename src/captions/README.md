@@ -1,0 +1,51 @@
+# Native captions
+
+In Edit, choose **Add captions** on a slide. The preview uses sample text so
+you can place the item and adjust the font, alignment, color, backdrop and
+timeout. You can also import a FreeShow slide with a `captions` item.
+The native renderer uses the item rectangle, common text styles from
+`captions.style`, and `captions.showtime` in seconds.
+
+Take the slide, then open **Live → Captions** (Ctrl+0 opens Live).
+All visible caption items share one local feed. The panel shows the current
+message separately from the private draft. The green Captions button returns
+to the panel while the feed is active.
+
+* Type a draft and click **Send caption** to replace the feed. Changing or
+  erasing the draft does not change the live message. By default each item
+  expires after its own timeout, from 1 to 60 seconds. Toggle **Use item
+  timeout** to **Hold until stopped** before sending to keep the next
+  message on screen. A held message can follow you to another slide with a
+  caption item.
+* For video, choose a local UTF-8 `.srt` or `.vtt` file with **Choose file…**.
+  Review the cues with Previous and Next. **Copy to draft** lets you edit and
+  send a cue manually. To synchronize the file, take a video and choose
+  **Start for current video**. Positive delays show captions later. Adjust
+  the offset by 100 ms or one second, up to a minute either way.
+  Pauses, seeks and loops follow the decoder position. Hiding the background
+  suppresses timed subtitles. Ending or replacing the video stops the timed
+  feed. Start it again explicitly for a new video.
+* **Stop captions** clears the live feed even when locked. **Remove file**
+  releases the in-memory track. The draft and loaded subtitles are local to
+  the session. The show saves item styling only. Output capture or broadcast
+  includes visible captions just like any other projected text.
+
+This implementation uses operator-provided text only. Imported room IDs,
+translation settings and speech credentials are ignored. There is no
+microphone activation, recording, machine translation or browser connection.
+Other FreeShow item properties are preserved when editing a show, so review
+source files before sharing them with others.
+
+## File support and verification
+
+The file picker loads a snapshot of a regular file up to 2 MiB and 20,000
+cues. Use file-relative times and millisecond precision. Cues are plain
+text, at most 512 characters and six lines. Four simultaneous cues and eight
+combined lines are supported within the merged-text limits. Positioning,
+styles, regions and word-level timing are ignored. WebVTT timestamp maps
+are unsupported. Files are never inferred from video paths.
+
+Run `cargo test captions::tests` for parser, timing and editing tests. The
+ignored operator window test also exercises draft isolation, sending, lock,
+stopping, unarmed subtitles and cue copying. Run desktop tests only inside
+a private Xvfb display because they generate real keyboard and mouse events.
