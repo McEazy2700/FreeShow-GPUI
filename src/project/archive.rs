@@ -44,8 +44,10 @@ fn relink(v: &mut V, paths: &HashMap<String, String>) -> Result<()> {
         V::Object(items) => {
             let mut changed = Vec::new();
             for (k, v) in items.iter_mut() {
-                if matches!(k.as_str(), "path" | "id" | "src" | "backgroundImage")
-                    && let Some(p) = lookup(paths, string(v))
+                if matches!(
+                    k.as_str(),
+                    "path" | "id" | "src" | "backgroundImage" | "backgroundPath"
+                ) && let Some(p) = lookup(paths, string(v))
                 {
                     *v = V::String(p.clone());
                 } else if k == "files"
@@ -78,7 +80,7 @@ fn relink(v: &mut V, paths: &HashMap<String, String>) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn unpack(file: File, folder: &Path) -> Result<V> {
+pub(crate) async fn unpack(file: File, folder: &Path) -> Result<V> {
     let mut zip = ZipFileReader::new(BufReader::new(AllowStdIo::new(file))).await?;
     let mut names = HashMap::new();
     ensure!(
@@ -217,6 +219,11 @@ fn references(data: &V) -> BTreeSet<String> {
         }
     }
     let mut files = BTreeSet::new();
+    if data["template"]["items"].is_array() {
+        items(&mut files, &data["template"]);
+        add(&mut files, &data["template"]["settings"]["backgroundPath"]);
+        return files;
+    }
     for entry in data["project"]["shows"].as_array().into_iter().flatten() {
         if matches!(
             string(&entry["type"]),
@@ -308,7 +315,7 @@ fn validate_media(file: &mut File, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn pack(mut data: V, destination: &Path) -> Result<usize> {
+pub(crate) async fn pack(mut data: V, destination: &Path) -> Result<usize> {
     let files = references(&data);
     ensure!(files.len() <= MAX_ASSETS, "Too many assets");
     data["files"] = json!(files);

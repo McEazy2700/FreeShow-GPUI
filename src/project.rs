@@ -8,7 +8,7 @@ use std::{
     io::{Read, Seek},
     path::Path,
 };
-mod archive;
+pub(crate) mod archive;
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20000;
 
