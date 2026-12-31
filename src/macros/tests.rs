@@ -1,0 +1,221 @@
+use super::{
+    Button, Edit, Revision, edit,
+    model::{self, Arg, Op, Plan, Run, TYPES, Target, immediate, rows},
+};
+use crate::{Cmd, Desk, Project, Show, V, json};
+use freeshow_controls::Action as A;
+use gpui::{Context, Window};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+fn sample(table: V) -> Project {
+    let mut p = Project::empty();
+    p.shows[0] = Arc::new(Show::new("Demo", &[("Intro", "One"), ("Verse", "Two")]));
+    p.interchange_data = Some(Arc::new(
+        json!({"manifest":{"project":{"id":"service"},"actions":table,"custom":{"keep":true}}}),
+    ));
+    p
+}
+fn target() -> Target {
+    Target::Button("a".into())
+}
+fn index(key: &str) -> usize {
+    TYPES.iter().position(|t| t.0 == key).unwrap()
+}
+fn timed() -> Project {
+    sample(
+        json!({"a":{"name":"Blackout","triggers":["wait","clear_slide","wait:1","clear_background"],"actionValues":{"wait":{"number":0.5},"wait:1":{"number":2}}}}),
+    )
+}
+#[test]
+fn waits_are_relative_to_each_executed_step_and_never_busy_loop() {
+    let now = Instant::now();
+    let mut run = Run::new(Arc::new(Plan::compile(&timed(), target()).unwrap()), now);
+    assert_eq!(run.advance(now), Some(Op::Wait(Duration::from_millis(500))));
+    assert_eq!(run.advance(now + Duration::from_millis(499)), None);
+    let late = now + Duration::from_secs(4);
+    assert_eq!(run.advance(late), Some(Op::Control(A::ClearSlide)));
+    assert_eq!(run.advance(late), Some(Op::Wait(Duration::from_secs(2))));
+    assert_eq!(run.advance(late), None);
+    let end = late + Duration::from_secs(2);
+    assert_eq!(run.advance(end), Some(Op::Control(A::ClearBackground)));
+    assert!(run.complete(end));
+}
+#[test]
+fn nested_actions_expand_in_order_and_cycles_are_rejected() {
+    let mut p = sample(
+        json!({"a":{"name":"Top","triggers":["next_slide","run_action","previous_slide"],"actionValues":{"run_action":{"id":"b"}}},"b":{"name":"Nested","triggers":["clear_audio"]}}),
+    );
+    let plan = Plan::compile(&p, target()).unwrap();
+    assert_eq!(plan.steps.len(), 3);
+    assert_eq!(plan.steps[1].op, Op::Control(A::ClearAudio));
+    Arc::make_mut(p.interchange_data.as_mut().unwrap())["manifest"]["actions"]["b"] =
+        json!({"triggers":["run_action"],"actionValues":{"run_action":{"id":"a"}}});
+    assert!(Plan::compile(&p, target()).is_err());
+}
+#[test]
+fn untrusted_chains_are_rejected_as_a_whole() {
+    for row in [
+        json!({"name":"A","triggers":["clear_audio","send_rest_command"]}),
+        json!({"name":"A","triggers":["play_media"]}),
+        json!({"name":"A","triggers":["start_camera"]}),
+        json!({"name":"A","triggers":["send_midi"]}),
+        json!({"name":"A","triggers":["lock_output"]}),
+        json!({"name":"A","triggers":["start_output_recording"]}),
+        json!({"name":"A","triggers":["clear_audio"],"conditions":{"clear_audio":{"value":false}}}),
+        json!({"name":"A","triggers":["wait"],"actionValues":{"wait":{"number":-1}}}),
+        json!({"name":"A","triggers":["wait"],"actionValues":{"wait":{"number":1e18}}}),
+        json!({"name":"A","triggers":["run_action"],"actionValues":{"run_action":{"id":"missing"}}}),
+        json!({"name":"A","triggers":vec!["next_slide";129]}),
+        json!({"name":"A","triggers":["clear_slide"],"enabled":false}),
+        json!({"name":"A","triggers":["clear_slide"],"enabled":"false"}),
+    ] {
+        let p = sample(json!({"a":row}));
+        assert!(Plan::compile(&p, target()).is_err(), "{row}");
+    }
+    assert!(!immediate(&json!({"triggers":["wait","clear_audio"]})));
+    assert!(!immediate(&json!({"triggers":vec!["clear_audio";129]})));
+    assert!(!immediate(
+        &json!({"triggers":["clear_audio"],"enabled":"false"})
+    ));
+    assert!(immediate(
+        &json!({"triggers":["clear_audio","clear_background:2"]})
+    ));
+}
+#[test]
+fn repeated_trigger_edits_preserve_independent_values_and_opaque_project_fields() {
+    let p = sample(json!({}));
+    let (p, key) = edit::apply(&p, (0, 0), "", Edit::Create, "Demo", "").unwrap();
+    let change = |p: &Project, edit, value: &str| {
+        edit::apply(p, (0, 0), &key, edit, "Demo", value).unwrap().0
+    };
+    let p = change(&p, Edit::Add(index("wait")), "3");
+    let p = change(&p, Edit::Duplicate(0), "");
+    let p = change(&p, Edit::Update(1), "0.25");
+    let p = change(&p, Edit::Shift(1, -1), "");
+    let plan = Plan::compile(&p, Target::Button(key.clone())).unwrap();
+    assert_eq!(plan.steps[0].op, Op::Wait(Duration::from_millis(250)));
+    assert_eq!(plan.steps[1].op, Op::Wait(Duration::from_secs(3)));
+    let p = change(&p, Edit::Remove(0), "");
+    let doc: V = serde_json::from_slice(&p.interchange().unwrap()).unwrap();
+    assert_eq!(
+        doc["actions"][&key]["actionValues"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(doc["custom"]["keep"], true);
+}
+#[test]
+fn new_project_keeps_named_actions_and_links_across_export_import() {
+    let (p, key) = edit::apply(&Project::empty(), (0, 0), "", Edit::Create, "Pause", "").unwrap();
+    let (p, _) = edit::apply(&p, (0, 0), &key, Edit::Add(index("wait")), "", "4").unwrap();
+    let (p, _) = edit::apply(&p, (0, 0), &key, Edit::Attach(true), "", "").unwrap();
+    let doc: V = serde_json::from_slice(&p.interchange().unwrap()).unwrap();
+    let imported = Project::from_data(doc).unwrap();
+    let named = Plan::compile(&imported, Target::Button(key)).unwrap();
+    assert_eq!(named.name, "Pause");
+    let linked = Plan::compile(&imported, Target::Slide(0, 0)).unwrap();
+    assert_eq!(linked.steps[0].op, Op::Wait(Duration::from_secs(4)));
+}
+#[test]
+fn occurrence_links_roundtrip_and_arming_is_invalidated_by_show_or_project_replacement() {
+    let mut p = timed();
+    let s = Arc::make_mut(&mut p.shows[0]);
+    let row = s.order()[0].clone();
+    s.order().push(row);
+    s.compile().unwrap();
+    let (p, _) = edit::apply(&p, (0, 2), "a", Edit::Attach(true), "", "").unwrap();
+    let show = &p.shows[0];
+    assert!(rows(show, &show.cues[0]).is_null());
+    assert!(model::linked(&rows(show, &show.cues[2])[0], "a"));
+    assert_eq!(
+        Plan::compile(&p, Target::Slide(0, 2)).unwrap().steps.len(),
+        4
+    );
+    assert!(Plan::compile(&p, Target::Slide(0, 0)).is_err());
+    let revision = Revision::new(&p);
+    let clone = p.clone();
+    assert!(revision.matches(&clone));
+    let mut replaced = p.clone();
+    replaced.shows[0] = Arc::new((**show).clone());
+    assert!(!revision.matches(&replaced));
+    let (edited, _) = edit::apply(&p, (0, 2), "a", Edit::Rename, "New", "").unwrap();
+    assert!(!revision.matches(&edited));
+    let (detached, _) = edit::apply(&p, (0, 2), "a", Edit::Attach(false), "", "").unwrap();
+    assert!(Plan::compile(&detached, Target::Slide(0, 2)).is_err());
+}
+#[test]
+fn indices_are_one_based_in_the_editor_and_zero_based_in_show_files() {
+    let spec = &TYPES[index("index_select_slide")];
+    assert_eq!(spec.2, Arg::Index);
+    assert_eq!(model::args(spec, "2").unwrap()["index"], 1);
+    for invalid in ["", "0", "-1", "NaN", "1.25", "999999"] {
+        assert!(model::args(spec, invalid).is_err())
+    }
+    let (p, _) = edit::apply(&timed(), (0, 1), "a", Edit::Current, "", "").unwrap();
+    let op = Plan::compile(&p, target())
+        .unwrap()
+        .steps
+        .last()
+        .unwrap()
+        .op
+        .clone();
+    assert!(matches!(
+        op.command(&p, 0).unwrap(),
+        A::Cue { index: 1, .. }
+    ));
+    assert!(op.command(&timed(), 0).is_err());
+}
+
+impl Desk {
+    pub(crate) fn macros_check(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(crate::operator::DATA.get().is_some());
+        let saved = self.selection.clone();
+        let before = self.screen.clone();
+        let (project, _) = edit::apply(&timed(), (0, 0), "a", Edit::Attach(true), "", "").unwrap();
+        self.selection.project = project;
+        self.selection.show = 0;
+        self.selection.cue = 0;
+        self.handle(Cmd::Page("Actions"), w, cx);
+        self.handle(Cmd::Take(0), w, cx);
+        assert!(self.macros.running.is_none());
+        let arm = |d: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+            d.macro_button(Button::Review(Target::Slide(0, 0)), w, cx)
+                .unwrap();
+            d.macro_button(Button::Arm, w, cx).unwrap();
+            d.handle(Cmd::Take(0), w, cx);
+            assert!(d.macros.running.is_some());
+        };
+        arm(self, w, cx);
+        let serial = self.macros.serial;
+        let now = Instant::now();
+        self.macro_tick(serial, now, w, cx);
+        assert!(!self.screen.hide_text);
+        self.handle(Cmd::Lock, w, cx);
+        assert!(
+            self.macro_tick(serial, now + Duration::from_secs(3), w, cx)
+                .is_none()
+        );
+        assert!(!self.screen.hide_text && self.macros.armed.is_empty());
+        self.handle(Cmd::Lock, w, cx);
+        arm(self, w, cx);
+        let serial = self.macros.serial;
+        let now = Instant::now();
+        self.macro_tick(serial, now, w, cx);
+        self.macro_tick(serial, now + Duration::from_secs(1), w, cx);
+        assert!(self.screen.hide_text);
+        self.macro_button(Button::Stop, w, cx).unwrap();
+        assert!(
+            self.macro_tick(serial, now + Duration::from_secs(9), w, cx)
+                .is_none()
+        );
+        assert!(!self.screen.hide_bg);
+        self.selection = saved;
+        self.screen = before;
+        self.handle(Cmd::Page("Show"), w, cx);
+    }
+}
