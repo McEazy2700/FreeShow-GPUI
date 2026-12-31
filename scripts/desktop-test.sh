@@ -27,3 +27,11 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/spectrum.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/selection.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/media_browser.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/remote.py "$1" target/debug/freeshow-gpui
+if [[ -n "${FREESHOW_EXCHANGE:-}" ]]; then
+  "${FREESHOW_READERS:-python3}" scripts/chart_exchange.py "$FREESHOW_EXCHANGE/charts.pptx"
+  "${FREESHOW_READERS:-python3}" scripts/exports.py "$1" target/debug/freeshow-gpui "$FREESHOW_EXCHANGE/handout.pdf" "$FREESHOW_EXCHANGE/show.pptx"
+  /usr/bin/python3 scripts/chart_projection.py "$1" target/debug/freeshow-gpui "$FREESHOW_EXCHANGE/charts.pptx"
+fi

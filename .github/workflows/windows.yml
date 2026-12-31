@@ -194,7 +194,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 x11-utils libxtst6 \
-            imagemagick zbar-tools python3-pil tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
+            imagemagick zbar-tools python3-pil python3-venv poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
             mesa-vulkan-drivers libvulkan-dev libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libfontconfig1-dev libwayland-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-base
@@ -206,12 +206,22 @@ jobs:
       - name: Build and test on Linux
         run: |
           cargo build --locked
+          mkdir -p "$RUNNER_TEMP/exchange"
+          FREESHOW_PDF_FIXTURE="$RUNNER_TEMP/exchange/handout.pdf" \
+          FREESHOW_PPTX_FIXTURE="$RUNNER_TEMP/exchange/show.pptx" \
+          FREESHOW_CHART_FIXTURE="$RUNNER_TEMP/exchange/charts.pptx" \
           cargo test --workspace --locked
+      - name: Prepare independent document readers
+        run: |
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/readers"
+          "$RUNNER_TEMP/readers/bin/pip" install --only-binary=:all: python-pptx==1.0.2 openpyxl==3.1.5
+          echo "FREESHOW_READERS=$RUNNER_TEMP/readers/bin/python3" >> "$GITHUB_ENV"
+          echo "FREESHOW_EXCHANGE=$RUNNER_TEMP/exchange" >> "$GITHUB_ENV"
       - name: Exercise native operator and inspect rendered output
         run: |
           set -o pipefail
           mkdir -p visual-results
-          if ! timeout -k 5s 420s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
+          if ! timeout -k 5s 600s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
             tail -n 7 visual-results/desktop.log | cut -c1-240 | sed 's/^/::error::/'
             if [ -f visual-results/process.log ]; then
               tail -n 8 visual-results/process.log | cut -c1-240 | sed 's/^/::error::/'

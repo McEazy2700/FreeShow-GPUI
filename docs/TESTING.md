@@ -7,6 +7,11 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
 | Clean launch | `scripts/startup.py` opens new English and Spanish profiles without input, measures the callback on the next frame, checks rendered pixels on the operator and sends the window manager close request. | Real GPU startup, driver changes, high DPI and other locales |
+| Multi-selection | [Ctrl-click and range selection](selection.png) with three independent copies. Duplicate and undo must preserve the audience pixels and recover the exact original show in `scripts/selection.py`. | Touch input |
+| Remote | [Live, browse and take](remote-navigation.png) against an isolated HTTP/1.1 host with 4,998 rows and one list transfer. `scripts/remote.py` checks first paint without a click and actual target index. | Venue network conditions |
+| Media browser | [Browse and filter](media-drawer.png). Find the last file among 5,000 entries, attach it to slide two, then verify held, taken and undone colors. | Mechanical drives, missing removable disks |
+| Chart exchange | [Four exported charts projected after reimport](exported-charts.jpg). Independent Python readers compare numeric data and categories against corresponding worksheet rows. | Live Office applications |
+| Windows playback | [Windows job](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53052908706/job/164279304743) exercised native WinRT playback, pause, seek, loop wrap and end on a silent H.264 fixture. | Audio decoding, physical routing, vendor codecs |
 | Operator and keyboard | The separate `operator_windows` process opens a temporary service, drives GPUI, checks linked edits, undo, redo, locking, disabled slides, views, autosave and clearing all layers. | Keyboard layouts, high DPI and screen reader behavior |
 | Audience and stage | `scripts/visual.py` saves screenshots of both windows, checks text with OCR, examines colors and frame changes, and verifies stage notes stay off the projector. | Physical projectors, different scaling across displays, reconnecting monitors, frame timing under sustained load |
 | File import | `scripts/import_visual.py` opens nine documents with the application executable. It reads audience text after each take, including repeated chorus order, PDF and PowerPoint pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
@@ -28,7 +33,7 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 ## Reproduction
 
-Run `cargo test --locked --workspace` with the media dependencies described in the README. The layout timing probe and desktop scenario are opt-in because they require different execution environments. Windows Actions runs the scenario as a separate process.
+Run `cargo test --locked --workspace` with the media dependencies described in the README. The timing probes and desktop scenario are opt-in because they require different execution environments. Windows Actions runs the scenario as a separate process.
 
 On Linux, run the following on an isolated virtual desktop. The desktop script injects input. Close any older instances on the test display first. Install zbar-tools for the QR verification. See the workflow for the complete Ubuntu package list.
 
@@ -73,12 +78,14 @@ A second Linux build with only the code generation unit count changed to one wei
 
 ## Export interoperability
 
-Run these with fresh paths on an isolated Linux X11 test display. The independent readers use python-pptx and Poppler. The projector test uses the same display setup as `scripts/import_visual.py`.
+Run these with fresh paths on an isolated Linux X11 test display. The independent readers use python-pptx, openpyxl and Poppler. The projector test uses the same display setup as `scripts/import_visual.py`.
 
 ```sh
 out=$(mktemp -d)
-FREESHOW_PDF_FIXTURE="$out/handout.pdf" FREESHOW_PPTX_FIXTURE="$out/deck.pptx" cargo test --locked --workspace
+FREESHOW_CHART_FIXTURE="$out/charts.pptx" FREESHOW_PDF_FIXTURE="$out/handout.pdf" FREESHOW_PPTX_FIXTURE="$out/deck.pptx" cargo test --locked --workspace
 cargo build --locked
+python3 scripts/chart_exchange.py "$out/charts.pptx"
+FREESHOW_TEST_DISPLAY=$DISPLAY python3 scripts/chart_projection.py "$out" target/debug/freeshow-gpui "$out/charts.pptx"
 FREESHOW_TEST_DISPLAY=$DISPLAY python3 scripts/exports.py "$out" target/debug/freeshow-gpui "$out/handout.pdf" "$out/deck.pptx"
 ```
 

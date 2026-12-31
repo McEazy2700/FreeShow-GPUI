@@ -552,7 +552,11 @@ fn background(c: &Cue, w: f32, canvas: OutputCanvas) -> Div {
                     .size_full()
                     .object_fit(canvas.fit.mode()),
             )
-            .child(div().absolute().inset_0().bg(rgba(0x00000032)));
+            // Only the built-in demonstration artwork is intentionally shaded.
+            // A file chosen by the operator must match the source RGB values.
+            .when(c.image.is_none() && c.bg == "night", |d| {
+                d.child(div().absolute().inset_0().bg(rgba(0x00000032)))
+            });
     }
     view
 }

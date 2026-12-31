@@ -182,6 +182,8 @@ pub fn open(cx: &mut App) -> Result<()> {
             ..Default::default()
         },
         |w, cx| {
+            #[cfg(target_os = "linux")]
+            crate::x11::ensure_first_frame(w, cx);
             w.set_window_title("FreeShow • Remote");
             let view = cx.new(|cx| Controller {
                 browsing: false,
@@ -336,6 +338,7 @@ impl Render for Controller {
                                     let index = entry.index;
                                     div()
                                         .id(("remote.cue", i))
+                                        .w_full()
                                         .h(px(42.))
                                         .px_3()
                                         .flex()
@@ -379,7 +382,7 @@ impl Render for Controller {
                 .when_some(live.and_then(|s|s.next.clone()), |d,s|d.child(div().text_color(rgb(0xbcbccd)).child(format!("Next   {s}")))))
             .when_some(live,|d,s|{
                 let mut caption=s.group.clone().unwrap_or_default();
-                if let Some(n)=s.slide {caption=format!("Slide {n}  •  {caption}");}
+                if let Some(n)=s.slide {caption=if caption.is_empty(){format!("Slide {n}")}else{format!("Slide {n}  •  {caption}")};}
                 if let Some(next)=s.next_group.as_ref().filter(|next|Some(*next)!=s.group.as_ref()) {
                     caption.push_str(&format!("   →   {next}"));
                 }

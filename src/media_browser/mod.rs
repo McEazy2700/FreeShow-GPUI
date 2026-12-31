@@ -296,7 +296,14 @@ impl Desk {
                                             col()
                                                 .w(px(172.))
                                                 .items_center()
-                                                .child(content)
+                                                .child(
+                                                    div()
+                                                        .w(px(172.))
+                                                        .h(px(77.))
+                                                        .flex_none()
+                                                        .overflow_hidden()
+                                                        .child(content),
+                                                )
                                                 .child(div().w_full().truncate().child(name)),
                                         ),
                                 );
