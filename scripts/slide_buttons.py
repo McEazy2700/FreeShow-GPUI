@@ -46,7 +46,10 @@ def exercise(folder, binary):
                 im=grab(desk, "buttons-"+name)
                 x,y=point(im) if callable(point) else point
                 return im if all(abs(c-v)<4 for c,v in zip(im.getpixel((x,y)),expected)) else None
-            return wait_for(capture)
+            try:
+                return wait_for(capture)
+            except RuntimeError as err:
+                raise RuntimeError(f"Timed out waiting for buttons-{name} {expected}") from err
 
         def drawer():
             frame=grab(win, "buttons-drawer")
@@ -59,13 +62,44 @@ def exercise(folder, binary):
         shot=wait_for(drawer)
         assert shot.size in {(1260,760),(1248,748)}
         click(win,(52,shot.height-106))
-        at(win,(545,251),(36,40,50),"actions")
-        click(win,(960,250))
-        at(win,(569,286),(157,20,93),"review")
-        click(win,(612,295))
-        time.sleep(.6)
-        grab(win,"buttons-armed")
-        click(win,(976,106))
+        # Font metrics affect line wrapping and move both rows vertically.
+        # Find the highlighted row, then the two pink arming controls, and
+        # only click the right-hand control after identifying both.
+        def bounds(name, rgb, width, height):
+            def locate():
+                im = grab(win, "buttons-"+name)
+                left, top = 225, 118
+                body = im.crop((left, top, im.width-252, 365))
+                from PIL import ImageChops
+                from PIL import Image
+                diff = ImageChops.difference(body, Image.new("RGB", body.size, rgb))
+                r, g, b = diff.split()
+                mask = ImageChops.lighter(ImageChops.lighter(r, g), b).point(
+                    lambda i: 255 if i == 0 else 0)
+                area = mask.getbbox()
+                if not area:
+                    return None
+                x1, y1, x2, y2 = area
+                if x2-x1 < width or abs(y2-y1-height)>2:
+                    return None
+                if name == "review":
+                    columns = mask.crop(area).getprojection()[0]
+                    gaps = [i for i, value in enumerate(columns) if not value]
+                    if not gaps or len(gaps)>16 or min(gaps)<65 or len(columns)-max(gaps)<75:
+                        return None
+                    x1 += max(gaps)+1
+                return (left+x1, top+(y1+y2)//2, left+x2)
+            try:
+                return wait_for(locate)
+            except RuntimeError as err:
+                raise RuntimeError("Cannot identify buttons-"+name) from err
+
+        _, y, right = bounds("actions", (36,40,50), 500, 36)
+        click(win, (right-32, y))
+        left, y, right = bounds("review", (157,20,93), 160, 28)
+        click(win, ((left+right)//2, y))
+        _, _, right = bounds("armed", (156,37,66), 85, 28)
+        click(win, (right-28, 106))
         time.sleep(.7)
         send("Home")
         send("Control_L+o")
