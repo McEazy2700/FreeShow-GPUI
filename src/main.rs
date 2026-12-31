@@ -11,6 +11,7 @@ mod dynamic;
 mod formatting;
 mod library;
 mod live;
+mod locale;
 mod obs;
 #[cfg(test)]
 mod operator;
@@ -193,6 +194,7 @@ enum Cmd {
     Stage(stage::Action),
     Plan(planning::Action),
     Page(&'static str),
+    Language(usize),
     Tool(&'static str),
     Drawer(&'static str),
     Menu(&'static str),
@@ -527,6 +529,7 @@ struct Desk {
 impl Desk {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = home().join("session.json");
+        locale::init();
         let mut status = String::new();
         let project = if path.exists() {
             Project::read(&path).unwrap_or_else(|e| {
@@ -1015,6 +1018,12 @@ impl Desk {
             anyhow::bail!("Unlock output first")
         }
         match cmd {
+            Language(index) => {
+                let lang = locale::choices()
+                    .get(index)
+                    .ok_or_else(|| anyhow::anyhow!("Language unavailable"))?;
+                locale::select(&lang.0)?;
+            }
             Page(p) => {
                 if p == "Edit" {
                     self.screen.advance = None;

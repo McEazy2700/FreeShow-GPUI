@@ -1,4 +1,5 @@
 use super::*;
+use crate::locale::tr;
 
 const PANEL: u32 = 0x242832;
 const LIGHT: u32 = 0x2f3542;
@@ -42,12 +43,12 @@ pub(super) fn button(
         })
         .on_click(cx.listener(move |d, _, w, cx| d.handle(cmd.clone(), w, cx)))
 }
-fn title(text: &str) -> Div {
+fn title(text: &'static str) -> Div {
     div()
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(0xff54b0))
         .py_1()
-        .child(text.to_owned())
+        .child(tr(text))
 }
 fn bar() -> Div {
     row().bg(rgb(DARK)).flex_none().justify_between()
@@ -114,7 +115,7 @@ impl Desk {
                     .px(px(if width < 1110. { 5. } else { 10. }))
                     .when(on, |d| d.bg(rgb(DARK)))
                     .child(icon(svg, 25., if on { TEXT } else { PINK }))
-                    .child(name),
+                    .child(tr(name)),
             );
         }
         top.child(spacer()).child(
@@ -172,8 +173,8 @@ impl Desk {
             return pane
                 .child(
                     bar()
-                        .child(button(cx, "back", "Show", Page("Show")))
-                        .child(button(cx, "add", "Slide", Add)),
+                        .child(button(cx, "back", tr("Show"), Page("Show")))
+                        .child(button(cx, "add", tr("Slide"), Add)),
                 )
                 .child(list)
                 .child(
@@ -485,7 +486,7 @@ impl Desk {
             .child(self.screen.frame(side, &self.fonts))
             .child(nav)
             .child(
-                button(cx, "", "×   Clear all", Clear("All"))
+                button(cx, "", format!("×   {}", tr("Clear all")), Clear("All"))
                     .bg(rgb(RED))
                     .font_weight(FontWeight::BOLD),
             )
@@ -558,11 +559,11 @@ impl Desk {
                     .child(title("Clock and QR code"))
                     .child(
                         row()
-                            .child(button(cx, "", "Digital", Widget("digital")))
-                            .child(button(cx, "", "Analog", Widget("analog"))),
+                            .child(button(cx, "", tr("Digital"), Widget("digital")))
+                            .child(button(cx, "", tr("Analog"), Widget("analog"))),
                     )
                     .child(input(&self.code))
-                    .child(button(cx, "add", "QR code", Widget("qr_code")))
+                    .child(button(cx, "add", tr("QR code"), Widget("qr_code")))
                     .children(
                         self.cue()
                             .layers
@@ -584,9 +585,9 @@ impl Desk {
                     .child(
                         row()
                             .gap_2()
-                            .child("In")
+                            .child(tr("In"))
                             .child(div().flex_1().child(input(&e.item_delays[0])))
-                            .child("Out")
+                            .child(tr("Out"))
                             .child(div().flex_1().child(input(&e.item_delays[1]))),
                     )
                     .child(title("Reveal"))
@@ -643,7 +644,7 @@ impl Desk {
                     }))
                     .child(title("Author"))
                     .child(input(&e.author))
-                    .child(button(cx, "media", "Background", Drawer("Media"))),
+                    .child(button(cx, "media", tr("Background"), Drawer("Media"))),
             );
         }
         let mut tabs = row().bg(rgb(PANEL)).flex_wrap().flex_none();
@@ -655,7 +656,7 @@ impl Desk {
             ("notes", "Notes"),
         ] {
             tabs = tabs.child(
-                button(cx, i, t, Tool(t))
+                button(cx, i, tr(t), Tool(t))
                     .h(px(27.))
                     .px_1()
                     .text_size(px(12.))
@@ -725,7 +726,7 @@ impl Desk {
                 content = content
                     .child(title("Speaker notes"))
                     .child(self.cue().notes.clone())
-                    .child(button(cx, "edit", "Edit", Page("Edit")))
+                    .child(button(cx, "edit", tr("Edit"), Page("Edit")))
             }
             "Media" => {
                 content = content
@@ -735,7 +736,15 @@ impl Desk {
             "Metadata" => {
                 if let Some(meta) = s.data["meta"].as_object() {
                     for (k, v) in meta {
-                        content = content.child(title(k)).child(string(v).to_owned());
+                        content = content
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(0xff54b0))
+                                    .py_1()
+                                    .child(k.clone()),
+                            )
+                            .child(string(v).to_owned());
                     }
                 }
                 content = content.child(button(cx, "edit", "Edit details", Page("Edit")));
@@ -770,6 +779,34 @@ impl Desk {
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
+            "Language" => main.child(
+                col()
+                    .size_full()
+                    .id("languages")
+                    .overflow_y_scroll()
+                    .p_3()
+                    .gap_3()
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(button(cx, "back", tr("Settings"), Page("Settings")))
+                            .child(title("Language")),
+                    )
+                    .child(
+                        row().flex_wrap().gap_1().children(
+                            locale::choices()
+                                .iter()
+                                .enumerate()
+                                .map(|(i, (code, name))| {
+                                    button(cx, "", name.clone(), Language(i))
+                                        .justify_start()
+                                        .w(px(165.))
+                                        .bg(rgb(if locale::selected(code) { PINK } else { LIGHT }))
+                                }),
+                        ),
+                    )
+                    .child("Missing translations use English."),
+            ),
             "Help" => self.help_panel(main, cx),
             _ => self.grid(width, cx),
         }
@@ -828,8 +865,8 @@ impl Desk {
                         .when(l.item == e.style.item, |d| d.bg(rgb(LIGHT)))
                     }),
             )
-            .child(button(cx, "add", "Text", AddBox))
-            .child(button(cx, "add", "Table", Table(table::Action::Add)))
+            .child(button(cx, "add", tr("Text"), AddBox))
+            .child(button(cx, "add", tr("Table"), Table(table::Action::Add)))
             .when(e.table.is_none(), |d| {
                 d.child(button(cx, "delete", "", RemoveBox))
             });
@@ -864,8 +901,8 @@ impl Desk {
             bar()
                 .bg(rgb(PANEL))
                 .p_1()
-                .child(button(cx, "undo", "Undo", Undo(false)))
-                .child(button(cx, "duplicate", "Duplicate", Duplicate))
+                .child(button(cx, "undo", tr("Undo"), Undo(false)))
+                .child(button(cx, "duplicate", tr("Duplicate"), Duplicate))
                 .child(spacer())
                 .child(button(cx, "save", "Apply changes", Apply).bg(rgb(LIGHT))),
         )
@@ -884,10 +921,11 @@ impl Desk {
                 Page("Shortcuts"),
             ))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
+            .child(button(cx, "text", tr("Language"), Page("Language")))
             .child(title("Output displays"))
             .child(self.display_settings(cx))
             .child(title("Project"))
-            .child(button(cx, "folder", "Open project", Open("Project")))
+            .child(button(cx, "folder", tr("Open project"), Open("Project")))
             .child(button(cx, "save", "Save project as…", Save(true)))
             .child(button(cx, "back", "Return to show", Page("Show")));
         main.child(list)
@@ -955,7 +993,9 @@ impl Desk {
             ("functions", "Functions"),
         ] {
             bar = bar.child(
-                button(cx, i, t, Drawer(t))
+                button(cx, i, tr(t), Drawer(t))
+                    .min_w(px(20.))
+                    .flex_shrink()
                     .px(px(if width < 1080. { 4. } else { 8. }))
                     .h_full()
                     .when(t == self.drawer, |v| v.bg(rgb(LIGHT))),
@@ -991,7 +1031,7 @@ impl Desk {
             "Shows" => {
                 controls = controls
                     .child(button(cx, "import", "Import shows", Open(self.drawer)))
-                    .child(button(cx, "add", "New show", New))
+                    .child(button(cx, "add", tr("New show"), New))
                     .when(width < 1080., |b| {
                         b.child(div().w(px(175.)).child(input(&self.finder.query)))
                     });
@@ -1008,7 +1048,7 @@ impl Desk {
                     format!("{} results", total)
                 });
                 if self.finder.active {
-                    controls = controls.child(button(cx, "close", "Clear search", ResetSearch));
+                    controls = controls.child(button(cx, "close", tr("Clear search"), ResetSearch));
                 }
                 let hits = uniform_list(
                     "show-results",
@@ -1066,7 +1106,7 @@ impl Desk {
             "Media" => {
                 controls = controls
                     .child(button(cx, "import", "Add media", Open("Media")))
-                    .child(button(cx, "close", "Remove background", Image(None)))
+                    .child(button(cx, "close", tr("Remove background"), Image(None)))
                     .child(button(cx, "stop", "Stop video", Motion(None)));
                 controls = if let Some(v) = &self.decoder {
                     controls.child(self.transport(true, v.0.status(), cx))
@@ -1101,8 +1141,8 @@ impl Desk {
             "Audio" => {
                 controls = controls
                     .child(button(cx, "import", "Add audio", Open("Audio")))
-                    .child(button(cx, "audio", "Playlists", Page("Playlists")))
-                    .child(button(cx, "stop", "Stop", Clear("Audio")));
+                    .child(button(cx, "audio", tr("Playlists"), Page("Playlists")))
+                    .child(button(cx, "stop", tr("Stop"), Clear("Audio")));
                 if let Some(a) = &self.player.0 {
                     controls = controls.child(self.transport(false, a.status(), cx));
                 }
@@ -1135,7 +1175,7 @@ impl Desk {
                 controls = controls
                     .child("Project")
                     .child(div().w(px(220.)).child(input(&self.project_title)))
-                    .child("Date")
+                    .child(tr("Date"))
                     .child(div().w(px(160.)).child(input(&self.date)))
                     .child(button(cx, "save", "Save event", Planning));
                 body = body.child(
@@ -1162,7 +1202,12 @@ impl Desk {
                                             Section(false),
                                         ))
                                         .when(p.section(self.selection.show).is_some(), |b| {
-                                            b.child(button(cx, "delete", "Remove", Section(true)))
+                                            b.child(button(
+                                                cx,
+                                                "delete",
+                                                tr("Remove"),
+                                                Section(true),
+                                            ))
                                         }),
                                 ),
                         ),
@@ -1171,14 +1216,14 @@ impl Desk {
             "Functions" => {
                 controls = controls
                     .child(button(cx, "display", "OBS", Page("OBS")))
-                    .child(button(cx, "display", "Camera", Page("Camera")))
-                    .child(button(cx, "timer", "Timeline", Page("Timeline")))
+                    .child(button(cx, "display", tr("Camera"), Page("Camera")))
+                    .child(button(cx, "timer", tr("Timeline"), Page("Timeline")))
                     .child(icon("timer", 20., PINK))
-                    .child("Countdown")
+                    .child(tr("Countdown"))
                     .child(div().w(px(70.)).child(input(&self.minutes)))
                     .child("minutes")
-                    .child(button(cx, "play", "Start", StartTimer))
-                    .child(button(cx, "stop", "Stop", Clear("Timer")));
+                    .child(button(cx, "play", tr("Start"), StartTimer))
+                    .child(button(cx, "stop", tr("Stop"), Clear("Timer")));
                 body = body.child(
                     row()
                         .child(button(
@@ -1193,9 +1238,9 @@ impl Desk {
                         ))
                         .child(button(cx, "display", "Connect to host", OpenController))
                         .child(button(cx, "stage", "Stage window", ToggleOutput(true)))
-                        .child(button(cx, "draw", "Draw", Page("Draw")))
+                        .child(button(cx, "draw", tr("Draw"), Page("Draw")))
                         .child(button(cx, "refresh", "Loop slides", Loop))
-                        .child(button(cx, "settings", "Settings", Page("Settings"))),
+                        .child(button(cx, "settings", tr("Settings"), Page("Settings"))),
                 );
                 body = if let Some(r) = &self.remote {
                     body.child(
@@ -1236,9 +1281,14 @@ impl Render for Desk {
             .bg(rgb(DARK));
         for t in ["File", "Edit", "View", "Help"] {
             head = head.child(
-                button(cx, "", t, if t == "Help" { Page("Help") } else { Menu(t) })
-                    .h_full()
-                    .when(self.menu == t, |b| b.bg(rgb(LIGHT))),
+                button(
+                    cx,
+                    "",
+                    tr(t),
+                    if t == "Help" { Page("Help") } else { Menu(t) },
+                )
+                .h_full()
+                .when(self.menu == t, |b| b.bg(rgb(LIGHT))),
             );
         }
         head = self.camera_alert(head, cx);
@@ -1364,7 +1414,7 @@ impl Render for Desk {
                         .children(
                             items
                                 .into_iter()
-                                .map(|(t, c)| button(cx, "", t, c).justify_start()),
+                                .map(|(t, c)| button(cx, "", tr(t), c).justify_start()),
                         ),
                 );
         }
