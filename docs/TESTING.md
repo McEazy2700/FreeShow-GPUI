@@ -10,8 +10,11 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 | Operator and keyboard | The separate `operator_windows` process opens a temporary service, drives GPUI, checks linked edits, undo, redo, locking, disabled slides, views, autosave and clearing all layers. | Keyboard layouts, high DPI and screen reader behavior |
 | Audience and stage | `scripts/visual.py` saves screenshots of both windows, checks text with OCR, examines colors and frame changes, and verifies stage notes stay off the projector. | Physical projectors, different scaling across displays, reconnecting monitors, frame timing under sustained load |
 | File import | `scripts/import_visual.py` opens nine documents with the application executable. It reads audience text after each take, including repeated chorus order, PDF and PowerPoint pages and project layout overrides. | Large libraries from real installations, missing media, alternative encodings and unsupported formats |
+| Export | [Projected results](export-checks.jpg) for a multilingual PowerPoint file with a table, QR and repeated slide and a four-page handout. Separate readers verify formatting, pagination and private text exclusion. | Microsoft Office edit mode, screen readers, printer drivers |
+| Windows application capture | [Windows CI](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53051487301/job/164274709539) verified changing frames behind an opaque window and disconnection after closure. | Private windows, HDR displays, multiple GPUs |
 | Document safety | Unit tests for simultaneous sessions, damaged primary files, unknown properties, project item order, media packing, failed imports, undo snapshots and atomic writes | Interrupted upgrades, storage exhaustion, long Windows paths, permissions and simultaneous editing |
 | Timer and tracker display | [Four audience frames](indicators7.jpg) with group highlights, progress bars and rings. `scripts/indicators.py` checks 25%, 50%, 75% and 100% for both bars. | Real-time clock accuracy and multi-hour drift. |
+| Audio visualizers | [Four ambient styles](spectrum.png) verified by color, position and motion. Three signal-only modes stay transparent on silence. | Microphone hardware, venue noise |
 | Native shapes | [FreeShow and PowerPoint geometry](shapes7.jpg) compared at matched points, along with fills, dashed borders and a seam regression in `scripts/shapes.py`. | Custom PowerPoint geometry and transparent ramps. |
 | Charts | [Seven native samples and clear](charts.jpg). `scripts/charts.py` checks colors, relative area, baseline, ring hole and zero totals. Unit tests exercise variables and imported grids. | Long labels and dense plots require operator review. |
 | Drawing | `scripts/ink.py` drags the actual pen. The audience must restore identical pixels on undo and redo and ignore a second stroke when locked. | Tablet pressure and touch devices |
@@ -66,3 +69,17 @@ At commit 916845e, two Linux x64 executables used identical dependencies with a 
 A balanced run alternated the configurations on one logical CPU. Each sample measured the median of 21 compiles of a 5,000-reference arrangement. The median across 24 samples per configuration was 1,559.5 µs for the normal build and 1,814.5 µs for the size-optimized build. This workload favored the normal compiler settings. Timing in a shared VM is noisy. Windows emits a different executable.
 
 A second Linux build with only the code generation unit count changed to one weighed 38,196,024 bytes. In the first 24 paired samples it appeared 6.5% faster. Repeating 14 samples per setting on each of four logical CPUs gave results within 3% of the default on every CPU, with the default ahead on three. The release settings are unchanged.
+
+
+## Export interoperability
+
+Run these with fresh paths on an isolated Linux X11 test display. The independent readers use python-pptx and Poppler. The projector test uses the same display setup as `scripts/import_visual.py`.
+
+```sh
+out=$(mktemp -d)
+FREESHOW_PDF_FIXTURE="$out/handout.pdf" FREESHOW_PPTX_FIXTURE="$out/deck.pptx" cargo test --locked --workspace
+cargo build --locked
+FREESHOW_TEST_DISPLAY=$DISPLAY python3 scripts/exports.py "$out" target/debug/freeshow-gpui "$out/handout.pdf" "$out/deck.pptx"
+```
+
+The first two checks read exported text and editable PowerPoint structures independently. The last five read the projected text on three PowerPoint slides and two PDF pages after reimport. Disabled and private text must stay out of both documents. The test files contain synthetic material.

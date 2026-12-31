@@ -113,6 +113,12 @@ def exercise(binary,folder,example):
         try:
             desk=wait_for(lambda:window("FreeShow GPUI"))
             wait_for(lambda:(folder/"FreeShow-GPUI/session.json").exists())
+            # The native window and autosave may exist while GPUI is creating
+            # its first swapchain. Wait until the operator is actually painted.
+            def painted():
+                shot=grab(desk,prefix+"-opening")
+                return any(r>180 and g<98 and b>60 for r,g,b in shot.crop((0,0,220,100)).getdata())
+            wait_for(painted)
             time.sleep(.6)
             send("Home")
             send("Control_L+o")

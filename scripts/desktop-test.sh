@@ -24,5 +24,6 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/indicators.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/spectrum.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui
