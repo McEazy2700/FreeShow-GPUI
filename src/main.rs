@@ -23,6 +23,7 @@ mod dynamic;
 mod effects;
 mod feeds;
 mod filters;
+mod focus_mode;
 mod formats;
 mod formatting;
 mod handout;
@@ -72,6 +73,7 @@ mod shapes;
 mod shortcuts;
 mod show;
 mod slide_image;
+mod slide_tools;
 mod song_export;
 mod spotify;
 mod stage;
@@ -333,6 +335,11 @@ enum Cmd {
     Loop,
     ToggleOutput(bool),
     Fullscreen,
+    TogglePanels,
+    FocusMode,
+    MuteMain,
+    ImportClipboard,
+    SplitSlide,
     Zoom(i32),
     ViewMode(views::Mode),
     Layout(String),
@@ -759,12 +766,16 @@ struct Desk {
     menu: &'static str,
     status: String,
     focus: FocusHandle,
+    focus_mode: focus_mode::Panel,
     grid: UniformListScrollHandle,
     rows: views::Rows,
     marks: multiselect::Marks,
     popup: Option<context_menu::Popup>,
     copied: Option<clip::Slide>,
     pane_drag: Option<panes::Drag>,
+    // None when expanded. Retain the original open drawer independently
+    // of the persisted widths during a temporary keyboard collapse.
+    panels_hidden: Option<&'static str>,
     prefs: views::Preferences,
     themes: theme::Manager,
     screen: Screen,
@@ -867,6 +878,7 @@ impl Desk {
             prefs,
             copied: None,
             pane_drag: None,
+            panels_hidden: None,
             rows,
             fonts: w.text_system().clone(),
             editor,
@@ -886,6 +898,7 @@ impl Desk {
             drawer: "",
             tool: "Groups",
             menu: "",
+            focus_mode: focus_mode::Panel::default(),
             grid: UniformListScrollHandle::new(),
             marks: Default::default(),
             popup: None,
@@ -1167,6 +1180,7 @@ impl Desk {
         self.reveal();
     }
     fn reveal(&mut self) {
+        self.focus_mode.follow();
         let s = &self.selection;
         self.rows
             .refresh(&s.project.shows[s.show], self.prefs.mode, s.project.cols);
@@ -1181,6 +1195,10 @@ impl Desk {
         self.screen.camera_item = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.sync_focus_mode();
+        if self.page != "Show" || !self.drawer.is_empty() {
+            self.panels_hidden = None;
+        }
         self.guard_archive_access();
         self.performance_guard(cx);
         if self.page != "Edit" && self.layer_shelf.open {
@@ -1495,6 +1513,8 @@ impl Desk {
                     | CopySlide
                     | CutSlide
                     | PasteSlide
+                    | ImportClipboard
+                    | FocusMode
                     | ToggleDisabled
                     | ToggleEnd
                     | Template(_)
@@ -1528,6 +1548,9 @@ impl Desk {
                     | Planning
                     | Section(_)
                     | Playback(_, _)
+                    | ImportClipboard
+                    | SplitSlide
+                    | MuteMain
                     | MetroCue(_)
                     | Audio(_)
                     | Clear(_)
@@ -1552,6 +1575,7 @@ impl Desk {
             }
             Profile(action) => self.profile_action(action, w, cx)?,
             Usage(action) => self.usage_action(action, w, cx)?,
+            FocusMode => self.toggle_focus(w, cx)?,
             Performance(action) => self.performance.command(action),
             Page(p) => {
                 if p == "Slide image" {
@@ -1736,6 +1760,43 @@ impl Desk {
                 self.display_action(displays::Action::Toggle(stage as usize), w, cx)?
             }
             Fullscreen => w.toggle_fullscreen(),
+            ImportClipboard => self.import_from_clipboard(w, cx)?,
+            SplitSlide => self.split_slide(w, cx)?,
+            MuteMain => {
+                let muted = self
+                    .player
+                    .0
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("No main audio playing"))?
+                    .status()
+                    .muted;
+                self.execute(
+                    Playback(false, freeshow_media::Control::Mute(!muted)),
+                    w,
+                    cx,
+                )?;
+                self.status = if muted {
+                    "Main audio unmuted"
+                } else {
+                    "Main audio muted"
+                }
+                .into();
+            }
+            TogglePanels => {
+                ensure!(self.page == "Show", "Open Show to hide the panels");
+                self.pane_drag = None;
+                if let Some(previous) = self.panels_hidden.take() {
+                    if !previous.is_empty() {
+                        self.execute(Drawer(previous), w, cx)?;
+                    }
+                } else {
+                    self.panels_hidden = Some(self.drawer);
+                    if !self.drawer.is_empty() {
+                        self.execute(Drawer(self.drawer), w, cx)?;
+                    }
+                }
+                self.reveal();
+            }
             Outputs(a) => self.display_action(a, w, cx)?,
             AudienceStyle(a) => self.style_action(a, w, cx)?,
             ViewMode(mode) => {

@@ -55,6 +55,16 @@ def check(binary,folder,reopen):
                 left=sizes()["left"]
                 y=height-100
                 assert initial.getpixel((left-12,y))!=initial.getpixel((left+12,y)), "Project edge was not restored"
+                # Temporary collapse keeps the user's pane sizes intact.
+                before=sizes()
+                def edge(label,visible):
+                    shot=grab(win,label)
+                    return shot if (shot.getpixel((left-12,y))!=shot.getpixel((left+12,y)))==visible else None
+                send("Control_L+t")
+                wait_for(lambda:edge("panes-hidden",False))
+                send("Control_L+t")
+                wait_for(lambda:edge("panes-return",True))
+                assert sizes()==before
                 send("Control_L+f")
                 time.sleep(.7)
                 drawer=grab(win,"panes-restored")

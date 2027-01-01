@@ -189,6 +189,7 @@ fn operator_windows() {
                                         d.exercise_content_api(w, cx);
                                         d.change_variable_check(w, cx);
                                         d.captions_check(w, cx);
+                                        d.exercise_focus_mode(w, cx);
                                         d.macros_check(w, cx);
                                         d.exercise_macro_api(w, cx);
                                         d.handle(Take(0), w, cx);
@@ -504,7 +505,8 @@ fn operator_windows() {
                                     289..=300 => d.exercise_archive(step-289,w,cx),
                                     301..=308 => d.exercise_thumbnails(step-301,w,cx),
                                     309..=311 => d.exercise_services(step-309,w,cx),
-                                    312 => {
+                                    312 => d.exercise_slide_tools(w,cx),
+                                    313 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -514,7 +516,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 312 {
+                if step == 313 {
                     break;
                 }
                 if advance {

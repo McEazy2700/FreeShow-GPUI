@@ -174,6 +174,8 @@ impl Desk {
                 Bulk(multiselect::Action::Done)
             } else if !self.drawer.is_empty() {
                 Drawer(self.drawer)
+            } else if self.panels_hidden.is_some() {
+                TogglePanels
             } else if self.page != "Show" {
                 Page("Show")
             } else {
@@ -266,6 +268,12 @@ impl Desk {
             A::Audience => ToggleOutput(false),
             A::Stage => ToggleOutput(true),
             A::Fullscreen => Fullscreen,
+            A::TogglePanels => TogglePanels,
+            A::FocusMode => FocusMode,
+            A::MuteMain => MuteMain,
+            A::ImportClipboard => ImportClipboard,
+            A::SplitSlide if self.page == "Show" => SplitSlide,
+            A::SplitSlide => return None,
             A::Find => Search,
             A::Replace => Page("Replace"),
             A::New => New,

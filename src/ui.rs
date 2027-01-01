@@ -886,6 +886,9 @@ impl Desk {
                     .child(input(&e.author)),
             );
         }
+        if self.focus_active() {
+            return self.focus_sidebar(right, cx);
+        }
         let mut tabs = row()
             .bg(crate::theme::chrome(PANEL))
             .flex_wrap()
@@ -1010,6 +1013,7 @@ impl Desk {
     fn center(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let main = col().size_full().bg(crate::theme::chrome(DARK));
         match self.welcome.guide_page(self.page) {
+            "Show" if self.focus_active() => self.focus_panel(main, width, cx),
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
             "Slide image" => self.slide_image_panel(main, width, height, cx),
             "Scenes" => self.scenes_panel(main, width, cx),
@@ -1758,6 +1762,11 @@ impl Render for Desk {
         let width = f32::from(view.width);
         let side = (width * 0.193).clamp(200., 310.).floor();
         let [left, right, tray] = self.prefs.panes.layout(width, view.height.into());
+        let collapsed = self.panels_hidden.is_some()
+            && self.page == "Show"
+            && self.drawer.is_empty()
+            && !self.welcome.active();
+        let (left, right) = if collapsed { (0., 0.) } else { (left, right) };
         let height = f32::from(view.height)
             - if self.welcome.guide_drawer(self.drawer).is_empty() {
                 120.
@@ -1825,22 +1834,28 @@ impl Render for Desk {
                 }
             }))
             .child(head)
-            .child(self.top(side, width, cx))
+            .child(if self.focus_active() {
+                self.focus_header(width, cx)
+            } else {
+                self.top(side, width, cx)
+            })
             .child(
                 row()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
                     .relative()
-                    .child(self.left(left, cx))
+                    .when(!collapsed, |d| d.child(self.left(left, cx)))
                     .child(div().flex_1().h_full().min_w_0().child(self.center(
                         width - left - right,
                         height,
                         cx,
                     )))
-                    .child(self.right(right, cx))
-                    .child(self.pane_grip(panes::Edge::Left, left, cx))
-                    .child(self.pane_grip(panes::Edge::Right, right, cx)),
+                    .when(!collapsed, |d| {
+                        d.child(self.right(right, cx))
+                            .child(self.pane_grip(panes::Edge::Left, left, cx))
+                            .child(self.pane_grip(panes::Edge::Right, right, cx))
+                    }),
             )
             .child(self.tray(width, tray, cx))
             .when(!self.welcome.guide_drawer(self.drawer).is_empty(), |root| {
@@ -1873,6 +1888,7 @@ impl Render for Desk {
                         ("Show text handout (PDF)…", Handout(false)),
                         ("Project text handout (PDF)…", Handout(true)),
                         ("Export slide image…", Page("Slide image")),
+                        ("Import from clipboard", ImportClipboard),
                         ("Quit", Quit),
                     ],
                 ),
@@ -1930,6 +1946,7 @@ impl Render for Desk {
                             ToggleEnd,
                         ),
                         ("Remove from layout", Delete),
+                        ("Cut slide in half", SplitSlide),
                     ],
                 ),
                 _ => (
@@ -1945,6 +1962,16 @@ impl Render for Desk {
                         ("List", ViewMode(views::Mode::List)),
                         ("Lyrics", ViewMode(views::Mode::Lyrics)),
                         ("Text", ViewMode(views::Mode::Text)),
+                        (
+                            if collapsed {
+                                "Show panels"
+                            } else {
+                                "Hide panels"
+                            },
+                            TogglePanels,
+                        ),
+                        ("Focus mode", FocusMode),
+                        ("Mute main audio", MuteMain),
                         ("Settings", Page("Settings")),
                         ("Interactions", Page("Interaction")),
                     ],

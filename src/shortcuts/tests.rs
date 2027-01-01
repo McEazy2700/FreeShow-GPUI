@@ -30,6 +30,11 @@ fn upstream_presenter_and_drawer_bindings_are_unambiguous() {
         ("pageup", A::Previous),
         (".", A::Clear),
         ("ctrl-o", A::Audience),
+        ("ctrl-t", A::TogglePanels),
+        ("ctrl-m", A::MuteMain),
+        ("ctrl-shift-f", A::FocusMode),
+        ("ctrl-alt-i", A::ImportClipboard),
+        ("alt-enter", A::SplitSlide),
         ("ctrl-shift-o", A::Stage),
         ("ctrl-shift-z", A::Redo),
         ("ctrl-3", A::AudioDrawer),
@@ -62,6 +67,7 @@ fn protected_keys_and_modifier_only_chords_cannot_be_bound() {
         "alt-f4",
         "ctrl-alt-delete",
         "ctrl-alt-x",
+        "ctrl-alt-shift-i",
         "ctrl-f4",
         "ctrl-q",
         "ctrl-w",
@@ -196,6 +202,56 @@ impl Desk {
         assert_eq!(self.locked, locked);
         self.shortcut_key(&event("escape"), w, cx);
         assert!(self.focus.is_focused(w));
+        self.shortcuts.install(defaults()).unwrap();
+        let panes = self.prefs.panes;
+        let live = self.screen.position.clone();
+        self.handle(crate::Cmd::Drawer("Shows"), w, cx);
+        self.shortcut_key(&event("ctrl-t"), w, cx);
+        assert_eq!(self.panels_hidden, Some("Shows"));
+        assert!(self.drawer.is_empty());
+        self.shortcut_key(&event("ctrl-t"), w, cx);
+        assert_eq!(self.drawer, "Shows");
+        assert!(self.panels_hidden.is_none());
+        self.handle(crate::Cmd::Drawer("Shows"), w, cx);
+        self.shortcut_key(&event("ctrl-t"), w, cx);
+        assert_eq!(self.panels_hidden, Some(""));
+        self.shortcut_key(&event("escape"), w, cx);
+        assert!(self.panels_hidden.is_none() && self.drawer.is_empty());
+        assert_eq!(self.prefs.panes, panes);
+        assert_eq!(self.screen.position, live);
         self.shortcuts.install(original).unwrap();
+    }
+}
+
+#[test]
+fn new_desk_shortcuts_keep_an_operators_existing_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("map.json");
+    let (map, _) = defaults()
+        .edit(A::Help, None, Some(chord("ctrl-t")))
+        .unwrap();
+    let mut previous = serde_json::to_value(&map).unwrap();
+    for key in [
+        "toggle_panels",
+        "import_clipboard",
+        "split_slide",
+        "focus_mode",
+        "mute_main",
+    ] {
+        previous["bindings"].as_object_mut().unwrap().remove(key);
+    }
+    std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let loaded = Map::load(&path, true).unwrap();
+    assert_eq!(command(&loaded, "ctrl-t"), Some(A::Help));
+    assert_eq!(command(&loaded, "ctrl-m"), Some(A::MuteMain));
+    for k in [
+        "ctrl-t",
+        "ctrl-shift-f",
+        "ctrl-alt-i",
+        "ctrl-m",
+        "alt-enter",
+    ] {
+        assert!(defaults().lookup(&key(k), false, false).is_none());
+        assert!(defaults().lookup(&key(k), true, true).is_none());
     }
 }

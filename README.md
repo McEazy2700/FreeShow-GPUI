@@ -34,6 +34,10 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 | Ctrl+N, Ctrl+I | Create or import shows |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut or paste a slide when the operator has focus. Text fields keep their own clipboard commands. |
 | Ctrl+Z, Ctrl+Y | Undo or redo applied project changes. Up to 40 steps and an estimated 96 MiB per direction, retaining at least the newest checkpoint |
+| Ctrl+T | Hide the side panels and drawer, then restore their previous sizes |
+| Ctrl+Shift+F | Toggle focus mode for the current service |
+| Ctrl+M | Mute or unmute the active main audio track |
+| Ctrl+Alt+I, Alt+Enter | Import clipboard text into a show or divide a slide |
 | Ctrl+O, F11 | Toggle audience output or full screen |
 
 ## Compatibility

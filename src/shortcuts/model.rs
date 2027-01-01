@@ -49,12 +49,17 @@ catalog! {
         Audience: "Toggle audience display" ["ctrl-o"],
         Stage: "Toggle stage display" ["ctrl-shift-o"],
         Fullscreen: "Full screen" ["f11"],
+        TogglePanels: "Toggle panels" ["ctrl-t"],
+        FocusMode: "Focus mode" ["ctrl-shift-f"],
+        MuteMain: "Mute main audio" ["ctrl-m"],
     }
     "Project" => {
         Find: "Search" ["ctrl-f","ctrl-g"],
         Replace: "Find and replace" ["ctrl-h"],
         New: "New show" ["ctrl-n"],
         Import: "Import shows" ["ctrl-i"],
+        ImportClipboard: "Import from clipboard" ["ctrl-alt-i"],
+        SplitSlide: "Cut slide in half" ["alt-enter"],
         Save: "Save project or apply edits" ["ctrl-s"],
         Export: "Export project" ["ctrl-e"],
         NewProject: "New project" [],
@@ -120,6 +125,14 @@ impl Preset {
     }
     fn keys(self, a: Action) -> Vec<Chord> {
         let defaults = match (self, a) {
+            (
+                Self::Legacy,
+                Action::TogglePanels
+                | Action::FocusMode
+                | Action::ImportClipboard
+                | Action::SplitSlide
+                | Action::MuteMain,
+            ) => &[],
             (Self::Legacy, Action::Clear) => &["f1"][..],
             (Self::Legacy, Action::Next) => &["right", "space", "pagedown"],
             (Self::Legacy, Action::Text) => &["b"],
@@ -206,7 +219,7 @@ impl Chord {
             "Select a letter, number, symbol, navigation key or F1–F24"
         );
         ensure!(
-            !(self.primary && self.alt)
+            !(self.primary && self.alt && (key != "i" || self.shift))
                 && !(self.alt && matches!(key, "f4" | "space"))
                 && !(self.primary && matches!(key, "q" | "w" | "f4")),
             "System shortcut reserved"
@@ -295,6 +308,11 @@ impl Map {
         let mut map: Self = serde_json::from_slice(&data)?;
         // Upgrade existing keymaps without reclaiming reassigned keys.
         for action in [
+            Action::TogglePanels,
+            Action::FocusMode,
+            Action::MuteMain,
+            Action::ImportClipboard,
+            Action::SplitSlide,
             Action::CopySlide,
             Action::CutSlide,
             Action::PasteSlide,

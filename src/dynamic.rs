@@ -368,7 +368,10 @@ impl Resolver<'_> {
             {
                 Arc::make_mut(&mut Arc::make_mut(&mut result).layers)[i].widget = Some(widget);
             }
-            if !l.text.contains('{') {
+            if !l.text.contains('{')
+                || self.source.show.data["slides"][&original.id]["items"][l.item]["gpuiLiteral"]
+                    == true
+            {
                 continue;
             }
             let edits = self.edits(&l.text);
