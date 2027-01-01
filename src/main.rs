@@ -661,6 +661,7 @@ struct Desk {
     controls: controls::Panel,
     fonts: Arc<WindowTextSystem>,
     selection: Selection,
+    import_target: library::ImportTarget,
     order: sections::List,
     undo: Vec<Selection>,
     redo: Vec<Selection>,
@@ -805,6 +806,7 @@ impl Desk {
             date: field(&project.date, "YYYY-MM-DD", 1, w, cx),
             agenda: field(&project.agenda, "Event notes", 2, w, cx),
             order: sections::List::new(&project, w, cx),
+            import_target: Default::default(),
             selection: Selection {
                 project,
                 show,
@@ -1573,6 +1575,7 @@ impl Desk {
                 let Some(next) = (if redo { &mut self.redo } else { &mut self.undo }).pop() else {
                     return Ok(());
                 };
+                self.import_target.invalidate();
                 let previous = std::mem::replace(&mut self.selection, next);
                 (if redo { &mut self.undo } else { &mut self.redo }).push(previous);
                 self.changed(w, cx);
@@ -2109,18 +2112,7 @@ impl Desk {
                     }
                     Attach(binding) => bindings::assign(&mut s, c, self.project(), binding)?,
                     Image(i) => s.set_image(c, i.map(|k| self.project().media[k].as_path())),
-                    Template(bg) => {
-                        s.data["gpuiBackground"] = json!(bg);
-                        for (_, sl) in s.data["slides"].as_object_mut().unwrap() {
-                            ensure!(
-                                sl.is_object()
-                                    && (sl["settings"].is_object() || sl["settings"].is_null()),
-                                "Invalid slide"
-                            );
-                            sl["settings"]["color"] =
-                                if bg == "night" { V::Null } else { json!(bg) };
-                        }
-                    }
+                    Template(bg) => templates::background(&mut s, bg)?,
                     Layout(k) => {
                         s.data["settings"]["activeLayout"] = json!(k);
                         selected = 0;

@@ -27,11 +27,45 @@ impl Player {
         Ok(())
     }
 }
+// A project name, path or slide key cannot identify the active session:
+// another copy can be opened, or Undo can bring the old one back. Keep
+// this ticket on the operator, outside project snapshots and undo history.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ImportTarget(u64);
+
+impl ImportTarget {
+    pub(crate) fn invalidate(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
+    fn begin(&mut self, paths: &[PathBuf], kind: &str) -> Self {
+        // The last open request wins even when the earlier read finishes first.
+        // Ordinary concurrent appends to this project may complete in any order.
+        if kind == "Project" || matches!(paths, [p] if project_file(p)) {
+            self.invalidate();
+        }
+        *self
+    }
+
+    fn check(self, expected: Self) -> Result<()> {
+        ensure!(
+            self == expected,
+            "Import cancelled • the active project changed or another project was opened"
+        );
+        Ok(())
+    }
+}
+
+fn project_file(path: &Path) -> bool {
+    matches!(ext(path).as_str(), "project" | "fsproject")
+}
+
 mod scripture;
 use scripture::bible;
 impl Desk {
     pub fn open(&mut self, kind: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         let folder = matches!(kind, "Folder" | "Audio folder" | "Media folder");
+        let expected = self.import_target;
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: !folder,
             directories: folder,
@@ -41,7 +75,14 @@ impl Desk {
         cx.spawn_in(w, async move |this, cx| {
             let result = rx.await;
             let _ = this.update_in(cx, |this, w, cx| match result {
-                Ok(Ok(Some(files))) => this.import(files, kind, w, cx),
+                Ok(Ok(Some(files))) => {
+                    if let Err(e) = this.import_target.check(expected) {
+                        this.status = e.to_string();
+                        cx.notify();
+                        return;
+                    }
+                    this.import(files, kind, w, cx);
+                }
                 Ok(Err(e)) => {
                     this.status = e.to_string();
                     cx.notify();
@@ -67,6 +108,7 @@ impl Desk {
             self.import_songbooks(paths, w, cx);
             return;
         }
+        let expected = self.import_target.begin(&paths, kind);
         self.status = "Importing…".into();
         cx.notify();
         let task = cx
@@ -75,7 +117,7 @@ impl Desk {
         cx.spawn_in(w, async move |this, cx| {
             let files = task.await;
             let _ = this.update_in(cx, |this, w, cx| {
-                if let Err(e) = this.accept(files, w, cx) {
+                if let Err(e) = this.accept(expected, files, w, cx) {
                     this.status = e.to_string();
                 }
                 this.sync(cx);
@@ -85,10 +127,13 @@ impl Desk {
     }
     fn accept(
         &mut self,
+        expected: ImportTarget,
         files: Vec<Result<Loaded>>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        // Check before committing the editor, archiving or touching history.
+        self.import_target.check(expected)?;
         self.status.clear();
         if self.page == "Edit" && self.editor.changed(self.show(), cx) {
             self.execute(Apply, w, cx)?;
@@ -213,7 +258,7 @@ impl Desk {
         }
         Ok(())
     }
-    pub fn archive_session(&self) -> Result<()> {
+    pub fn archive_session(&mut self) -> Result<()> {
         self.writer.flush()?;
         let current = self.writer.path();
         if current.is_file() {
@@ -229,6 +274,9 @@ impl Desk {
                 std::fs::copy(current, dest)?;
             }
         }
+        // Every successful New/Open, including a project opened from the
+        // catalog or organizer, passes this boundary just before replacement.
+        self.import_target.invalidate();
         Ok(())
     }
     pub fn export(&self, project: bool, upstream: bool, cx: &mut Context<Self>) -> Result<()> {
@@ -425,7 +473,7 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
     for path in files {
         let result = (|| -> Result<Loaded> {
             let suffix = ext(&path);
-            if kind == "Project" || (only && matches!(suffix.as_str(), "project" | "fsproject")) {
+            if kind == "Project" || (only && project_file(&path)) {
                 return Ok(Loaded::Project(if suffix == "project" {
                     Project::from_export(&path)?
                 } else {
@@ -477,7 +525,52 @@ fn load_files(paths: Vec<PathBuf>, kind: &str) -> Vec<Result<Loaded>> {
 
 #[cfg(test)]
 mod folders {
-    use super::{Loaded, load_files};
+    use super::{Desk, ImportTarget, Loaded, load_files};
+
+    #[test]
+    fn latest_open_supersedes_pending_imports_but_appends_can_coexist() {
+        let mut active = ImportTarget::default();
+        let first = active.begin(&["step.show".into()], "Shows");
+        let other = active.begin(&["verse.txt".into()], "Shows");
+        assert!(active.check(first).is_ok() && active.check(other).is_ok());
+        let old = active.begin(&["same.fsproject".into()], "Project");
+        assert!(active.check(first).is_err() && active.check(other).is_err());
+        let latest = active.begin(&["same.fsproject".into()], "Shows");
+        assert!(active.check(old).is_err());
+        assert!(active.check(latest).is_ok());
+        let upstream = active.begin(&["event.PROJECT".into()], "Shows");
+        assert!(active.check(latest).is_err());
+        assert!(active.check(upstream).is_ok());
+        active.invalidate();
+        assert!(active.check(upstream).is_err());
+    }
+
+    impl Desk {
+        pub(crate) fn exercise_stale_imports(
+            &mut self,
+            w: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) {
+            use crate::{Cmd::Undo, Project, Show};
+            // Stand in for a parser finishing after the operator changed
+            // project. Exercise the real commit path without a timing race.
+            let opened = self.import_target;
+            self.execute(Undo(false), w, cx).unwrap();
+            let before = self.project().name.clone();
+            let stale = self.accept(opened, vec![Ok(Loaded::Project(Project::empty()))], w, cx);
+            assert!(stale.unwrap_err().to_string().contains("Import cancelled"));
+            assert_eq!(self.project().name, before);
+            let undone = self.import_target;
+            self.execute(Undo(true), w, cx).unwrap();
+            let count = self.project().shows.len();
+            for target in [opened, undone] {
+                let show = Show::new("Stale", &[]);
+                let stale = self.accept(target, vec![Ok(Loaded::Show(show))], w, cx);
+                assert!(stale.unwrap_err().to_string().contains("Import cancelled"));
+            }
+            assert_eq!(self.project().shows.len(), count);
+        }
+    }
     #[test]
     fn media_folders_are_shallow_filtered_sorted_and_do_not_parse_projects() {
         let tmp = tempfile::tempdir().unwrap();

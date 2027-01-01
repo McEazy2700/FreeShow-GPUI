@@ -228,6 +228,7 @@ impl Desk {
             }
             8 => {
                 assert_eq!(self.page, "Show", "{}", self.status);
+                self.exercise_stale_imports(w, cx);
                 assert_eq!(self.project().name, "Saturday rehearsal");
                 assert_eq!(doc(self.project())["parentFolder"], "Gatherings");
                 assert!(self.project().shows.iter().any(|s| favorite(s)));

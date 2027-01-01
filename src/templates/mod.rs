@@ -5,6 +5,8 @@ use crate::ui::button;
 use anyhow::Context as _;
 use document::Template as Style;
 mod document;
+mod guard;
+pub(super) use guard::background;
 #[path = "../migration/templates.rs"]
 mod migration;
 

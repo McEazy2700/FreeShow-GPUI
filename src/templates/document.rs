@@ -221,7 +221,7 @@ impl Template {
         Ok(())
     }
     pub fn apply(&self, show: &Show, slide: Option<&str>) -> Result<Show> {
-        ensure!(show.data["locked"] != true, "This show is locked");
+        super::guard::check(show, slide)?;
         let mut result = show.clone();
         let template = &self.raw["template"];
         let settings = &template["settings"];
@@ -273,11 +273,6 @@ impl Template {
             if slide.is_some_and(|s| key != s) {
                 continue;
             }
-            ensure!(
-                target.is_object()
-                    && (target["settings"].is_object() || target["settings"].is_null()),
-                "Invalid slide settings"
-            );
             if target["items"].is_null() {
                 target["items"] = json!([]);
             }
@@ -289,12 +284,20 @@ impl Template {
             for item in to.iter_mut() {
                 if item["lines"].is_array() {
                     if let Some(style) = text.get(ti).or_else(|| text.last()) {
+                        ensure!(
+                            item["locked"] != true,
+                            "Template would change a locked text box"
+                        );
                         apply_text(item, style, mode, &mut total)?;
                         affected += 1;
                     }
                     ti += 1;
                 } else if item["src"].is_string() && mode != "text" {
                     if let Some(style) = media.get(mi) {
+                        ensure!(
+                            item["locked"] != true,
+                            "Template would change a locked media item"
+                        );
                         count_visual(style, &mut total)?;
                         copy_keys(item, style, BOX);
                         affected += 1;

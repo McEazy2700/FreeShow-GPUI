@@ -103,6 +103,10 @@ impl Desk {
     }
     fn org_request(&mut self, req: Request, w: &mut Window, cx: &mut Context<Self>) {
         self.organization.busy = true;
+        if matches!(req, Request::Open(_)) {
+            self.import_target.invalidate();
+        }
+        let expected = self.import_target;
         let shelf = self.organization.shelf.clone();
         let root = home().join("shelf");
         let task = cx.background_executor().spawn(async move {
@@ -132,7 +136,7 @@ impl Desk {
                         o.page = 0;
                     }
                     Ok(Response::Project(project)) => {
-                        if d.page != "Organize" || !o.projects {
+                        if d.import_target != expected || d.page != "Organize" || !o.projects {
                             d.status = "Open cancelled".into();
                         } else if let Err(e) = d.archive_session() {
                             d.status = format!("Cannot back up current project • {e}");
