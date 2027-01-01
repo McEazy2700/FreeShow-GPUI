@@ -12,11 +12,16 @@ use std::{
     },
     thread::JoinHandle,
 };
+#[cfg(windows)]
+mod aac;
 pub mod audio;
+#[cfg(any(windows, test))]
+pub mod avc;
 #[cfg(any(windows, test))]
 mod color;
 #[cfg(windows)]
 mod encoder;
+pub mod live;
 
 pub struct Recording {
     stopped: Arc<AtomicBool>,
