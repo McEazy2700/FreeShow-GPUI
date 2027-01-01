@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from position import center, marks
@@ -71,7 +71,10 @@ def program(frame):
              round(frame.height / 2 + (y - 540) * scale))
         if max(abs(a - b) for a, b in zip(frame.getpixel(p), bytes.fromhex(color))) > 12:
             return False
-    return not any(r > 200 and g < 30 and b > 200 for r, g, b in frame.getdata())
+    red, green, blue = frame.split()
+    both = ImageChops.darker(red, blue).point(lambda value: 255 if value > 200 else 0)
+    low = green.point(lambda value: 255 if value < 30 else 0)
+    return ImageChops.darker(both, low).getbbox() is None
 
 
 def run(exe, folder):
