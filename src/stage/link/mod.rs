@@ -70,11 +70,15 @@ impl Panel {
             project: None,
         }
     }
-    pub fn followed(&self) -> Option<(Arc<Layout>, Cache)> {
+    pub fn followed(&self) -> Option<(Arc<Layout>, Arc<super::sources::Sources>, Cache)> {
         let Self::Live { session, cache, .. } = self else {
             return None;
         };
-        Some((session.mirror.received.clone()?, cache.clone()))
+        Some((
+            session.mirror.received.clone()?,
+            session.mirror.sources.clone(),
+            cache.clone(),
+        ))
     }
     pub fn clear_draft(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         if let Self::Live { composer, .. } = self {

@@ -1,6 +1,9 @@
 //! Read-only confidence monitor. No project types, media references, timer IDs,
 //! variables or commands can be serialized as stage layout data.
 use super::super::layout::{Item, Kind, Layout, MAX_ITEMS, Rect};
+use super::super::sources::Sources;
+#[path = "thumbnails.rs"]
+mod thumbnails;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,6 +31,8 @@ struct BoxText {
     vertical: i8,
     chat: bool,
     text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    preview: Vec<thumbnails::Block>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,6 +98,7 @@ impl Frame {
                 },
                 chat,
                 text: value,
+                preview: Vec::new(),
             });
         }
         Frame {
@@ -101,7 +107,10 @@ impl Frame {
         }
     }
 
-    fn layout(self) -> Result<Arc<Layout>> {
+    fn layout(self) -> Result<(Arc<Layout>, Arc<Sources>)> {
+        let mut sources = Sources::default();
+        let mut left = thumbnails::LIMIT;
+        let mut runs = thumbnails::RUNS;
         ensure!(
             (1..=MAX_ITEMS).contains(&self.boxes.len()),
             "Invalid stage box count"
@@ -117,7 +126,25 @@ impl Frame {
             );
             budget -= b.text.len();
             let mut item = Item::new(if b.chat { Kind::Chat } else { Kind::Label });
-            item.label = b.text;
+            if !b.preview.is_empty() {
+                ensure!(
+                    !b.chat && b.preview.len() <= left,
+                    "Too many stage thumbnails"
+                );
+                left -= b.preview.len();
+                for block in &b.preview {
+                    ensure!(block.runs.len() <= runs, "Too many thumbnail runs");
+                    runs -= block.runs.len();
+                }
+                sources
+                    .cues
+                    .insert(items.len(), thumbnails::restore(&b.text, &b.preview)?);
+                item.kind = Kind::Current;
+                item.options.keep_style = true;
+                item.options.media = false;
+            } else {
+                item.label = b.text;
+            }
             item.rect = Rect(b.rect);
             item.size = b.size;
             item.fg = b.fg;
@@ -141,7 +168,7 @@ impl Frame {
             items,
         };
         layout.validate()?;
-        Ok(Arc::new(layout))
+        Ok((Arc::new(layout), Arc::new(sources)))
     }
 }
 
@@ -176,6 +203,7 @@ pub(in crate::stage) struct Mirror {
     next: Instant,
     refreshed: Instant,
     previous: Option<Frame>,
+    pub sources: Arc<Sources>,
     pub received: Option<Arc<Layout>>,
 }
 impl Mirror {
@@ -187,12 +215,14 @@ impl Mirror {
             next: Instant::now(),
             refreshed: Instant::now(),
             previous: None,
+            sources: Default::default(),
             received: None,
         }
     }
     fn reset(&mut self) {
         self.mode = Mode::Chat;
         self.previous = None;
+        self.sources = Default::default();
         self.received = None;
     }
     pub(super) fn choose(&mut self, choice: Choice) -> Result<Option<Signal>> {
@@ -240,7 +270,9 @@ impl Mirror {
             Signal::View(n, frame)
                 if !self.host && n == self.generation && self.mode == Mode::Active =>
             {
-                self.received = Some(frame.layout()?);
+                let (layout, sources) = frame.layout()?;
+                self.sources = sources;
+                self.received = Some(layout);
                 self.refreshed = Instant::now();
             }
             Signal::Stop(n)
@@ -308,7 +340,7 @@ mod tests {
         for secret in ["private-id", "Private layout name", "secret", "credentials"] {
             assert!(!bytes.contains(secret));
         }
-        let scene = frame.layout().unwrap();
+        let (scene, _) = frame.layout().unwrap();
         assert_eq!(scene.items.len(), 2);
         assert_eq!(scene.items[0].kind, Kind::Chat);
         assert!(scene.items[0].label.is_empty());

@@ -23,14 +23,14 @@ impl Desk {
     pub fn stage_snapshot(&self) -> Option<Snapshot> {
         // Received text must bypass stage_for: it is literal display data,
         // never a dynamic expression to resolve against the guest project.
-        if let Some((layout, cache)) = self.designer.link.followed() {
+        if let Some((layout, sources, cache)) = self.designer.link.followed() {
             return Some(Snapshot {
                 layout,
                 cache,
                 title: String::new(),
                 total: 0,
                 chat: self.designer.posted.text.clone(),
-                sources: Arc::new(Sources::default()),
+                sources,
                 clocks: Default::default(),
             });
         }
@@ -101,6 +101,7 @@ impl Snapshot {
     }
     pub(super) fn stage_frame(&self, screen: &Screen) -> super::link::mirror::Frame {
         super::link::mirror::Frame::capture(&self.layout, |i, item| self.text(i, item, screen))
+            .with_previews(&self.layout, &self.sources)
     }
     pub fn has_output(&self) -> bool {
         self.layout.has_output()

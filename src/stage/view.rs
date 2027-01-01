@@ -140,14 +140,14 @@ impl Desk {
                                 .child(hint("Only chat is shared."))),
                         (_, Mode::Chat) => paired,
                         (_, Mode::Review) => paired
-                            .child(hint("Offer the visible stage text, including private notes, upcoming cues and live fields, to this peer? Future cues are shared until stopped. Media and local chat stay private."))
+                            .child(hint("Offer visible text, formatted slide previews, private notes and live fields to this peer? Future cues are shared until stopped. Media and local chat stay private."))
                             .child(band().child(choose("Offer with notes", Choice::Offer))
                                 .child(choose("Cancel", Choice::Stop))),
                         (true, Mode::Offered) => paired.child(band()
                             .child(hint("Waiting for the peer to accept. No stage content sent."))
                             .child(choose("Cancel offer", Choice::Stop))),
                         (false, Mode::Offered) => paired
-                            .child(hint("Replace your preview and primary stage window with the host’s text and private notes? Your audience and other stages stay local."))
+                            .child(hint("Replace your preview and primary stage window with the host’s text previews and private notes? Your audience and other stages stay local."))
                             .child(band().child(choose("View stage", Choice::Follow))
                                 .child(choose("Decline", Choice::Stop))),
                         (host, Mode::Active) => paired.child(band()

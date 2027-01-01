@@ -5,14 +5,14 @@ Only the temporary host and guest profiles are used. IPv4 loopback only.
 """
 from contextlib import ExitStack
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import time
 
 from paired import badge, board, button, clipboard_check, front, keyboard, operator, windows
+from poll import words
 from selection import click
-from visual import OUT, grab, send, wait_for
+from visual import grab, send, wait_for
 
 
 def layout():
@@ -20,38 +20,61 @@ def layout():
         return dict(kind=kind, rect=[65, top, 1790, height], size=size, bold=True, fg=color,
                     align="center", visible=visible, label=label)
 
+    def heading(left, label, color):
+        return {**box("Label", 35, 100, 64, color, label), "rect": [left, 35, 900, 100]}
+
+    def slide(kind, left, panel):
+        # The bright green is a sentinel for an incorrect plain text fallback.
+        return {**box(kind, 160, 506, 96, 0x40ff44), "rect": [left, 160, 900, 506],
+                "options": dict(keep_style=True, panel=panel)}
+
     return dict(name="Confidence", background=0x122941, items=[
-        box("Current", 60, 260, 144, 0xffffff),
-        box("Notes", 330, 160, 94, 0xffdc88),
-        box("Next", 520, 245, 116, 0x9edbfe),
-        box("Chat", 805, 180, 86, 0xfa8bda),
+        heading(40, "ON STAGE", 0x70e6a0), heading(980, "UP NEXT", 0xb4cdf6),
+        slide("Current", 40, 0x0a1727), slide("Next", 980, 0x1f3857),
+        box("Notes", 695, 160, 94, 0xffdc88),
+        box("Chat", 875, 165, 86, 0xfa8bda),
         box("Label", 818, 180, 80, 0x40ff44, "/tmp/fixture-private-path"),
         box("Label", 818, 180, 80, 0x40ff44, "Hidden fixture", False),
     ])
 
 
-def confirm(scene, name, current, upcoming):
+def confirm(host, scene, name, current, upcoming):
+    last = []
     def painted():
         pic = grab(scene, "follow-" + name)
         if pic.getpixel((10, 10)) != (18, 41, 65):
             return False
         colors = dict((value, count) for count, value in pic.getcolors(2**20))
-        assert colors.get((64, 255, 68), 0) == 0, "Local path or hidden text shared"
+        assert colors.get((64, 255, 68), 0) == 0, "Hidden content or fallback text"
         if colors.get((255, 220, 136), 0) < 50:
             return False
-        words = subprocess.check_output(
-            ["tesseract", str(OUT / f"follow-{name}.png"), "stdout", "--psm", "6"],
-            text=True).lower()
-        text = " ".join(words.split())
-        return current in text and upcoming in text and "for the stage only" in text
 
-    wait_for(painted)
-    print("Verified", name, current, upcoming, flush=True)
+        def field(rect):
+            scale = pic.width / 1920
+            crop = pic.crop(tuple(round(x * scale) for x in rect))
+            return words(crop.resize((crop.width * 2, crop.height * 2)))
+
+        last[:] = [field((40, 245, 940, 580)), field((980, 245, 1880, 580)),
+                   field((65, 700, 1855, 850))]
+        if last != [current.replace(" ", ""), upcoming.replace(" ", ""), "forthestageonly"]:
+            return False
+        # Same desktop, geometry, and font library. Both full thumbnails must be
+        # identical, including glyph position, scale, color and stage panels.
+        original = grab(host, "follow-source-" + name)
+        assert original.size == pic.size
+        region = (0, 0, pic.width, int(670 * pic.width / 1920))
+        return original.crop(region).tobytes() == pic.crop(region).tobytes()
+
+    try:
+        wait_for(painted)
+    except RuntimeError as exc:
+        raise AssertionError(f"Guest thumbnails differed from native host stage: {last}") from exc
+    print("Verified identical stage thumbnails", name, current, upcoming, flush=True)
 
 
 def run(root, binary):
     with ExitStack() as stack:
-        host, _ = stack.enter_context(operator(root, binary, "follow-host", layout()))
+        host, preview = stack.enter_context(operator(root, binary, "follow-host", layout()))
         click(host, button(host, "stagelink", "follow-setup"))
         start = button(host, "hostonlan", "follow-host")
         click(host, (start[0] + 130, start[1]))
@@ -86,14 +109,14 @@ def run(root, binary):
         watch = button(peer, "viewstage", "follow-preview")
         board(screen, "follow-not-yet", [])
         click(peer, watch)
-        confirm(screen, "first", "welcome", "take a seat")
+        confirm(preview, screen, "first", "welcome", "take a seat")
         assert grab(audience, "follow-audience-after").tobytes() == original.tobytes()
         front(host)
         offset = grab(host, "follow-host-active").height - 760
         click(host, (445, 53 + offset))
         badge(host, "follow-on-show")
         send("Right")
-        confirm(screen, "second", "take a seat", "our community")
+        confirm(preview, screen, "second", "take a seat", "our community")
         front(peer)
         click(peer, button(peer, "stopviewing", "follow-stop", stop=True))
         board(screen, "follow-local-again", [])
