@@ -15,7 +15,7 @@ Drag a pink corner to resize in both directions, or a side handle to adjust one 
 
 Combine Shift and Ctrl or Command to scale proportionally about the center. Shift and Alt follow the upstream resize shortcuts. In older native builds Alt preserved the aspect ratio.
 
-A cyan guide marks a slide center. A gold guide marks an aligned item or slide edge. Guides appear only while dragging and never go to the audience. A group uses its outer bounds for alignment. The editor skips guide targets with imported CSS transforms, preserves the original transforms and resizes a transformed selection proportionally. Its handles follow the axis-aligned source box because static CSS rotation is not rendered.
+A cyan guide marks a slide center. A gold guide marks an aligned item or slide edge. Guides appear only while dragging and never go to the audience. A group uses its outer bounds for alignment. The editor skips guide targets with imported CSS transforms, preserves the original transforms and resizes a transformed selection proportionally. For a single [rotated item](../rotation/README.md), handles follow the visible outer rectangle. Click inside the tilted box to move the item. Clicking an empty corner of the surrounding rectangle reaches the item underneath. Groups still use source coordinates.
 
 ## Keyboard
 

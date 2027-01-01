@@ -111,7 +111,43 @@ impl Group {
     }
 }
 
+// GPUI child hit boxes are rectangular. Remember the painted center of
+// this particular rotated layer, then reject empty corners before stopping
+// propagation. An item underneath a tilted box is still clickable.
+#[derive(Clone)]
+struct Hit {
+    turn: crate::rotation::Rotation,
+    center: std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>,
+    size: [f32; 2],
+}
+impl Hit {
+    fn measure(self, view: Div) -> Div {
+        view.child(
+            canvas(
+                move |bounds, _, _| self.center.set(Some(bounds.center())),
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
+    }
+    fn contains(&self, p: Point<Pixels>) -> bool {
+        self.center.get().is_some_and(|center| {
+            let d = p - center;
+            self.turn.contains([d.x.into(), d.y.into()], self.size)
+        })
+    }
+}
+
 impl Editor {
+    fn selection_turn(&self) -> Option<crate::rotation::Rotation> {
+        if !self.position.active() {
+            return self.style.rotation;
+        }
+        let single = self.position.single()?;
+        self.cue.layers.iter().find(|l| l.item == single)?.rotation
+    }
     fn group_rects(&self) -> Vec<(usize, Rect)> {
         if !self.position.active() {
             return vec![(
@@ -226,9 +262,17 @@ impl Desk {
     ) -> impl IntoElement {
         let scale = width.max(1.) / W;
         let e = &self.editor;
-        let [x, y, w, h] = e.group_bounds().map(|p| p * scale);
-        let start = |target: Option<usize>, grip: Grip| {
+        let box_rect = e.group_bounds().map(|p| p * scale);
+        let [x, y, w, h] = e
+            .selection_turn()
+            .map_or(box_rect, |turn| turn.bounds(box_rect, scale));
+        let start = |target: Option<usize>, grip: Grip, hit: Option<Hit>| {
             cx.listener(move |d, ev: &MouseDownEvent, win, cx| {
+                if let Some(hit) = &hit
+                    && !hit.contains(ev.position)
+                {
+                    return;
+                }
                 cx.stop_propagation();
                 cx.notify();
                 d.editor.finish_gesture(true);
@@ -305,7 +349,13 @@ impl Desk {
                 }),
             );
         for l in preview.layers.iter() {
-            let [a, b, w, h] = l.bounds.map(|p| p * scale);
+            let rect = l.bounds.map(|p| p * scale);
+            let [a, b, w, h] = l.rotation.map_or(rect, |r| r.bounds(rect, scale));
+            let hit = l.rotation.map(|turn| Hit {
+                turn,
+                size: [rect[2], rect[3]],
+                center: Default::default(),
+            });
             let phantom = l.item == e.style.item && !e.cue.layers.iter().any(|i| i.item == l.item);
             if phantom && !e.cue.layers.is_empty() && l.text.is_empty() {
                 continue;
@@ -321,7 +371,8 @@ impl Desk {
                         v.border_1().border_color(rgb(0x50d5ff))
                     })
                     .cursor(CursorStyle::OpenHand)
-                    .on_mouse_down(MouseButton::Left, start(Some(l.item), Grip::Move)),
+                    .when_some(hit.clone(), |v, h| h.measure(v))
+                    .on_mouse_down(MouseButton::Left, start(Some(l.item), Grip::Move, hit)),
             );
         }
         if let Some(drag) = &e.drag {
@@ -368,7 +419,7 @@ impl Desk {
                             .border_1()
                             .border_color(rgb(0xffffff))
                             .cursor(grip.cursor())
-                            .on_mouse_down(MouseButton::Left, start(None, grip)),
+                            .on_mouse_down(MouseButton::Left, start(None, grip, None)),
                     );
                 }
             }

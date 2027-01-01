@@ -10,7 +10,7 @@ mod tests;
 use crate::{V, string};
 use color::Tables;
 pub(crate) use edit::{Change, adjust};
-pub(crate) use image::{Video, still};
+pub(crate) use image::{Video, rotated, still};
 use std::{
     hash::{Hash, Hasher},
     sync::{Arc, OnceLock},

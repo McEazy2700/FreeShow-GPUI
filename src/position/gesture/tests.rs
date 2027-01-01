@@ -222,3 +222,22 @@ impl Desk {
         self.editor.position = Group::default();
     }
 }
+
+#[test]
+fn rotated_gesture_uses_visible_box_then_returns_authored_coordinates() {
+    let l = Layer::read(
+        0,
+        &json!({"style":"left:300px;top:300px;width:400px;height:200px;transform: rotate(90deg);transform-origin: 20px 0px;"}),
+    );
+    let turn = l.rotation.unwrap();
+    close(turn.bounds(l.bounds, 1.), [120., 280., 200., 400.]);
+    let mut d = begin(Grip::E, l.bounds);
+    d.turn = Some(turn);
+    d.transformed = true;
+    let resized = d.apply([25., 0.], free());
+    close(turn.bounds(resized, 1.), [120., 180., 300., 600.]);
+    close(resized, [400., 200., 600., 300.]);
+    close(d.apply([0., 0.], free()), l.bounds);
+    d.grip = Grip::Move;
+    close(d.apply([25., 10.], free()), [400., 340., 400., 200.]);
+}

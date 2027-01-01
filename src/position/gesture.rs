@@ -101,6 +101,7 @@ pub(crate) struct Drag {
     rects: Vec<(usize, Rect)>,
     targets: [Vec<f32>; 2],
     transformed: bool,
+    turn: Option<crate::rotation::Rotation>,
     pub(super) guides: [Option<f32>; 2],
     before: Option<BTreeMap<usize, Rect>>,
     pub(super) toggle_on_click: Option<usize>,
@@ -126,6 +127,7 @@ impl Drag {
             rects,
             targets: LIMIT.map(|end| vec![0., end / 2., end]),
             transformed: false,
+            turn: None,
             guides: [None; 2],
             before: None,
             toggle_on_click: None,
@@ -135,6 +137,7 @@ impl Drag {
     fn collect(&mut self, e: &Editor, items: &V) {
         self.transformed = self.rects.iter().any(|(id, _)| transformed(&items[*id]));
         if self.transformed {
+            self.turn = e.selection_turn();
             return;
         }
         let dir = self.grip.axes();
@@ -194,6 +197,44 @@ impl Drag {
     }
 
     fn apply(&mut self, pointer: [f32; 2], mods: Modifiers) -> Rect {
+        // The handles of a single rotated selection track the visible
+        // outer bounds. Compute its proportional change in that frame, then
+        // return to the original authoring coordinates, including px pivots.
+        if let Some(turn) = self.turn {
+            let visible = turn.bounds(self.bounds, 1.);
+            let target = self.apply_to(visible, pointer, mods);
+            if visible == target {
+                return self.bounds;
+            }
+            if self.grip == Grip::Move {
+                let [x, y, w, h] = self.bounds;
+                return [
+                    (x + (target[0] - visible[0])).clamp(-W, 2. * W),
+                    (y + (target[1] - visible[1])).clamp(-H, 2. * H),
+                    w,
+                    h,
+                ];
+            }
+            let ratio = target[2] / visible[2];
+            let mut source = [0., 0., self.bounds[2] * ratio, self.bounds[3] * ratio];
+            let [x, y, ..] = turn.bounds(source, 1.);
+            source[0] = target[0] - x;
+            source[1] = target[1] - y;
+            // An extreme imported pivot can put the source box far beyond
+            // the slide even when the rotated result is entirely on-screen.
+            // Never commit coordinates the show reader would silently clamp.
+            if (0..2).any(|axis| {
+                !(-LIMIT[axis]..=2. * LIMIT[axis]).contains(&source[axis])
+                    || !(1.0..=2. * LIMIT[axis]).contains(&source[axis + 2])
+            }) {
+                return self.bounds;
+            }
+            return source;
+        }
+        self.apply_to(self.bounds, pointer, mods)
+    }
+
+    fn apply_to(&mut self, mut rect: Rect, pointer: [f32; 2], mods: Modifiers) -> Rect {
         self.guides = [None; 2];
         let delta = [
             (pointer[0] - self.origin[0]) / self.scale,
@@ -201,7 +242,6 @@ impl Drag {
         ];
         let mirror = mods.control || mods.platform;
         let smart = !mods.shift && !mods.alt && !mirror && !self.transformed;
-        let mut rect = self.bounds;
         if self.grip == Grip::Move {
             for i in 0..2 {
                 if delta[i] == 0. {

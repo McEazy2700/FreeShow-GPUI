@@ -16,6 +16,7 @@ use std::time::Instant;
 pub use editor::{Action, Draft};
 pub use marquee::Marquee;
 pub use spin::rotated;
+pub(crate) use spin::{warm, warming};
 
 const KINDS: [&str; 8] = [
     "none",

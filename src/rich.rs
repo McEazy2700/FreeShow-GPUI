@@ -69,6 +69,11 @@ impl Rich {
     pub(crate) fn animation_runs(&self) -> &[TextRun] {
         &self.runs
     }
+    pub(crate) fn animation_metrics(&self) -> Option<Vec<[f32; 2]>> {
+        self.typography
+            .as_ref()
+            .map(|t| t.metrics.iter().map(|m| [m.points, m.align]).collect())
+    }
     // Substitutions inherit the style of the opening brace, even when a
     // placeholder crosses a run boundary. Walk the run lengths only once.
     pub fn substitute(

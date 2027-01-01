@@ -1,6 +1,6 @@
 //! Parse FreeShow's CSS gradient stops once. Segment linear ramps at their
 //! stops so native two-stop shaders also work for the multi-stop presets.
-use super::{P, polygon};
+use super::{P, Turn, polygon};
 use crate::decoration::paint;
 use gpui::{Background, Rgba, Window, linear_color_stop, linear_gradient};
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -139,15 +139,23 @@ impl Gradient {
         }
         before.1
     }
-    pub(super) fn draw(&self, win: &mut Window, vertices: &[P], origin: P, size: P) {
+    pub(super) fn draw(
+        &self,
+        win: &mut Window,
+        vertices: &[P],
+        origin: P,
+        size: P,
+        turn: Option<Turn>,
+    ) {
         let [w, h] = size;
         let Some(deg) = self.angle else {
-            self.radial(win, vertices, origin, size);
+            self.radial(win, vertices, origin, size, turn);
             return;
         };
         let rad = deg.to_radians();
         let axis = [rad.sin(), -rad.cos()];
         let span = w * axis[0].abs() + h * axis[1].abs();
+        let axis = turn.map_or(axis, |turn| turn.vector(axis));
         let center = [w * 0.5, h * 0.5];
         let threshold = |t: f32| (t - 0.5) * span + dot(axis, center);
         for (index, pair) in self.stops.windows(2).enumerate() {
@@ -174,7 +182,7 @@ impl Gradient {
             polygon(win, &region, &[], origin, fill);
         }
     }
-    fn radial(&self, win: &mut Window, vertices: &[P], origin: P, [w, h]: P) {
+    fn radial(&self, win: &mut Window, vertices: &[P], origin: P, [w, h]: P, turn: Option<Turn>) {
         // Separate paths antialias the two edges of a ring independently.
         // On an opaque ramp the seam must blend with the gradient, never the
         // slide behind it. A single underpaint avoids filling every disc.
@@ -193,7 +201,8 @@ impl Gradient {
         let axes = (0..32)
             .map(|i| {
                 let a = i as f32 * std::f32::consts::TAU / 32.;
-                [a.cos() / rx, a.sin() / ry]
+                let axis = [a.cos() / rx, a.sin() / ry];
+                turn.map_or(axis, |turn| turn.vector(axis))
             })
             .collect::<Vec<_>>();
         // Reuse the clipping buffers instead of allocating up to 2304

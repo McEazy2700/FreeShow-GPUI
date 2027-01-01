@@ -16,11 +16,25 @@ use std::{
 static FONTS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
 static START: Once = Once::new();
 
-pub(super) fn warm() {
+static LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn warming() -> bool {
+    LOADING.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn warm() {
     START.call_once(|| {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                LOADING.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        LOADING.store(true, std::sync::atomic::Ordering::Release);
+        let loading = Reset;
         let _ = std::thread::Builder::new()
             .name("animation-fonts".into())
-            .spawn(|| {
+            .spawn(move || {
+                let _loading = loading;
                 let _ = FONTS.set(Mutex::new(FontSystem::new()));
             });
     });
@@ -71,6 +85,7 @@ impl OutlineBuilder for Trace {
 struct Key {
     text: String,
     runs: Vec<TextRun>,
+    metrics: Option<Vec<[f32; 2]>>,
     size: f32,
     w: f32,
     h: f32,
@@ -82,13 +97,36 @@ thread_local! {
     static CACHE:RefCell<Vec<(Key,Option<Plan>)>>=const { RefCell::new(Vec::new()) };
 }
 
+fn bar(batches: &mut Vec<(Hsla, Vec<Segment>)>, color: Hsla, x: f32, y: f32, w: f32, h: f32) {
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    if batches
+        .last()
+        .is_none_or(|(ink, segments)| *ink != color || segments.len() >= 1400)
+    {
+        batches.push((color, Vec::new()))
+    }
+    if let Some((_, path)) = batches.last_mut() {
+        path.extend([
+            Segment::Move(point(px(x), px(y))),
+            Segment::Line(point(px(x + w), px(y))),
+            Segment::Line(point(px(x + w), px(y + h))),
+            Segment::Line(point(px(x), px(y + h))),
+            Segment::Close,
+        ])
+    }
+}
+
 fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
     let mut buffer = Buffer::new(fonts, Metrics::new(key.size, key.size * 1.16));
-    buffer.set_size(fonts, Some(key.w), Some(key.h));
+    // Lay out all lines before fitting. A height-bound Cosmic buffer
+    // silently omits the last lines of a tall or mixed-size slide.
+    buffer.set_size(fonts, Some(key.w), None);
     let align = match key.align.as_str() {
-        "left" => Align::Left,
-        "right" => Align::Right,
-        _ => Align::Center,
+        "left" | "start" => 0.,
+        "right" | "end" => 1.,
+        _ => 0.5,
     };
     let mut at = 0;
     let mut spans = Vec::new();
@@ -109,15 +147,29 @@ fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
             .weight(Weight(f.weight.0 as u16))
             .style(style)
             .metadata(i);
+        let attrs = if let Some(metrics) = &key.metrics {
+            let [size, _] = *metrics.get(i)?;
+            attrs.metrics(Metrics::new(size, size * 1.16))
+        } else {
+            attrs
+        };
         spans.push((key.text.get(at..at + run.len)?, attrs));
         at += run.len;
     }
-    buffer.set_rich_text(fonts, spans, &Attrs::new(), Shaping::Advanced, Some(align));
+    buffer.set_rich_text(
+        fonts,
+        spans,
+        &Attrs::new(),
+        Shaping::Advanced,
+        Some(Align::Left),
+    );
     let height = buffer
         .layout_runs()
         .map(|r| r.line_top + r.line_height)
         .fold(0., f32::max);
-    let offset = (key.h - height)
+    let widest = buffer.layout_runs().map(|r| r.line_w).fold(0., f32::max);
+    let fit = (key.h / height.max(1.)).min(key.w / widest.max(1.)).min(1.);
+    let offset = (key.h - height * fit)
         * match key.vertical.as_str() {
             "flex-start" | "start" => 0.,
             "flex-end" | "end" => 1.,
@@ -125,16 +177,64 @@ fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
         };
     let mut batches: Vec<(Hsla, Vec<Segment>)> = Vec::new();
     let mut total = 0;
+    let mut backgrounds = Vec::new();
+    let mut markings = Vec::new();
     for line in buffer.layout_runs() {
+        let align = line
+            .glyphs
+            .first()
+            .and_then(|g| key.metrics.as_ref()?.get(g.metadata))
+            .map_or(align, |m| m[1]);
+        let start = (key.w - line.line_w * fit) * align - key.w * 0.5;
+        let baseline = offset + line.line_y * fit - key.h * 0.5;
         for glyph in line.glyphs {
+            let run = key.runs.get(glyph.metadata)?;
+            let x = start + glyph.x * fit;
+            let advance = glyph.w * fit;
+            if let Some(bg) = run.background_color {
+                bar(
+                    &mut backgrounds,
+                    bg,
+                    x,
+                    offset + line.line_top * fit - key.h * 0.5,
+                    advance,
+                    line.line_height * fit,
+                );
+                total += 5;
+            }
+            if let Some(underline) = run.underline {
+                bar(
+                    &mut markings,
+                    underline.color.unwrap_or(run.color),
+                    x,
+                    baseline + glyph.font_size * fit * 0.1,
+                    advance,
+                    f32::from(underline.thickness) * fit,
+                );
+                total += 5;
+            }
+            if let Some(strike) = run.strikethrough {
+                bar(
+                    &mut markings,
+                    strike.color.unwrap_or(run.color),
+                    x,
+                    baseline - glyph.font_size * fit * 0.3,
+                    advance,
+                    f32::from(strike.thickness) * fit,
+                );
+                total += 5;
+            }
+            if total > 18000 {
+                return None;
+            }
             let font = fonts.get_font(glyph.font_id)?;
             let face = font.rustybuzz();
             let mut trace = Trace {
                 pos: [
-                    glyph.x + glyph.x_offset * glyph.font_size - key.w * 0.5,
-                    offset + line.line_y + glyph.y - glyph.y_offset * glyph.font_size - key.h * 0.5,
+                    x + glyph.x_offset * glyph.font_size * fit,
+                    baseline + (glyph.y - glyph.y_offset * glyph.font_size) * fit,
                 ],
-                unit: glyph.font_size / face.units_per_em() as f32,
+                unit: glyph.font_size * fit / face.units_per_em() as f32,
                 commands: vec![],
             };
             if face
@@ -146,7 +246,7 @@ fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
                 }
                 continue;
             }
-            let color = key.runs.get(glyph.metadata)?.color;
+            let color = run.color;
             total += trace.commands.len();
             if total > 18000 {
                 return None;
@@ -160,6 +260,11 @@ fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
             batches.last_mut()?.1.extend(trace.commands);
         }
     }
+    if !backgrounds.is_empty() {
+        backgrounds.append(&mut batches);
+        batches = backgrounds;
+    }
+    batches.append(&mut markings);
     (!batches.is_empty()).then(|| Arc::new(batches))
 }
 
@@ -169,12 +274,14 @@ pub fn rotated(layer: &Layer, scale: f32, degrees: f32, fonts: &WindowTextSystem
     }
     warm();
     let system = FONTS.get()?;
+    let [top, right, bottom, left] = layer.panel.as_ref().map_or([0.; 4], |p| p.padding);
     let key = Key {
         text: layer.text.clone(),
         runs: layer.rich.animation_runs().to_vec(),
+        metrics: layer.rich.animation_metrics(),
         size: layer.rich.label(layer, fonts).0.max(1.),
-        w: layer.bounds[2],
-        h: layer.bounds[3],
+        w: (layer.bounds[2] - left - right).max(1.),
+        h: (layer.bounds[3] - top - bottom).max(1.),
         align: layer.align.clone(),
         vertical: layer.vertical.clone(),
     };
@@ -208,6 +315,9 @@ pub fn rotated(layer: &Layer, scale: f32, degrees: f32, fonts: &WindowTextSystem
                                 Segment::Cubic(p, q, r) => b.cubic_bezier_to(p, q, r),
                                 Segment::Close => b.close(),
                             }
+                        }
+                        if left != right || top != bottom {
+                            b.translate(point(px((left - right) * 0.5), px((top - bottom) * 0.5)));
                         }
                         b.scale(scale);
                         b.rotate(degrees);

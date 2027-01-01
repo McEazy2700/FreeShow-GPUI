@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct Panel {
-    fill: Option<Rgba>,
+    pub(crate) fill: Option<Rgba>,
     pub(crate) stroke: Option<(f32, Rgba)>,
     pub(crate) corners: [f32; 4],
-    art: Option<Arc<crate::shapes::Art>>,
+    pub(crate) art: Option<Arc<crate::shapes::Art>>,
     pub(crate) inset: bool,
     pub(crate) opacity: f32,
     pub(crate) shadow: Option<([f32; 4], Rgba)>,
@@ -292,7 +292,7 @@ impl Panel {
         panel.opacity(self.opacity).pt(t).pr(r).pb(b).pl(l)
     }
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Fit {
     Cover,
     Fill,

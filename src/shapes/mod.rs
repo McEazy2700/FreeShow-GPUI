@@ -4,7 +4,7 @@ mod editor;
 mod gradient;
 #[cfg(test)]
 mod tests;
-use crate::show::css;
+use crate::{rotation::Turn, show::css};
 pub(crate) use editor::{Action, append, box_name, order, powerpoint};
 use gpui::{Background, Div, PathBuilder, Rgba, Window, canvas, point, prelude::*, px};
 use gradient::Gradient;
@@ -243,13 +243,16 @@ impl Art {
     pub(crate) fn shaped(&self) -> bool {
         !matches!(self.shape, Shape::Rect(_))
     }
-    fn paint(&self, win: &mut Window, origin: P, size: P, scale: f32) {
+    fn paint(&self, win: &mut Window, origin: P, size: P, scale: f32, turn: Option<Turn>) {
         if size[0] < 0.1 || size[1] < 0.1 || !size.iter().all(|n| n.is_finite() && *n <= 100000.) {
             return;
         }
-        let points = self.shape.points(size, scale, 0.);
+        let mut points = self.shape.points(size, scale, 0.);
+        if let Some(turn) = turn {
+            turn.points(&mut points, size);
+        }
         if let Some(g) = &self.gradient {
-            g.draw(win, &points, origin, size)
+            g.draw(win, &points, origin, size, turn)
         } else if let Some(c) = self.fill
             && c.a > 0.
         {
@@ -263,7 +266,10 @@ impl Art {
             return;
         }
         let mut line = |inset: f32, width: f32, shade: Background| {
-            let pts = self.shape.points(size, scale, inset);
+            let mut pts = self.shape.points(size, scale, inset);
+            if let Some(turn) = turn {
+                turn.points(&mut pts, size);
+            }
             if pts.len() < 3 {
                 return;
             }
@@ -320,7 +326,7 @@ impl Art {
                 move |bounds, _, win, _| {
                     let origin = [bounds.origin.x.into(), bounds.origin.y.into()];
                     let size = [bounds.size.width.into(), bounds.size.height.into()];
-                    art.paint(win, origin, size, scale);
+                    art.paint(win, origin, size, scale, None);
                 },
             )
             .absolute()
@@ -398,6 +404,56 @@ pub(crate) fn inset(
                     }
                     polygon(win, &pts, &inner, origin, Rgba { a: alpha, ..color }.into());
                 }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full(),
+    )
+}
+
+// Use the same shape, dash, gradient and border code as ordinary panels.
+// The child canvas covers the rotated extents, while its points keep the
+// original aspect ratio and are rotated around the center in device pixels.
+pub(crate) fn rotated(
+    panel: Div,
+    style: &Arc<crate::decoration::Panel>,
+    size: P,
+    scale: f32,
+    turn: Turn,
+) -> Div {
+    let style = style.clone();
+    panel.child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, win, _| {
+                let origin = [
+                    f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - size[0]) * 0.5,
+                    f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - size[1]) * 0.5,
+                ];
+                let rectangle = Art {
+                    shape: Shape::Rect(style.corners),
+                    border: Border::Solid,
+                    fill: style.fill,
+                    gradient: None,
+                    stroke: style.stroke,
+                };
+                let art = style.art.as_deref().unwrap_or(&rectangle);
+                if !style.inset
+                    && let Some(([dx, dy, blur, spread], color)) = style.shadow
+                {
+                    let [dx, dy] = turn.vector([dx * scale, dy * scale]);
+                    let shadow = [origin[0] + dx, origin[1] + dy];
+                    let n = (blur * scale * 0.5).ceil().clamp(1., 10.) as usize;
+                    let a = 1. - (1. - color.a).clamp(0., 1.).powf(1. / n as f32);
+                    for i in 0..n {
+                        let delta = spread + blur * ((i as f32 + 0.5) / n as f32 - 0.5);
+                        let mut points = art.shape.points(size, scale, -delta * scale);
+                        turn.points(&mut points, size);
+                        polygon(win, &points, &[], shadow, Rgba { a, ..color }.into());
+                    }
+                }
+                art.paint(win, origin, size, scale, Some(turn));
             },
         )
         .absolute()

@@ -175,7 +175,7 @@ impl Worker {
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
-struct Key(Resource, Arc<Plan>);
+struct Key(Resource, Option<Arc<Plan>>, Option<crate::rotation::Raster>);
 struct Photo;
 impl Asset for Photo {
     type Source = Key;
@@ -184,8 +184,17 @@ impl Asset for Photo {
         let load = ImgResourceLoader::load(key.0, cx);
         async move {
             let image = load.await?;
-            convert(&image, &key.1, &mut Scratch::default(), false)
-                .ok_or_else(|| ImageCacheError::Asset("Filtered image exceeds limits".into()))
+            let too_large = || ImageCacheError::Asset("Filtered image exceeds limits".into());
+            let adjusted = if let Some(plan) = key.1 {
+                Some(convert(&image, &plan, &mut Scratch::default(), false).ok_or_else(too_large)?)
+            } else {
+                None
+            };
+            if let Some(raster) = key.2 {
+                let raw = adjusted.as_ref().map_or(&image, |v| &v.0);
+                return raster.render(raw).ok_or_else(too_large);
+            }
+            adjusted.ok_or_else(too_large)
         }
     }
 }
@@ -199,14 +208,25 @@ struct Variants {
 }
 impl Global for Variants {}
 impl Variants {
-    fn touch(&mut self, key: &Key, frame: &Arc<RenderImage>, size: usize) {
+    fn touch(&mut self, key: &Key, frame: Option<&Arc<RenderImage>>, size: usize) {
+        // Jobs for transient resize positions can finish after the draft
+        // has moved on. Track them immediately so those stale GPUI assets
+        // cannot bypass the byte/entry limit.
         if let Some(pos) = self.entries.iter().position(|(k, _, _)| k == key) {
-            let entry = self.entries.remove(pos).unwrap();
+            let mut entry = self.entries.remove(pos).unwrap();
+            if let Some(frame) = frame {
+                self.bytes = self.bytes - entry.2 + size;
+                entry.1 = Arc::downgrade(frame);
+                entry.2 = size;
+            }
             self.entries.push_back(entry);
         } else {
             self.bytes += size;
-            self.entries
-                .push_back((key.clone(), Arc::downgrade(frame), size));
+            self.entries.push_back((
+                key.clone(),
+                frame.map(Arc::downgrade).unwrap_or_default(),
+                size,
+            ));
         }
     }
     fn excess(&mut self) -> Option<(Key, Weak<RenderImage>)> {
@@ -223,27 +243,58 @@ pub(crate) fn still(source: Resource, adjustment: Option<&Arc<Plan>>) -> ImageSo
     let Some(plan) = adjustment else {
         return ImageSource::Resource(source);
     };
-    let key = Key(source, plan.clone());
+    variant(Key(source, Some(plan.clone()), None))
+}
+
+pub(crate) fn rotated(
+    source: Resource,
+    adjustment: Option<&Arc<Plan>>,
+    raster: crate::rotation::Raster,
+) -> ImageSource {
+    variant(Key(source, adjustment.cloned(), Some(raster)))
+}
+
+fn variant(key: Key) -> ImageSource {
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
-        let Some(result) = window.use_asset::<Photo>(&key, cx) else {
-            // Another window can be the first requester of this asset.
-            window.request_animation_frame();
-            return None;
-        };
-        Some(result.map(|(frame, bytes)| {
-            cx.default_global::<Variants>().touch(&key, &frame, bytes);
-            while let Some((old, weak)) = cx.global_mut::<Variants>().excess() {
-                let retire = weak.upgrade();
-                cx.remove_asset::<Photo>(&old);
+        let result = window.use_asset::<Photo>(&key, cx);
+        if let Some(Ok((frame, bytes))) = &result {
+            cx.default_global::<Variants>()
+                .touch(&key, Some(frame), *bytes);
+        } else if let Some(raster) = &key.2 {
+            cx.default_global::<Variants>()
+                .touch(&key, None, raster.bytes());
+        }
+        while let Some((old, weak)) = cx.default_global::<Variants>().excess() {
+            let retire = weak.upgrade();
+            cx.remove_asset::<Photo>(&old);
+            if let Some(old) = retire {
                 window.on_next_frame(move |w, _| {
-                    w.on_next_frame(move |w, cx| {
-                        if let Some(old) = retire {
-                            cx.drop_image(old, Some(w));
-                        }
-                    });
+                    w.on_next_frame(move |w, cx| cx.drop_image(old, Some(w)));
                 });
             }
-            frame
-        }))
+        }
+        if result.is_none() {
+            // Another window can be the first requester of this asset.
+            window.request_animation_frame();
+        }
+        result.map(|out| out.map(|(frame, _)| frame))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn abandoned_rotation_assets_count_towards_eviction() {
+        let mut variants = Variants::default();
+        let key = |i| Key(Resource::Embedded(format!("sample-{i}").into()), None, None);
+        variants.touch(&key(0), None, LIMIT / 2);
+        variants.touch(&key(1), None, LIMIT / 2);
+        variants.touch(&key(1), Some(&black()), 4);
+        assert_eq!(variants.bytes, LIMIT / 2 + 4);
+        variants.touch(&key(2), None, LIMIT / 2);
+        let (evicted, weak) = variants.excess().unwrap();
+        assert!(evicted == key(0) && weak.upgrade().is_none());
+        assert!(variants.excess().is_none());
+    }
 }

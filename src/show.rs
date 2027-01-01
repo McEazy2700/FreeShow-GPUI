@@ -52,6 +52,7 @@ pub fn group_color(group: &str) -> u32 {
 }
 #[derive(Clone, Debug)]
 pub struct Layer {
+    pub(crate) rotation: Option<crate::rotation::Rotation>,
     pub(crate) button: Option<Arc<crate::macros::output::Binding>>,
     pub scrolling: Option<crate::animation::Marquee>,
     pub timing: Option<Arc<crate::timing::Timing>>,
@@ -121,6 +122,7 @@ impl Layer {
             bound("height", 904., 1080.).max(1.),
         ];
         let mut layer = Self {
+            rotation: None,
             button: if input {
                 None
             } else {
@@ -203,6 +205,7 @@ impl Layer {
         if !input {
             layer.rich = crate::rich::Rich::parse(&layer, source);
         }
+        layer.rotation = crate::rotation::Rotation::read(box_style, &layer);
         layer
     }
     pub fn blank(item: usize) -> Self {
