@@ -346,7 +346,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             return Ok(Command::OutputStyle(target, style.to_owned()));
         }
         "run_action" | "name_run_action" | "toggle_action" => {
-            return Ok(Command::Macro(crate::macros::ApiRequest::parse(data)?));
+            return Ok(Command::Macro(
+                crate::macros::ApiRequest::parse(data)?.resolve(p)?,
+            ));
         }
         "sync_content_provider" => {
             ensure!(data.as_object().is_some_and(|o|o.len()==1),"Refresh only the locally approved service");

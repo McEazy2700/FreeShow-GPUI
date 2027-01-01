@@ -64,7 +64,7 @@ impl Request {
             _ => bail!("Use an action ID or one exact action name"),
         }
     }
-    fn resolve(self, p: &Project) -> Result<Self> {
+    pub(crate) fn resolve(self, p: &Project) -> Result<Self> {
         let Self::Name(name) = self else {
             return Ok(self);
         };

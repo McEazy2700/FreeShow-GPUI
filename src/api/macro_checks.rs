@@ -15,7 +15,10 @@ fn action_names_and_ids_survive_authentication_without_forwarding_secrets() {
     let api = Server::start(0, PASSWORD).unwrap();
     let addr = format!("ws://127.0.0.1:{}/", api.port);
     let (mut client, _) = client(addr.as_str(), connection(&api)).unwrap();
-    let p = Project::empty();
+    let mut p = Project::empty();
+    p.interchange_data = Some(std::sync::Arc::new(
+        json!({"manifest":{"actions":{"b":{"name":"Blackout","triggers":["clear_slide"]}}}}),
+    ));
     for request in [
         json!({"action":"name_run_action","value":"Blackout"}),
         json!({"action":"run_action","id":"b"}),
