@@ -1,6 +1,23 @@
 # Editing slide items
 
-In **Edit**, click an item on the slide preview to give the canvas keyboard focus. Shift-click or Ctrl-click to change the selection. When several items are selected, drag any selected item to move the group. The pink corner changes its size. Hold Shift while dragging to snap to the grid, or Alt while resizing to keep proportions.
+In **Edit**, click an item on the slide preview to give the canvas keyboard focus. Shift-click or Ctrl-click to change the selection. When several items are selected, drag any selected item to move the group.
+
+## Resize and align
+
+Drag a pink corner to resize in both directions, or a side handle to adjust one dimension. The opposite edge or corner stays fixed. Small boxes place their handles outside the content when space permits. Dragging beyond the preview continues to the slide edge. Press Escape during the drag to cancel it, or release the mouse and use Undo to reverse the whole gesture.
+
+| Modifier | Moving a selected item | Resizing with a handle |
+| --- | --- | --- |
+| None | Align edges and centers | Align the dragged edge or match opposite slide margins |
+| Shift | Snap to a grid of 20 design pixels | Preserve the aspect ratio |
+| Ctrl or Command | Click to change the selection | Resize about the center |
+| Alt | Bypass automatic alignment | Bypass automatic alignment |
+
+Combine Shift and Ctrl or Command to scale proportionally about the center. Shift and Alt follow the upstream resize shortcuts. In older native builds Alt preserved the aspect ratio.
+
+A cyan guide marks a slide center. A gold guide marks an aligned item or slide edge. Guides appear only while dragging and never go to the audience. A group uses its outer bounds for alignment. The editor skips guide targets with imported CSS transforms, preserves the original transforms and resizes a transformed selection proportionally. Its handles follow the axis-aligned source box because static CSS rotation is not rendered.
+
+## Keyboard
 
 | While the canvas has focus | Result |
 | --- | --- |
@@ -25,3 +42,6 @@ Drag a row to the upper or lower half of another row. The pink line shows the in
 A reorder is saved immediately. When a pending text or position edit is valid, the editor saves it first. Undo once to restore only the layer order, or again to undo that earlier edit. Invalid drafts block the reorder. If you just created a new item, apply it before reordering.
 
 The private X11 regression in `scripts/layers.py` uses a disposable project with a text box hidden behind an opaque image. It checks the exposed edge after a keyboard nudge, rendered colors after a real pointer drag, undo and redo, then text entry after a canvas double-click. The saved file must preserve the locked row, hidden row, duplicate item IDs and an unknown extension. Run it with the desktop test harness on an isolated Xvfb display.
+
+
+The isolated X11 test `scripts/resize.py` checks all eight handles with real pointer events, modifiers, live guide pixels and their disappearance, movement beyond the preview, drag cancellation and both draft and project undo. It verifies that a locked reference item stays put and that Apply preserves its saved data.
