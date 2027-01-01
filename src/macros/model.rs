@@ -170,6 +170,8 @@ pub(super) enum Op {
 }
 #[derive(Clone, Debug)]
 pub(super) struct Step {
+    /// Canonical compiled action only. The label may include operator data.
+    pub action: &'static str,
     pub label: String,
     pub op: Op,
 }
@@ -366,6 +368,7 @@ impl Build {
                     );
                 }
                 self.steps.push(Step {
+                    action: t.0,
                     label: label(key, value),
                     op,
                 });
@@ -421,13 +424,15 @@ impl Plan {
 }
 
 pub(super) struct Run {
+    pub source: crate::action_history::Source,
     pub plan: Arc<Plan>,
     pub next: usize,
     pub due: Instant,
 }
 impl Run {
-    pub fn new(plan: Arc<Plan>, now: Instant) -> Self {
+    pub fn new(plan: Arc<Plan>, now: Instant, source: crate::action_history::Source) -> Self {
         Self {
+            source,
             plan,
             next: 0,
             due: now,

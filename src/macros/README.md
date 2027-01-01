@@ -15,7 +15,7 @@ A controller with the local API password can run an approved action repeatedly. 
 
 1. Start the [local API](../api/README.md) and connect a trusted controller.
 2. In **Ctrl+8 → Actions**, choose **Review** beside a named project action. Read the expanded steps, then choose **Allow API control**. This enables that one action for all authenticated clients in the current API session. Repeat for each action you want to share, up to 32.
-3. Keep the desk on **Show**, **Actions** or **API**, with the timeline stopped. Request `get_actions`. Each row includes the ID, name, `apiApproved`, `apiEnabled`, `apiRunning` and `canRun`. Wait for `canRun` before starting a sequence. This list omits the steps and arguments.
+3. Keep the desk on **Show**, **Actions**, **Action history** or **API**, with the timeline stopped. Request `get_actions`. Each row includes the ID, name, `apiApproved`, `apiEnabled`, `apiRunning` and `canRun`. Wait for `canRun` before starting a sequence. This list omits the steps and arguments.
 4. Send one command at a time over authenticated WebSocket or REST POST. Replace the sample ID and name with values returned by the desk.
 
 ```json
@@ -45,3 +45,11 @@ Use `value:true` to re-enable an approved action, or omit `value` to switch its 
 - The controller supplies an ID or name and, for toggling, an optional boolean. Clients cannot supply steps, replace destinations, or override values. Variable steps use the same protected local number and literal text writer as `change_variable`.
 - Only one sequence can run. An API call cannot replace the operator's run or start a sequence during review. Starts must be at least 40 ms apart. Requests queued before approval or the latest toggle are rejected.
 - A successful run request starts the sequence asynchronously. Check **Actions** for errors if a target becomes unavailable. The desk stops on an execution error and disarms the actions.
+
+## Review actions
+
+Choose **Action history** in the Functions drawer or the Actions panel to
+see what the desk accepted. The Functions drawer shows the newest group.
+Opening the history keeps an approved sequence running. **Clear history**
+removes the list. Use **Stop** in the top bar to cancel sequences.
+See [Action history](../action_history/README.md) for coverage and privacy.

@@ -221,7 +221,7 @@ impl Desk {
         self.api_running() && self.macros.controller.session == self.api_generation()
     }
     fn action_view(&self) -> bool {
-        matches!(self.page, "Show" | "Actions" | "API")
+        matches!(self.page, "Show" | "Actions" | "Action history" | "API")
             && !self.locked
             && self.timeline.project_api_idle()
             && !self.welcome.active()
@@ -289,7 +289,7 @@ impl Desk {
                 let grant = self.macros.controller.grant(&key, session, queued, now)?;
                 ensure!(grant.enabled, "Action disabled for controllers");
                 let plan = grant.plan.clone();
-                self.begin_macro(plan, cx)?;
+                self.begin_macro(plan, crate::action_history::Source::ApiSequence, cx)?;
                 self.macros.controller.running = Some(key);
                 self.macros.controller.last = Some(now);
                 self.macros.notice = "Started by API controller".into();

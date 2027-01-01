@@ -73,7 +73,7 @@ impl Desk {
         else {
             return;
         };
-        if let Err(e) = self.begin_macro(plan, cx) {
+        if let Err(e) = self.begin_macro(plan, Source::Output, cx) {
             self.status = e.to_string();
         }
         cx.notify();

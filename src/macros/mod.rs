@@ -2,6 +2,7 @@
 //! reviewed the expanded plan and explicitly armed a specific occurrence.
 //! Trust belongs to this session and to the exact reviewed project objects.
 use super::*;
+use crate::action_history::{History, Source};
 use edit::Edit;
 use model::{Op, Plan, Run, Target, entries, rows};
 use std::{collections::BTreeMap, sync::Weak};
@@ -68,6 +69,7 @@ enum Button {
     Stop,
 }
 pub(super) struct Deck {
+    pub(crate) history: History,
     window: AnyWindowHandle,
     name: Field,
     input: Field,
@@ -87,6 +89,7 @@ pub(super) struct Deck {
 impl Deck {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
+            history: History::default(),
             window: w.window_handle(),
             name: field("", "Action name", 1, w, cx),
             input: field("1", "Seconds, item number, name or ID", 1, w, cx),
@@ -156,7 +159,7 @@ impl Desk {
         self.macros.interrupt();
         let key = Target::Slide(self.selection.show, n);
         if let Some(plan) = self.macros.armed.get(&key).cloned()
-            && let Err(err) = self.begin_macro(plan, cx)
+            && let Err(err) = self.begin_macro(plan, Source::SlideSequence, cx)
         {
             self.macros.disarm();
             self.status = err.to_string();
@@ -284,7 +287,7 @@ impl Desk {
                     .review
                     .take()
                     .ok_or_else(|| anyhow::anyhow!("Review the steps first"))?;
-                self.begin_macro(plan, cx)?;
+                self.begin_macro(plan, Source::Sequence, cx)?;
             }
             Button::Quick(target) => {
                 let plan = self
@@ -293,13 +296,18 @@ impl Desk {
                     .get(&target)
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("Review and arm this button again"))?;
-                self.begin_macro(plan, cx)?;
+                self.begin_macro(plan, Source::Functions, cx)?;
             }
             Button::Stop => {}
         }
         Ok(())
     }
-    fn begin_macro(&mut self, plan: Arc<Plan>, cx: &mut Context<Self>) -> Result<()> {
+    fn begin_macro(
+        &mut self,
+        plan: Arc<Plan>,
+        source: Source,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         ensure!(
             !self.locked && !matches!(self.page, "Edit" | "Timeline"),
             "Actions are unavailable in this view or while locked"
@@ -309,7 +317,7 @@ impl Desk {
             "Project changed. Review the action again."
         );
         self.macros.interrupt();
-        self.macros.running = Some(Run::new(plan, Instant::now()));
+        self.macros.running = Some(Run::new(plan, Instant::now(), source));
         let serial = self.macros.serial;
         let window = self.macros.window;
         // A single operation per turn keeps Stop reachable, even if a
@@ -377,6 +385,9 @@ impl Desk {
                 self.sync(cx);
                 return None;
             }
+            self.macros
+                .history
+                .step(run.source, run.plan.steps[run.next - 1].action);
         }
         if run.complete(now) {
             self.macros.controller.running = None;

@@ -74,7 +74,7 @@ impl Desk {
                     buttons.child(button(cx, plan.name.clone(), Button::Quick(target.clone())));
             }
         }
-        buttons
+        buttons.child(self.history_link(cx))
     }
     pub(crate) fn macros_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         let deck = &self.macros;
@@ -86,6 +86,12 @@ impl Desk {
             bar()
                 .child(label("Actions"))
                 .child(div().flex_1())
+                .child(ui::button(
+                    cx,
+                    "timer",
+                    "Action history",
+                    Page("Action history"),
+                ))
                 .child(ui::button(cx, "back", "Show", Page("Show"))),
         );
         if !deck.notice.is_empty() {

@@ -2,7 +2,7 @@ use super::{
     Button, Edit, Revision, edit,
     model::{self, Arg, Op, Plan, Run, TYPES, Target, immediate, rows},
 };
-use crate::{Cmd, Desk, Project, Show, V, json};
+use crate::{Cmd, Desk, Project, Show, V, action_history::Source, json};
 use freeshow_controls::Action as A;
 use gpui::{Context, Window};
 use std::{
@@ -32,7 +32,11 @@ fn timed() -> Project {
 #[test]
 fn waits_are_relative_to_each_executed_step_and_never_busy_loop() {
     let now = Instant::now();
-    let mut run = Run::new(Arc::new(Plan::compile(&timed(), target()).unwrap()), now);
+    let mut run = Run::new(
+        Arc::new(Plan::compile(&timed(), target()).unwrap()),
+        now,
+        Source::Sequence,
+    );
     assert_eq!(run.advance(now), Some(Op::Wait(Duration::from_millis(500))));
     assert_eq!(run.advance(now + Duration::from_millis(499)), None);
     let late = now + Duration::from_secs(4);
@@ -175,6 +179,7 @@ impl Desk {
     pub(crate) fn macros_check(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         assert!(crate::operator::DATA.get().is_some());
         let saved = self.selection.clone();
+        let old_log = std::mem::take(&mut self.macros.history);
         let before = self.screen.clone();
         let (project, _) = edit::apply(&timed(), (0, 0), "a", Edit::Attach(true), "", "").unwrap();
         self.selection.project = project;
@@ -208,6 +213,10 @@ impl Desk {
         self.macro_tick(serial, now, w, cx);
         self.macro_tick(serial, now + Duration::from_secs(1), w, cx);
         assert!(self.screen.hide_text);
+        assert_eq!(
+            self.macros.history.last(),
+            Some((Source::SlideSequence, "clear_slide", 1))
+        );
         self.macro_button(Button::Stop, w, cx).unwrap();
         assert!(
             self.macro_tick(serial, now + Duration::from_secs(9), w, cx)
@@ -241,6 +250,25 @@ impl Desk {
         assert!(self.macros.running.is_some());
         self.macro_button(Button::Stop, w, cx).unwrap();
         assert!(self.macros.output_buttons.is_empty());
+        self.handle(Cmd::Page("Action history"), w, cx);
+        self.clear_action_history(cx);
+        assert!(!self.action_history_tick());
+        let command = json!({"action":"clear_next_timer"});
+        self.handle(Cmd::Lock, w, cx);
+        assert!(self.api_request(&command, w, cx).is_err());
+        assert!(self.macros.history.last().is_none());
+        self.handle(Cmd::Lock, w, cx);
+        self.api_request(&command, w, cx).unwrap();
+        self.api_request(&command, w, cx).unwrap();
+        assert_eq!(
+            self.macros.history.last(),
+            Some((Source::Api, "clear_next_timer", 2))
+        );
+        assert!(self.action_history_tick());
+        let _ = self.action_history_panel(gpui::div(), cx);
+        self.clear_action_history(cx);
+        assert!(self.macros.history.last().is_none());
+        self.macros.history = old_log;
         self.selection = saved;
         self.screen = before;
         self.handle(Cmd::Page("Show"), w, cx);
@@ -316,6 +344,12 @@ impl Desk {
         apply(self, &toggle, w, cx).unwrap();
         assert!(self.macros.output_buttons.contains("a"));
         apply(self, &by_name, w, cx).unwrap();
+        // Monitoring a reviewed action must not cancel its pending steps.
+        self.handle(Cmd::Page("Action history"), w, cx);
+        assert_eq!(
+            self.macros.history.last(),
+            Some((Source::Api, "name_run_action", 1))
+        );
         assert_eq!(
             apply(self, &list, w, cx).unwrap().unwrap()["data"][0]["apiRunning"],
             true
@@ -326,6 +360,13 @@ impl Desk {
         assert!(!self.screen.hide_text);
         self.macro_tick(serial, now + Duration::from_secs(1), w, cx);
         assert!(self.screen.hide_text);
+        assert_eq!(
+            self.macros.history.last(),
+            Some((Source::ApiSequence, "clear_slide", 1))
+        );
+        self.clear_action_history(cx);
+        assert!(self.macros.running.is_some());
+        self.handle(Cmd::Page("Actions"), w, cx);
         apply(self, &off, w, cx).unwrap();
         assert!(self.macros.running.is_none());
         self.macro_tick(serial, now + Duration::from_secs(5), w, cx);
