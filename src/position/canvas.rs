@@ -105,10 +105,13 @@ pub(super) struct History {
 
 impl Group {
     pub(super) fn checkpoint(&mut self) {
+        self.record(self.moved.clone());
+    }
+    pub(super) fn record(&mut self, previous: Positions) {
         if self.history.past.len() >= 64 {
             self.history.past.pop_front();
         }
-        self.history.past.push_back(self.moved.clone());
+        self.history.past.push_back(previous);
         self.history.future.clear();
     }
     pub(super) fn restore(&mut self, redo: bool) -> bool {
@@ -198,7 +201,10 @@ impl Desk {
         if self.page != "Edit" {
             return Ok(false);
         }
-        self.editor.drag = None;
+        if self.editor.finish_gesture(true) {
+            cx.notify();
+            return Ok(true);
+        }
         if self.editor.position.restore(redo) {
             cx.notify();
             return Ok(true);
@@ -213,7 +219,7 @@ impl Desk {
     }
 
     pub(super) fn clear_canvas(&mut self, w: &mut Window) {
-        self.editor.drag = None;
+        self.editor.finish_gesture(true);
         self.editor.position.clear_selection();
         self.editor.position.hidden = true;
         self.editor.position.discard_pending = false;

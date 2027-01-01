@@ -189,7 +189,7 @@ impl Desk {
                 .is_some_and(|v| editable(v, self.cue(), id)),
             "Layer is hidden, unsupported or protected"
         );
-        self.editor.drag = None;
+        self.editor.finish_gesture(true);
         self.editor.position.discard_pending = false;
         if toggle {
             self.pick_item(id, true, w, cx)?;

@@ -1,6 +1,9 @@
 //! Slide editor geometry is expressed in design pixels regardless of the
 //! operator's display scale. The editor owns its draft until Apply.
 mod canvas;
+mod gesture;
+pub(crate) use gesture::Drag;
+use gesture::{GRIP, Grip};
 mod layers;
 pub(crate) use canvas::{protected_intact, remove, validate, writable};
 pub(crate) use layers::Shelf;
@@ -11,39 +14,6 @@ use gpui::{prelude::*, *};
 use std::collections::{BTreeMap, BTreeSet};
 const W: f32 = 1920.;
 const H: f32 = 1080.;
-#[derive(Clone)]
-pub struct Drag {
-    origin: [f32; 2],
-    bounds: [f32; 4],
-    scale: f32,
-    resize: bool,
-    started: bool,
-    rects: Vec<(usize, Rect)>,
-}
-impl Drag {
-    fn apply(&self, to: [f32; 2], snap: bool) -> [f32; 4] {
-        let [x, y, w, h] = self.bounds;
-        let dx = (to[0] - self.origin[0]) / self.scale;
-        let dy = (to[1] - self.origin[1]) / self.scale;
-        let grid = if snap { 20. } else { 1. };
-        let round = |v: f32| (v / grid).round() * grid;
-        if self.resize {
-            [
-                x,
-                y,
-                round(w + dx).clamp(32., (W - x).max(32.)),
-                round(h + dy).clamp(24., (H - y).max(24.)),
-            ]
-        } else {
-            [
-                round(x + dx).clamp(0., (W - w).max(0.)),
-                round(y + dy).clamp(0., (H - h).max(0.)),
-                w,
-                h,
-            ]
-        }
-    }
-}
 type Rect = [f32; 4];
 
 fn enclosing(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
@@ -174,12 +144,12 @@ impl Editor {
         enclosing(self.group_rects().into_iter().map(|(_, r)| r)).unwrap_or(self.style.bounds)
     }
     pub fn position_reset(&mut self) {
+        self.finish_gesture(false);
         if self.position.changed() {
             self.position.checkpoint();
             self.position.moved.clear();
         }
         self.position.clear_selection();
-        self.drag = None;
     }
     pub fn position_preset(&mut self, rect: Rect) {
         self.position.checkpoint();
@@ -257,12 +227,13 @@ impl Desk {
         let scale = width.max(1.) / W;
         let e = &self.editor;
         let [x, y, w, h] = e.group_bounds().map(|p| p * scale);
-        let start = |target: Option<usize>| {
+        let start = |target: Option<usize>, grip: Grip| {
             cx.listener(move |d, ev: &MouseDownEvent, win, cx| {
                 cx.stop_propagation();
                 cx.notify();
-                d.editor.drag = None;
+                d.editor.finish_gesture(true);
                 d.editor.position.discard_pending = false;
+                let mut on_click = None;
                 let drag = if let Some(id) = target {
                     let toggle =
                         ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform;
@@ -277,7 +248,21 @@ impl Desk {
                             }
                         }
                     }
-                    match d.pick_item(id, toggle, win, cx) {
+                    let selected = if d.editor.position.active() {
+                        d.editor.position.ids.contains(&id)
+                    } else {
+                        !d.editor.position.hidden && d.editor.style.item == id
+                    };
+                    // Shift-click toggles a selected item. Delay that deselection
+                    // until release so Shift-drag can move the group on a grid.
+                    if selected
+                        && ev.modifiers.shift
+                        && !ev.modifiers.control
+                        && !ev.modifiers.platform
+                    {
+                        on_click = Some(id);
+                    }
+                    match d.pick_item(id, toggle && on_click.is_none(), win, cx) {
                         Ok(drag) => drag,
                         Err(err) => {
                             d.clear_canvas(win);
@@ -307,18 +292,7 @@ impl Desk {
                 if !drag {
                     return;
                 }
-                let rects = d.editor.group_rects();
-                let Some(bounds) = enclosing(rects.iter().map(|(_, r)| *r)) else {
-                    return;
-                };
-                d.editor.drag = Some(Drag {
-                    origin: [ev.position.x.into(), ev.position.y.into()],
-                    bounds,
-                    scale,
-                    resize: target.is_none(),
-                    started: false,
-                    rects,
-                });
+                d.start_gesture(ev, scale, grip, on_click);
             })
         };
         let mut view = slide(Some(preview), width, false, false, &self.fonts)
@@ -347,11 +321,31 @@ impl Desk {
                         v.border_1().border_color(rgb(0x50d5ff))
                     })
                     .cursor(CursorStyle::OpenHand)
-                    .on_mouse_down(MouseButton::Left, start(Some(l.item))),
+                    .on_mouse_down(MouseButton::Left, start(Some(l.item), Grip::Move)),
             );
         }
-        view.when(!e.position.hidden, |view| {
-            view.child(
+        if let Some(drag) = &e.drag {
+            for (axis, guide) in drag.guides.iter().enumerate() {
+                if let Some(pos) = guide {
+                    let line = (*pos * scale - 1.)
+                        .clamp(0., ((if axis == 0 { W } else { H }) * scale - 2.).max(0.));
+                    let center = *pos == [W, H][axis] / 2.;
+                    view = view.child(
+                        div()
+                            .absolute()
+                            .bg(rgb(if center { 0x31e5ff } else { 0xffd45a }))
+                            .when_else(
+                                axis == 0,
+                                |v| v.left(px(line)).top_0().h_full().w(px(2.)),
+                                |v| v.top(px(line)).left_0().w_full().h(px(2.)),
+                            ),
+                    );
+                }
+            }
+        }
+        if !e.position.hidden {
+            let editable = e.check_targets(self.show()).is_ok();
+            view = view.child(
                 div()
                     .absolute()
                     .left(px(x))
@@ -359,58 +353,27 @@ impl Desk {
                     .w(px(w))
                     .h(px(h))
                     .border_1()
-                    .border_color(rgb(0xf0008c))
-                    .child(
+                    .border_color(rgb(if editable { 0xf0008c } else { 0xe1b971 })),
+            );
+            if editable {
+                for grip in Grip::ALL {
+                    let [a, b] = grip.position([x, y, w, h], scale);
+                    view = view.child(
                         div()
                             .absolute()
-                            .size(px(13.))
-                            .bottom_0()
-                            .right_0()
+                            .left(px(a))
+                            .top(px(b))
+                            .size(px(GRIP))
                             .bg(rgb(0xf0008c))
                             .border_1()
                             .border_color(rgb(0xffffff))
-                            .cursor(CursorStyle::ResizeUpLeftDownRight)
-                            .on_mouse_down(MouseButton::Left, start(None)),
-                    ),
-            )
-        })
-        .on_mouse_move(cx.listener(move |d, ev: &MouseMoveEvent, _, cx| {
-            if ev.pressed_button != Some(MouseButton::Left) {
-                d.editor.drag = None;
-                return;
+                            .cursor(grip.cursor())
+                            .on_mouse_down(MouseButton::Left, start(None, grip)),
+                    );
+                }
             }
-            let e = &mut d.editor;
-            if let Some(drag) = &mut e.drag {
-                let pointer = [f32::from(ev.position.x), f32::from(ev.position.y)];
-                if !drag.started {
-                    let [x, y] = drag.origin;
-                    if (pointer[0] - x).hypot(pointer[1] - y) < 3. {
-                        return;
-                    }
-                    e.position.checkpoint();
-                    drag.started = true;
-                }
-                let mut bounds = drag.apply(pointer, ev.modifiers.shift);
-                if drag.resize && ev.modifiers.alt {
-                    let factor = (bounds[2] / drag.bounds[2]).min(bounds[3] / drag.bounds[3]);
-                    bounds[2] = drag.bounds[2] * factor;
-                    bounds[3] = drag.bounds[3] * factor;
-                }
-                for &(id, r) in &drag.rects {
-                    let rect = mapped(r, drag.bounds, bounds);
-                    e.position.moved.insert(id, rect);
-                }
-                cx.notify();
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|d, _, _, _| d.editor.drag = None),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|d, _, _, _| d.editor.drag = None),
-        )
+        }
+        view
     }
 }
 // Coordinates are in the slide's design space. Multiple items align to the
@@ -505,7 +468,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drag, Group, Layer, enclosing, mapped};
+    use super::{Group, Layer, enclosing, mapped};
     use crate::json;
     #[test]
     fn snap_to_slide_and_distribute_different_widths() {
@@ -564,22 +527,5 @@ mod tests {
         assert_eq!(data[1]["src"], "art.png");
         assert!(data[1]["style"].as_str().unwrap().contains("opacity:0.7;"));
         assert_eq!(Layer::read(1, &data[1]).bounds, r);
-    }
-    #[test]
-    fn scales_snaps_and_constrains_drafts() {
-        let mut d = Drag {
-            origin: [150., 85.],
-            bounds: [100., 100., 560., 200.],
-            scale: 0.25,
-            resize: false,
-            started: false,
-            rects: vec![],
-        };
-        assert_eq!(d.apply([165., 87.], false), [160., 108., 560., 200.]);
-        assert_eq!(d.apply([165., 87.], true), [160., 100., 560., 200.]);
-        assert_eq!(d.apply([-100., 999.], false), [0., 880., 560., 200.]);
-        d.resize = true;
-        assert_eq!(d.apply([999., 999.], false), [100., 100., 1820., 980.]);
-        assert_eq!(d.apply([-999., -999.], false), [100., 100., 32., 24.]);
     }
 }
