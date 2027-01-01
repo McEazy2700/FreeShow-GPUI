@@ -20,3 +20,5 @@ Click the pencil beside a project to change its name, choose **Use as template**
 The local index can hold up to 20,000 entries within 8 MiB, with at most 24 nested folders. A project snapshot may be up to 256 MiB. After 1,024 previous versions, use a new saved name. The app never prunes these files automatically. If another operator changes the index first, reload the list and check the latest version before trying again.
 
 The saved project browser is local to the current profile. Edits do not synchronize back to an imported FreeShow installation. In a working service, use the [order list](../sections/README.md) to move, duplicate or remove shows.
+
+See [Archiving a local copy](../api/archive/README.md) for the Shows drawer, project archive and one-time local API permissions.

@@ -400,6 +400,14 @@ impl Desk {
                     Nav::History,
                 ));
             }
+            if self.api_running() && self.project_archive_target().is_some() {
+                actions = actions.child(nav(
+                    cx,
+                    "",
+                    self.archive_access_label(crate::api::archive::Source::Project, !i.archived),
+                    Nav::ArchiveAccess,
+                ));
+            }
             box_ui.child(actions)
         } else {
             box_ui.child(

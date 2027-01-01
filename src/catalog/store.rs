@@ -3,11 +3,13 @@
 //! index.json atomically, leaving both the original folder and old file intact.
 use crate::{
     Show,
+    organization::{IndexWrite, lock_index},
     show::{ext, id, local_file, save, save_json, string},
 };
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as V, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
@@ -170,6 +172,10 @@ pub(super) struct Plan {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Book {
+    // Fingerprint of the exact bytes read or published. Older snapshots
+    // need no migration, and stale operators cannot undo a newer restore.
+    #[serde(skip)]
+    stamp: [u8; 32],
     #[serde(default)]
     pub migration: Option<super::migration::Report>,
     #[serde(skip)]
@@ -383,7 +389,8 @@ impl Book {
             "No readable shows. {}",
             warnings.first().map_or("", String::as_str)
         );
-        let book = Self {
+        let mut book = Self {
+            stamp: [0; 32],
             migration: None,
             dir: root.join(id()),
             extras: json!({}),
@@ -410,11 +417,13 @@ impl Book {
         let _ = stage.keep();
         Ok(book)
     }
-    fn write_to(&self, dir: &Path) -> Result<()> {
+    fn write_to(&mut self, dir: &Path) -> Result<()> {
         let data = serde_json::to_vec(self)?;
         ensure!(data.len() as u64 <= MAX_INDEX, "Index exceeds 128 MiB");
         save_json(&dir.join("label.json"), &self.name)?;
-        save(&dir.join("index.json"), &data)
+        save(&dir.join("index.json"), &data)?;
+        self.stamp = Sha256::digest(&data).into();
+        Ok(())
     }
     pub fn list(root: &Path) -> Result<Vec<(PathBuf, String)>> {
         if !root.try_exists()? {
@@ -441,7 +450,10 @@ impl Book {
     }
     pub fn read(dir: &Path) -> Result<Self> {
         ensure!(folder(dir), "Missing library directory");
-        let mut b: Self = decode(&dir.join("index.json"), MAX_INDEX)?;
+        let data = bytes(&dir.join("index.json"), MAX_INDEX)?;
+        let mut b: Self =
+            serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))?;
+        b.stamp = Sha256::digest(&data).into();
         ensure!(
             b.entries.len() <= MAX_SHOWS && b.entries.iter().all(|e| valid_token(&e.file)),
             "Invalid library index"
@@ -501,6 +513,7 @@ impl Book {
         let bytes = s.export()?;
         ensure!(bytes.len() as u64 <= MAX_FILE, "Show exceeds 32 MiB");
         let mut entry = Entry::from_show(&s, token.clone());
+        let lock = self.lock_current()?;
         save(&self.dir.join(format!("{token}.show")), &bytes)?;
         let i = if let Some(i) = index {
             entry.favorite = self.entries[i].favorite;
@@ -511,11 +524,93 @@ impl Book {
             self.entries.push(entry);
             self.entries.len() - 1
         };
-        self.persist()?;
+        self.stage_index(lock)?.publish()?;
         Ok(i)
     }
-    pub fn persist(&self) -> Result<()> {
-        self.write_to(&self.dir)
+    fn lock_current(&self) -> Result<File> {
+        let lock = lock_index(&self.dir)?;
+        let path = self.dir.join("index.json");
+        let size = regular(&path)?.len();
+        ensure!(size <= MAX_INDEX, "Library index exceeds 128 MiB");
+        let mut hash = Sha256::new();
+        let read = std::io::copy(&mut File::open(&path)?.take(MAX_INDEX + 1), &mut hash)?;
+        ensure!(
+            read == size && hash.finalize()[..] == self.stamp,
+            "Library changed. Refresh it before editing"
+        );
+        Ok(lock)
+    }
+    fn stage_index(&mut self, lock: File) -> Result<IndexWrite> {
+        let data = serde_json::to_vec(self)?;
+        ensure!(data.len() as u64 <= MAX_INDEX, "Index exceeds 128 MiB");
+        let write = IndexWrite::stage(&self.dir, lock, &data)?;
+        self.stamp = Sha256::digest(&data).into();
+        Ok(write)
+    }
+    pub fn persist(&mut self) -> Result<()> {
+        let lock = self.lock_current()?;
+        let write = self.stage_index(lock)?;
+        // Only migration staging changes the display name. Archive never
+        // rewrites a display label, references, show content or a service.
+        if decode::<String>(&self.dir.join("label.json"), 4096)
+            .ok()
+            .as_ref()
+            != Some(&self.name)
+        {
+            save_json(&self.dir.join("label.json"), &self.name)?;
+        }
+        write.publish()
+    }
+
+    pub(super) fn check_remote_archive(&self, i: usize, on: bool) -> Result<()> {
+        let _lock = self.lock_current()?;
+        let entry = self.entries.get(i).context("Show missing")?;
+        ensure!(
+            entry.archived != on
+                && !entry.private
+                && !entry.locked
+                && self.entries.iter().filter(|e| e.key == entry.key).count() == 1,
+            "Choose one unlocked public copy"
+        );
+        let s = self.load(i)?;
+        ensure!(
+            s.data.get("private").is_none_or(|v| v == false)
+                && s.data.get("locked").is_none_or(|v| v == false)
+                && name(&s.data) == entry.title
+                && string(&s.data["category"]) == entry.category
+                && !self
+                    .categories
+                    .get(&entry.category)
+                    .is_some_and(|v| v["isArchive"] == true),
+            "Check the library index"
+        );
+        Ok(())
+    }
+    pub(super) fn stage_archive(&self, indices: &[usize], on: bool) -> Result<(Self, IndexWrite)> {
+        ensure!(
+            (1..=1000).contains(&indices.len()),
+            "Select 1 to 1,000 library shows"
+        );
+        let lock = self.lock_current()?;
+        let mut next = self.clone();
+        for &i in indices {
+            let item = next.entries.get_mut(i).context("Show missing")?;
+            ensure!(
+                !item.locked && !item.private,
+                "Choose unlocked public shows"
+            );
+            ensure!(item.archived != on, "Show selection changed");
+            ensure!(
+                !next
+                    .categories
+                    .get(&item.category)
+                    .is_some_and(|v| v["isArchive"] == true),
+                "Use Library to manage archived categories"
+            );
+            item.archived = on;
+        }
+        let write = next.stage_index(lock)?;
+        Ok((next, write))
     }
 }
 
@@ -630,7 +725,8 @@ impl Book {
         let stage = tempfile::Builder::new()
             .prefix("staging-")
             .tempdir_in(root)?;
-        let book = Self {
+        let mut book = Self {
+            stamp: [0; 32],
             migration: None,
             dir: root.join(id()),
             source: PathBuf::from("Local library"),

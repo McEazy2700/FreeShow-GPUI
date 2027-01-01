@@ -165,3 +165,37 @@ fn native_numbers_and_dates_sort_numerically_and_search_by_quick_access() {
     assert_eq!(test(Sort::Used), [1, 0, 2]);
     assert_eq!(Options::default().search(&s, "20"), [0]);
 }
+
+impl Desk {
+    pub(crate) fn start_archive_shows(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut book = Book::create(&super::super::root(), "Archive practice").unwrap();
+        for i in [0, 2] {
+            book.store(None, fixture().shows[i].as_ref().clone())
+                .unwrap();
+        }
+        self.catalog_init(w, cx);
+        self.catalog.book = Some(Arc::new(book));
+        self.drawer = "Shows";
+        self.handle(Cmd::Pool(Action::Library), w, cx);
+    }
+    pub(crate) fn select_archive_show(
+        &mut self,
+        i: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.handle(
+            Cmd::Pool(Action::Pick(self.pool.revision, i, false, false)),
+            w,
+            cx,
+        );
+        self.pool.choice
+    }
+    pub(crate) fn check_archive_shows(&self, visible: usize, archived: usize) {
+        assert_eq!(self.pool.results.ids.len(), visible, "{}", self.status);
+        let book = self.catalog.book.as_ref().unwrap();
+        assert_eq!(book.entries.iter().filter(|e| e.archived).count(), archived);
+        let disk = Book::read(&book.dir).unwrap();
+        assert_eq!(disk.entries.iter().filter(|e| e.archived).count(), archived);
+    }
+}

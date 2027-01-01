@@ -17,6 +17,7 @@ use anyhow::{Context as _, Result, ensure};
 pub(crate) use categories::{Filter, Kind, Scope, favorite};
 use serde_json::{Value as V, json};
 use shelf::{Change, Shelf};
+pub(crate) use shelf::{IndexWrite, lock_index};
 use std::sync::Arc;
 
 fn label(name: &str) -> Result<String> {

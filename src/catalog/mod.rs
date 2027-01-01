@@ -294,6 +294,9 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         ensure!(!self.catalog.busy, "Library is busy");
+        if matches!(a, Action::Archive) {
+            ensure!(!self.locked, "Unlock the desk first");
+        }
         let c = &mut self.catalog;
         if !matches!(a, Action::ZipWrite | Action::ZipReview) {
             c.zip_review = None;

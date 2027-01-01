@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{Subscription, Task, Timer, UniformListScrollHandle};
 use gpui_component::input::InputEvent;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
+mod archive;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -24,6 +25,10 @@ pub(crate) enum Action {
     Cycle,
     Reverse,
     Filter,
+    Archived,
+    SetArchive(u64, bool, bool),
+    ArchiveAccess(u64),
+    CancelArchive,
     Add(Option<usize>),
     Drop(u64, usize, sections::Token),
 }
@@ -161,6 +166,7 @@ impl Filter {
 }
 #[derive(Default, Clone)]
 struct Options {
+    archived: bool,
     sort: Sort,
     reverse: bool,
     filter: Filter,
@@ -172,7 +178,7 @@ impl Options {
         let mut ids = Vec::new();
         for i in 0.. {
             let Some(e) = s.entry(i) else { break };
-            if e.archived
+            if e.archived != self.archived
                 || e.private
                 || matches!(s,Source::Library(b) if b.categories.get(&e.category).is_some_and(|c|c["isArchive"]==true))
             {
@@ -268,6 +274,8 @@ pub(crate) struct Drawer {
     source: Option<Source>,
     clipboard: Option<Source>,
     revision: u64,
+    choice: u64,
+    confirm: bool,
     options: Options,
     input: Option<Field>,
     events: Option<Subscription>,
@@ -287,7 +295,12 @@ impl Drawer {
         self.keys = None;
         self.input = None;
     }
+    fn selection_changed(&mut self) {
+        self.confirm = false;
+        self.choice = self.choice.wrapping_add(1);
+    }
     fn invalidate(&mut self) {
+        self.selection_changed();
         self.revision = self.revision.wrapping_add(1);
         self.results = Results::default();
         self.search = None;
@@ -320,6 +333,7 @@ impl Desk {
             (_, Some(i)) => (i + 1).min(end),
         };
         if rows.pick(next, false, k.modifiers.shift).is_ok() {
+            self.pool.selection_changed();
             self.pool
                 .scroll
                 .scroll_to_item(next, gpui::ScrollStrategy::Center);
@@ -386,6 +400,7 @@ impl Desk {
                     // Return adds the selection instead of taking a slide.
                     if d.pool.results.marked.is_empty() {
                         if d.pool.results.pick(0, false, false).is_ok() {
+                            d.pool.selection_changed();
                             d.pool
                                 .scroll
                                 .scroll_to_item(0, gpui::ScrollStrategy::Center);
@@ -493,8 +508,10 @@ impl Desk {
             Pick(rev, pos, ctrl, shift) => {
                 ensure!(self.pool.revision == rev, "Search changed");
                 self.pool.results.pick(pos, ctrl, shift)?;
+                self.pool.selection_changed();
             }
             SelectAll => {
+                self.pool.selection_changed();
                 let results = &mut self.pool.results;
                 if results.marked.len() == results.ids.len() {
                     results.marked.clear();
@@ -516,6 +533,21 @@ impl Desk {
                 }
                 self.pool_query(w, cx)
             }
+            Archived => {
+                ensure!(
+                    matches!(self.pool.source, Some(Source::Library(_))),
+                    "Choose a library"
+                );
+                self.pool.options.archived = !self.pool.options.archived;
+                self.pool_query(w, cx);
+            }
+            SetArchive(choice, on, confirmed) => self.pool_archive(choice, on, confirmed, w, cx)?,
+            CancelArchive => self.pool.confirm = false,
+            ArchiveAccess(choice) => {
+                ensure!(self.pool.choice == choice, "Selection changed");
+                self.pool.confirm = false;
+                self.toggle_archive_access(crate::api::archive::Source::Show)?;
+            }
             Add(at) => self.pool_insert(at, None, w, cx)?,
             Drop(rev, pos, target) => {
                 ensure!(self.pool.revision == rev, "Search changed while dragging");
@@ -535,6 +567,14 @@ impl Desk {
         self.project_switch_guard(cx)?;
         sections::writable(self.project())?;
         ensure!(!self.pool.busy, "Adding shows…");
+        ensure!(
+            !self.pool.options.archived,
+            "Restore the selected copies before adding them"
+        );
+        if matches!(self.pool.source, Some(Source::Library(_))) {
+            ensure!(!self.catalog.busy, "Library is busy");
+        }
+        self.pool.selection_changed();
         let rows = self.pool.results.selected(at)?;
         let source = self.pool.source.clone().context("Choose a source")?;
         let rev = self.pool.revision;

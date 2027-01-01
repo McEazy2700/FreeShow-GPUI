@@ -2,7 +2,7 @@
 //! snapshots retain their filenames. New versions have a separate namespace
 //! per project. A recovery only moves the head in the atomic index.
 use super::*;
-use crate::show::{local_file, save};
+use crate::show::local_file;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -171,6 +171,37 @@ fn regular(path: &Path, lock: bool) -> Result<Option<File>> {
     let file = opts.open(path)?;
     ensure!(check(&file.metadata()?), "Unsafe project file");
     Ok(Some(file))
+}
+
+// An index is the single commit point shared by local and API edits. Hold
+// the advisory lock until publication, including the return trip to GPUI.
+// A cancelled remote request just drops its unpublished temporary file.
+pub(crate) fn lock_index(root: &Path) -> Result<File> {
+    ensure!(directory(root, false)?, "Missing index folder");
+    let lock = regular(&root.join(".lock"), true)?.context("Cannot lock index")?;
+    lock.try_lock().context("Index is busy")?;
+    Ok(lock)
+}
+pub(crate) struct IndexWrite {
+    _lock: File,
+    staged: tempfile::NamedTempFile,
+    path: PathBuf,
+}
+impl IndexWrite {
+    pub(crate) fn stage(root: &Path, lock: File, bytes: &[u8]) -> Result<Self> {
+        let mut staged = tempfile::NamedTempFile::new_in(root)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        Ok(Self {
+            _lock: lock,
+            staged,
+            path: root.join("index.json"),
+        })
+    }
+    pub(crate) fn publish(self) -> Result<()> {
+        self.staged.persist(self.path)?;
+        Ok(())
+    }
 }
 
 fn filename(root: &Path, key: &str, version: &str) -> Result<PathBuf> {
@@ -428,10 +459,39 @@ impl Shelf {
         self.fresh(root)?;
         self.load(root, key, Some(version_id))
     }
-    pub(super) fn update(mut self, root: &Path, change: Change) -> Result<Self> {
+    pub(super) fn update(self, root: &Path, change: Change) -> Result<Self> {
+        let (next, write) = self.stage(root, change)?;
+        write.publish()?;
+        Ok(next)
+    }
+    pub(super) fn check_archive(&self, root: &Path, key: &str, on: bool) -> Result<()> {
+        let item = self.items.get(key).context("Choose a project")?;
+        ensure!(
+            item.count.is_some() && item.archived != on,
+            "Project state changed"
+        );
+        let p = self.open(root, key)?;
+        unlocked(&p)?;
+        ensure!(
+            categories::doc(&p)["project"]
+                .get("private")
+                .is_none_or(|v| v == false),
+            "Project is private"
+        );
+        Ok(())
+    }
+    pub(super) fn stage_archive(
+        self,
+        root: &Path,
+        key: String,
+        on: bool,
+    ) -> Result<(Self, IndexWrite)> {
+        self.check_archive(root, &key, on)?;
+        self.stage(root, Change::Archive(key, on))
+    }
+    fn stage(mut self, root: &Path, change: Change) -> Result<(Self, IndexWrite)> {
         directory(root, true)?;
-        let lock = regular(&root.join(".lock"), true)?.context("Cannot lock project list")?;
-        lock.try_lock().context("Project list is busy")?;
+        let lock = lock_index(root)?;
         self.fresh(root)?;
         // A duplicate creates a new project identity, never another pointer
         // into the source's immutable version chain.
@@ -571,8 +631,8 @@ impl Shelf {
             let v = item.current(&key)?;
             write_snapshot(root, &filename(root, &key, &v.id)?, &p)?;
         }
-        save(&root.join("index.json"), &bytes)?;
-        Ok(self)
+        let write = IndexWrite::stage(root, lock, &bytes)?;
+        Ok((self, write))
     }
 }
 

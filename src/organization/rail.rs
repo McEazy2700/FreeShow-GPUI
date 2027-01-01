@@ -4,6 +4,7 @@ use super::*;
 use gpui::{App, Subscription, UniformListScrollHandle};
 use gpui_component::input::InputEvent;
 use std::collections::{HashMap, HashSet};
+mod archive;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -35,6 +36,7 @@ pub(crate) enum Nav {
     Cancel,
     MoveTo(String, String),
     Archive(bool),
+    ArchiveAccess,
     Template(bool),
     BrowseShows,
     Duplicate,
@@ -289,6 +291,9 @@ impl Desk {
                 o.selection = Some(key);
                 return Ok(());
             }
+            ArchiveAccess => {
+                return self.toggle_archive_access(crate::api::archive::Source::Project);
+            }
             History => {
                 r.history = !r.history;
                 return Ok(());
@@ -322,7 +327,18 @@ impl Desk {
                     }
                 }
                 let change = match nav {
-                    Archive(on) => Change::Archive(selected()?, on),
+                    Archive(on) => {
+                        ensure!(!self.locked, "Unlock the desk first");
+                        let key = selected()?;
+                        ensure!(
+                            o.shelf
+                                .items
+                                .get(&key)
+                                .is_some_and(|item| item.archived != on),
+                            "Refresh this saved project"
+                        );
+                        Change::Archive(key, on)
+                    }
                     Template(on) => Change::Template(selected()?, on),
                     Duplicate => Change::Duplicate {
                         key: selected()?,

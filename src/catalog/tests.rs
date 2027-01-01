@@ -278,3 +278,88 @@ impl crate::Desk {
         }
     }
 }
+
+#[test]
+fn archive_is_an_atomic_index_change_and_keeps_service_occurrences_and_original_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("FreeShow");
+    sample(&source);
+    let mut b = Book::scan(&tmp.path().join("catalog"), &source).unwrap();
+    b.store(None, Show::new("Later", &[("One", "Evening")]))
+        .unwrap();
+    let plan = b.plans.iter().position(|p| p.key == "event").unwrap();
+    let original = fs::read(source.join("Shows/A.show")).unwrap();
+    let refs = fs::read(b.dir.join("references.json")).unwrap();
+    let copy = b.load(0).unwrap().export().unwrap();
+    let index = || fs::read(b.dir.join("index.json")).unwrap();
+    let before = index();
+    b.check_remote_archive(0, true).unwrap();
+    assert!(b.check_remote_archive(1, true).is_err());
+    for set in [
+        vec![],
+        vec![0, 1],
+        vec![2, 0, 2],
+        vec![0, 999],
+        vec![0; 1001],
+    ] {
+        assert!(b.stage_archive(&set, true).is_err());
+        assert_eq!(index(), before);
+    }
+    let (_, cancelled) = b.stage_archive(&[2, 0], true).unwrap();
+    assert_eq!(index(), before);
+    assert!(b.stage_archive(&[2], true).is_err());
+    drop(cancelled);
+    assert_eq!(index(), before);
+    let (archived, write) = b.stage_archive(&[2, 0], true).unwrap();
+    write.publish().unwrap();
+    assert!(Filter::default().results(&archived).is_empty());
+    assert!(!archived.entries[1].archived);
+    assert_eq!(archived.prepare(true, plan).unwrap().project.shows.len(), 2);
+    assert_eq!(fs::read(b.dir.join("references.json")).unwrap(), refs);
+    assert_eq!(fs::read(source.join("Shows/A.show")).unwrap(), original);
+    assert_eq!(archived.load(0).unwrap().export().unwrap(), copy);
+    let newer = index();
+    assert_ne!(newer, before);
+    assert!(b.stage_archive(&[0], true).is_err());
+    assert!(b.check_remote_archive(0, true).is_err());
+    let mut stale = b.clone();
+    stale.entries[0].favorite = true;
+    assert!(stale.persist().is_err());
+    assert!(stale.store(None, Show::new("Lost update", &[])).is_err());
+    assert_eq!(index(), newer);
+    let fresh = Book::read(&b.dir).unwrap();
+    fresh.check_remote_archive(0, false).unwrap();
+    let (restored, write) = fresh.stage_archive(&[0, 2], false).unwrap();
+    write.publish().unwrap();
+    assert_eq!(Filter::default().results(&restored), [0, 2]);
+    assert_eq!(restored.load(0).unwrap().export().unwrap(), copy);
+}
+
+#[test]
+fn archive_review_checks_visible_identity_protection_and_actual_show_file() {
+    let root = tempfile::tempdir().unwrap();
+    let mut b = Book::create(root.path(), "Local").unwrap();
+    b.store(None, Show::new("Named", &[])).unwrap();
+    let path = fs::read_dir(&b.dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "show"))
+        .unwrap();
+    let mut s = b.load(0).unwrap();
+    b.check_remote_archive(0, true).unwrap();
+    for key in ["private", "locked"] {
+        s.data[key] = json!(true);
+        fs::write(&path, s.export().unwrap()).unwrap();
+        assert!(b.check_remote_archive(0, true).is_err());
+        s.data[key] = json!(false);
+    }
+    s.data["name"] = json!("Different");
+    fs::write(&path, s.export().unwrap()).unwrap();
+    assert!(b.check_remote_archive(0, true).is_err());
+    s.data["name"] = json!("Named");
+    s.key = "replaced".into();
+    fs::write(&path, s.export().unwrap()).unwrap();
+    assert!(b.check_remote_archive(0, true).is_err());
+    assert!(!Book::read(&b.dir).unwrap().entries[0].archived);
+}

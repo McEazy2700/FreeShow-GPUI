@@ -105,7 +105,7 @@ impl Desk {
                     format!("{count} / {total}")
                 },
             ))
-            .when(count > 0, |d| {
+            .when(count > 0 && !p.options.archived, |d| {
                 d.child(
                     action(
                         cx,
@@ -121,7 +121,42 @@ impl Desk {
                 )
             })
             .when(matches!(s, Source::Library(_)), |d| {
-                d.child(button(cx, "folder", "Library", Cmd::Page("Library")))
+                let mut d = d.child(button(cx, "folder", "Library", Cmd::Page("Library")));
+                if count != 0 && !p.busy && !self.catalog.busy && !self.locked {
+                    let on = !p.options.archived;
+                    let label = match (on, p.confirm) {
+                        (true, false) => "Archive",
+                        (true, true) => "Confirm archive",
+                        (false, false) => "Restore",
+                        (false, true) => "Confirm restore",
+                    };
+                    d = d.child(action(
+                        cx,
+                        "",
+                        label,
+                        Action::SetArchive(p.choice, on, p.confirm),
+                    ));
+                    if p.confirm {
+                        d = d.child(action(cx, "close", "Cancel", Action::CancelArchive));
+                    } else if self.api_running() && self.library_archive_target().is_some() {
+                        d = d.child(action(
+                            cx,
+                            "",
+                            self.archive_access_label(crate::api::archive::Source::Show, on),
+                            Action::ArchiveAccess(p.choice),
+                        ));
+                    }
+                }
+                d.child(action(
+                    cx,
+                    "",
+                    if p.options.archived {
+                        "Back to shows"
+                    } else {
+                        "Archived shows"
+                    },
+                    Action::Archived,
+                ))
             });
         let pane = pane.child(controls.id("source-controls").overflow_x_scroll());
         if total == 0 && p.search.is_none() {
@@ -129,7 +164,7 @@ impl Desk {
                 div()
                     .p_3()
                     .text_color(chrome(MUTED))
-                    .child("No matching shows"),
+                    .child(if p.options.archived { "No matching archived copies. Private shows and archived categories are in Library." } else { "No matching shows" }),
             );
         }
         let list = uniform_list(
@@ -138,6 +173,7 @@ impl Desk {
             cx.processor(|d, range: std::ops::Range<usize>, _, cx| {
                 let p = &d.pool;
                 let rev = p.revision;
+                let archived = p.options.archived;
                 range
                     .filter_map(|pos| {
                         let s = p.source.as_ref()?;
@@ -230,7 +266,7 @@ impl Desk {
                                                 m.platform |= ev.down.modifiers.platform;
                                                 m.shift |= ev.down.modifiers.shift;
                                             }
-                                            let a = if e.click_count() == 2 {
+                                            let a = if !archived && e.click_count() == 2 {
                                                 Action::Add(Some(pos))
                                             } else {
                                                 Action::Pick(
@@ -242,11 +278,20 @@ impl Desk {
                                             };
                                             d.handle(Cmd::Pool(a), w, cx)
                                         }))
-                                        .on_drag(Dragging(rev, pos, name), |info, _, _, cx| {
-                                            cx.new(|_| info.clone())
+                                        .when(!archived, |d| {
+                                            d.on_drag(Dragging(rev, pos, name), |info, _, _, cx| {
+                                                cx.new(|_| info.clone())
+                                            })
                                         }),
                                 )
-                                .child(action(cx, "add", "Add", Action::Add(Some(pos))).mr_2()),
+                                .when(!archived, |d| {
+                                    d.child(action(cx, "add", "Add", Action::Add(Some(pos))).mr_2())
+                                })
+                                .when(archived, |d| {
+                                    d.child(
+                                        div().text_color(chrome(MUTED)).mr_2().child("Archived"),
+                                    )
+                                }),
                         )
                     })
                     .collect::<Vec<_>>()

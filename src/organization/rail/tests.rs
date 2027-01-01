@@ -182,3 +182,88 @@ impl Desk {
         }
     }
 }
+
+impl Desk {
+    pub(crate) fn start_archive_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let root = home().join("shelf");
+        Shelf::read(&root)
+            .unwrap()
+            .update(
+                &root,
+                Change::Add {
+                    parent: String::new(),
+                    name: "Archive practice".into(),
+                    project: Some(Project::example()),
+                },
+            )
+            .unwrap();
+        self.handle(Cmd::Organize(Action::Home(Nav::Show)), w, cx);
+    }
+    pub(crate) fn check_archive_project(
+        &mut self,
+        archived: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let disk = Shelf::read(&home().join("shelf")).unwrap();
+        let key = disk
+            .items
+            .iter()
+            .find(|(_, i)| i.name == "Archive practice")
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(disk.items[&key].archived, archived, "{}", self.status);
+        assert_eq!(self.organization.shelf.items[&key].archived, archived);
+        let tab = if archived {
+            Tab::Archive
+        } else {
+            Tab::Projects
+        };
+        self.handle(Cmd::Organize(Action::Home(Nav::Tab(tab))), w, cx);
+        self.handle(Cmd::Organize(Action::Home(Nav::Manage(key))), w, cx);
+    }
+}
+
+#[test]
+fn remote_archive_checks_permissions_and_revision_without_changing_snapshots() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let add = |s: Shelf, project, name: &str| {
+        s.update(
+            root,
+            Change::Add {
+                parent: String::new(),
+                name: name.into(),
+                project: Some(project),
+            },
+        )
+        .unwrap()
+    };
+    let mut s = add(Shelf::default(), Project::example(), "Service");
+    let key = s.items.keys().next().unwrap().clone();
+    for field in ["private", "locked"] {
+        let mut protected = Project::example();
+        categories::manifest(&mut protected).unwrap()["project"][field] = json!(true);
+        s = add(s, protected, field);
+        let id = s.items.iter().find(|(_, i)| i.name == field).unwrap().0;
+        assert!(s.check_archive(root, id, true).is_err());
+    }
+    let snapshot = root.join(format!("{key}.fsproject"));
+    let original = std::fs::read(&snapshot).unwrap();
+    s.check_archive(root, &key, true).unwrap();
+    let (_, pending) = s.clone().stage_archive(root, key.clone(), true).unwrap();
+    assert!(s.clone().update(root, Change::Opened(key.clone())).is_err());
+    drop(pending);
+    assert!(Shelf::read(root).unwrap() == s);
+    let (archived, write) = s.clone().stage_archive(root, key.clone(), true).unwrap();
+    write.publish().unwrap();
+    assert_eq!(archived.revision, s.revision + 1);
+    assert!(archived.items[&key].archived);
+    assert!(s.check_archive(root, &key, true).is_err());
+    assert!(archived.check_archive(root, &key, true).is_err());
+    let (_, write) = archived.stage_archive(root, key.clone(), false).unwrap();
+    write.publish().unwrap();
+    assert!(!Shelf::read(root).unwrap().items[&key].archived);
+    assert_eq!(std::fs::read(&snapshot).unwrap(), original);
+}
