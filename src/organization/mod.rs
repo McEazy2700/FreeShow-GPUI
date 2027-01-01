@@ -5,6 +5,7 @@ mod panel;
 mod rail;
 pub(crate) use rail::Nav;
 mod shelf;
+pub(crate) mod remote;
 #[cfg(test)]
 mod tests;
 use crate::{

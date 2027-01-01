@@ -58,7 +58,7 @@ pub(super) struct Item {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Shelf {
-    revision: u64,
+    pub(super) revision: u64,
     #[serde(deserialize_with = "unique_items")]
     pub(super) items: BTreeMap<String, Item>,
 }
@@ -129,7 +129,7 @@ fn linked(meta: &Metadata) -> bool {
         meta.file_type().is_symlink()
     }
 }
-fn directory(root: &Path, create: bool) -> Result<bool> {
+pub(super) fn directory(root: &Path, create: bool) -> Result<bool> {
     ensure!(local_file(root), "Use a local project folder");
     if create {
         fs::create_dir_all(root)?;
@@ -408,6 +408,9 @@ impl Shelf {
         manifest["parentFolder"] =
             json!(self.items.get(&item.parent).map_or("", |v| v.name.as_str()));
         manifest["project"]["parent"] = json!("/");
+        // Two saved copies can share an upstream project ID. Keep their
+        // local identity outside the exported FreeShow manifest.
+        Arc::make_mut(p.interchange_data.as_mut().unwrap())["shelfId"] = json!(key);
         Ok(p)
     }
     fn fresh(&self, root: &Path) -> Result<()> {
