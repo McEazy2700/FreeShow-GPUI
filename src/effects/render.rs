@@ -101,7 +101,21 @@ impl Paint<'_> {
         let c = layer.color;
         let a = layer.alpha;
         match layer.kind {
-            Kind::Mesh => self.gradient(layer, t),
+            Kind::Mesh => {
+                if let Some([x0, y0, x1, y1]) = layer.mesh_rect {
+                    let b = Bounds::from_corners(self.at(x0, y0), self.at(x1, y1));
+                    let mut crop = Paint {
+                        b,
+                        w: &mut *self.w,
+                        sx: f32::from(b.size.width) / 1920.,
+                        sy: f32::from(b.size.height) / 1080.,
+                        alpha: self.alpha,
+                    };
+                    crop.gradient(layer, t);
+                } else {
+                    self.gradient(layer, t)
+                }
+            }
             Kind::Procedural => self.procedural(layer, elapsed, offset),
             Kind::Wave => {
                 let side = string(&layer.item["side"]);

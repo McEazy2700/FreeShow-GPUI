@@ -247,7 +247,7 @@ impl Draft {
             if s != text(old) {
                 let next = input_value(k, old, s)?;
                 if k == "colors" && row["type"] == "cycle" {
-                    row.as_object_mut().unwrap().remove("phases");
+                    row["phases"] = catalog::palette_stops(&next)?;
                 }
                 row[k] = next;
             }

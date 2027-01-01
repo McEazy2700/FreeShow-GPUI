@@ -34,7 +34,8 @@ struct LayerSpec {
     palette: Vec<u32>,
     item: V,
     aux: u32,
-    stops: Vec<(f32, u32)>,
+    stops: Vec<(f32, (u32, f32))>,
+    mesh_rect: Option<[f32; 4]>,
 }
 fn color_value(value: &str) -> (u32, f32) {
     catalog::parse_color(value).unwrap_or((0xffffff, 1.))
@@ -83,16 +84,17 @@ impl LayerSpec {
                 .map(|p| {
                     (
                         p["stop"].as_f64().unwrap() as f32,
-                        color_value(string(&p["color"])).0,
+                        color_value(string(&p["color"])),
                     )
                 })
                 .collect()
         } else {
-            palette
+            let colors = v["colors"].as_array().context("Invalid cycle colors")?;
+            colors
                 .iter()
                 .enumerate()
-                .map(|(i, &c)| (i as f32 / palette.len() as f32, c))
-                .chain([(1., palette[0])])
+                .map(|(i, c)| (i as f32 / colors.len() as f32, color_value(string(c))))
+                .chain([(1., color_value(string(&colors[0])))])
                 .collect()
         };
         ensure!(
@@ -110,6 +112,7 @@ impl LayerSpec {
             color,
             alpha,
             palette,
+            mesh_rect: catalog::mesh_rect(&item)?,
             item,
             aux,
             stops,

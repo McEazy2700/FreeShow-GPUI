@@ -23,7 +23,7 @@ Canvas backgrounds accept a hex color, an empty field for transparency or two op
 | Light and color | spotlight, lens flare, aurora, bloom, mesh gradient, rays, cycle |
 | Geometry | circle, rectangle, triangle |
 
-The built-in and custom effects use native GPUI painting with a shared clock. Glow, haze, gradients and particle motion are visual approximations. Asset layers, lightning, custom CSS, output bindings and per-layer crop masks are unsupported. Imported documents cannot request a script, external service or media asset. Review any imported data before using it live.
+The built-in and custom effects use native GPUI painting with a shared clock. Glow, haze, gradients and particle motion are visual approximations. Imported mesh gradients respect pixel crop insets. Cycle layers use FreeShow’s 24-second day with color and alpha stops. Changing the cycle palette places stops at equal intervals. Asset layers, lightning, custom CSS, output bindings and crop masks on other layer types are unsupported. Imported documents cannot request a script, external service or media asset. Review any imported data before using it live.
 
 ## Local library and exchange
 
