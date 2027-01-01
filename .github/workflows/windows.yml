@@ -188,7 +188,8 @@ jobs:
           if ($evidence.Count -ne 1) { throw 'Missing or ambiguous capture test result' }
           $result = $evidence[0].Matches[0].Groups[1].Value
           if ($result -eq 'PASS') {
-            Write-Host "::notice::Application capture verified with occlusion and source loss"
+            if (!(Select-String -Path capture.log -Pattern 'FREESHOW_CAPTURE_MP4=PASS')) { throw 'No verified recording of the covered window' }
+            Write-Host "::notice::Application capture verified with occlusion, MP4 recording, decoded pixel checks and source loss"
             "Application capture verified with occlusion and source loss." >> $env:GITHUB_STEP_SUMMARY
           } else {
             Write-Host "::warning::Application capture unverified. $result"

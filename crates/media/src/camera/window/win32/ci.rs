@@ -138,7 +138,11 @@ impl Fixture {
     fn expect(&self, message: &str) -> Result<()> {
         let received = self
             .messages
-            .recv_timeout(WAIT)
+            .recv_timeout(if message == "RECORDED" {
+                Duration::from_secs(25)
+            } else {
+                WAIT
+            })
             .with_context(|| format!("Waiting for fixture {message}"))?;
         ensure!(received == message, "Unexpected synthetic fixture status");
         Ok(())
@@ -246,6 +250,9 @@ fn synthetic_window() -> Result<()> {
         !camera.worker.is_finished(),
         "Source ended before the close request"
     );
+    fixture.write("RECORD")?;
+    fixture.expect("RECORDED")?;
+    println!("FREESHOW_CAPTURE_MP4=PASS");
     fixture.write("CLOSE")?;
     fixture.expect("CLOSED")?;
     let deadline = Instant::now() + Duration::from_secs(3);

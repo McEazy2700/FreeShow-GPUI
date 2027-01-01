@@ -231,7 +231,7 @@ pub(super) fn run() -> Result<()> {
     };
     let (send, recv) = mpsc::sync_channel(4);
     std::thread::spawn(move || {
-        for command in io::stdin().lock().lines().take(3) {
+        for command in io::stdin().lock().lines().take(4) {
             let Ok(text) = command else {
                 break;
             };
@@ -285,6 +285,10 @@ pub(super) fn run() -> Result<()> {
                     overlap(source, cover)?;
                     announce("COVERED")?;
                 }
+                "RECORD" if covered && !closed => {
+                    record(source, cover)?;
+                    announce("RECORDED")?;
+                }
                 "CLOSE" if covered && !closed => {
                     overlap(source, cover)?;
                     unsafe {
@@ -317,4 +321,54 @@ pub(super) fn run() -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     anyhow::bail!("Synthetic fixture timed out")
+}
+
+// Exercise the same HWND binding, GPU readback, H.264 sink and WinRT
+// playback as the operator. The covered source belongs to this process.
+fn record(source: HWND, cover: HWND) -> Result<()> {
+    use crate::{Player, broadcast::record::Recording};
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("covered output.mp4");
+    let mut recording = Recording::start(source.0 as isize, path.clone(), 15)?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut playback = None::<Player>;
+    while Instant::now() < deadline {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+        overlap(source, cover)?;
+        repaint(source)?;
+        if let Some(player) = &playback {
+            if let Some(frame) = player.poll()?
+                && super::pattern(&frame, true)?
+            {
+                ensure!(
+                    frame.width == WIDTH as u32 && frame.height == HEIGHT as u32,
+                    "MP4 did not retain the source dimensions"
+                );
+                return Ok(());
+            }
+        } else if let Some(done) = recording.finished() {
+            let saved = done?;
+            ensure!(
+                saved.path == path && saved.interrupted.is_none() && saved.frames >= 15,
+                "Invalid capture outcome {saved:?}"
+            );
+            ensure!(
+                Recording::start(source.0 as isize, path.clone(), 15).is_err(),
+                "Existing MP4 is not a valid destination"
+            );
+            playback = Some(Player::open(&saved.path, true)?);
+        } else if !recording.stopping() {
+            ensure!(!path.exists(), "Partial MP4 appeared before Stop");
+            if recording.status().sent >= 15 {
+                recording.stop();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    anyhow::bail!("Captured MP4 did not reproduce covered output pixels")
 }
