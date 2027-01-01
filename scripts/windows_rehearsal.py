@@ -167,16 +167,18 @@ def run(profile, name, background, links, last):
             red, _, blue = notes.split()
             if sum(ImageChops.subtract(red, blue).histogram()[61:]) < 40:
                 raise RuntimeError(f"Missing highlighted stage notes at {label}")
-            print("Verified", label, flush=True)
+            print(f"::notice::Verified {label} audience and stage pixels", flush=True)
         key(app, desk, 0x77)  # F8
         wait(app, name + " blackout", lambda: not frame(app, audience).getbbox())
         if not owned(app, desk) or not post(desk, 0x10, 0, 0):
             raise RuntimeError("Operator close failed")
-        if app.wait(timeout=15) or source.read_bytes() != pristine:
-            raise RuntimeError("Show changed or app exited abnormally")
+        exit_code = app.wait(timeout=15)
+        if exit_code or source.read_bytes() != pristine:
+            raise RuntimeError(f"{name} changed or app exited abnormally ({exit_code})")
         saved = json.loads((profile / "selection.json").read_bytes())
         if saved["cue"] != last or saved["slide"] != slides[-1]["id"]:
-            raise RuntimeError(f"Wrong final selection for {name}")
+            raise RuntimeError(f"Wrong final selection for {name}, got {saved['cue']} / {saved['slide']}, expected {last} / {slides[-1]['id']}")
+        print(f"::notice::{name} verified blackout, clean exit, source integrity and last position", flush=True)
     finally:
         if app.poll() is None:
             app.kill()
@@ -190,6 +192,19 @@ if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     profile = Path(os.environ["LOCALAPPDATA"]) / "FreeShow-GPUI"
     path = profile / "shortcuts.json"
+    if not path.exists():
+        # The isolated release rehearsal may run before a startup probe.
+        probe = subprocess.Popen([ROOT / "FreeShow-GPUI.exe"],
+                                 env=dict(os.environ, FREESHOW_FRAME_PROBE="1"))
+        try:
+            desk = wait(probe, "first launch", lambda: window(probe,"FreeShow GPUI - Frame ready"))
+            time.sleep(.8)
+            if not owned(probe, desk) or not post(desk, 0x10, 0, 0) or probe.wait(timeout=15):
+                raise RuntimeError("Profile setup failed")
+        finally:
+            if probe.poll() is None:
+                probe.kill()
+                probe.wait(timeout=10)
     original = path.read_bytes()
     data = json.loads(original)
     for i, command in enumerate(("audience", "stage", "clear"), start=6):
@@ -197,7 +212,11 @@ if __name__ == "__main__":
     try:
         path.write_text(json.dumps(data), encoding="utf8")
         for case in CASES:
-            run(profile, *case)
+            try:
+                run(profile, *case)
+            except Exception as error:
+                print(f"::error::{case[0]} {type(error).__name__} {str(error)[:300]}", flush=True)
+                raise
     finally:
         path.write_bytes(original)
     print("::notice::Packaged Windows executable passed 4 shows, 17 audience frames, "
