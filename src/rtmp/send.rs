@@ -6,37 +6,35 @@ use freeshow_media::broadcast::record::live::Packet;
 use std::{
     sync::{
         Arc,
-        atomic::{
-            AtomicBool, AtomicU64,
-            Ordering::{Acquire, Release},
-        },
+        atomic::Ordering::{Acquire, Release},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-#[derive(Default)]
-struct State {
-    stop: AtomicBool,
-    ready: AtomicBool,
-    sent: AtomicU64,
-}
+use crate::whip::State;
 pub(super) struct Worker {
     state: Arc<State>,
     tx: SyncSender<Receiver<Packet>>,
     handle: Option<JoinHandle<Result<()>>>,
 }
 impl Worker {
-    pub fn connect(target: client::Target, source: &Source) -> Result<Self> {
+    pub fn connect(target: super::Target, source: &Source) -> Result<Self> {
         let state = Arc::new(State::default());
         let shared = state.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         let fps = source.fps;
         let rate = source.mic.as_ref().map_or(0, |m| m.rate());
         let handle = std::thread::Builder::new()
-            .name("rtmp-publisher".into())
+            .name("audience-publisher".into())
             .spawn(move || {
+                let target = match target {
+                    super::Target::Whip(t) => {
+                        return crate::whip::publish(t, rate != 0, &shared, rx);
+                    }
+                    super::Target::Rtmp(t) => t,
+                };
                 let mut publisher = target.connect(&shared.stop)?;
                 shared.ready.store(true, Release);
                 let until = Instant::now() + Duration::from_secs(10);
@@ -67,7 +65,7 @@ impl Worker {
     pub fn attach(&self, rx: Receiver<Packet>) -> Result<()> {
         self.tx
             .try_send(rx)
-            .map_err(|_| anyhow::anyhow!("RTMP disconnected before capture"))
+            .map_err(|_| anyhow::anyhow!("Publisher disconnected before capture"))
     }
     pub fn finished(&mut self) -> Option<Result<()>> {
         if self.handle.as_ref()?.is_finished() {
@@ -130,6 +128,7 @@ fn publish(
         }
         let time = match &packet {
             Packet::Video { time, .. } | Packet::Audio { time, .. } => *time,
+            Packet::Opus { .. } => anyhow::bail!("RTMP requires AAC"),
         };
         ensure!(time >= last, "Out-of-order packets");
         last = time;
@@ -153,6 +152,7 @@ fn publish(
                 state.sent.fetch_add(1, Release);
                 seen = Instant::now();
             }
+            Packet::Opus { .. } => anyhow::bail!("RTMP requires AAC"),
             Packet::Audio { rate: hz, data, .. } => {
                 ensure!(
                     start.is_some() && rate != 0 && hz == rate,

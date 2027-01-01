@@ -56,6 +56,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | [Audio streams](../audio/streams/README.md) | `get_audio_streams`, `start_audio_stream` |
 | [Reviewed live video](../live/API.md) | `get_live_source_permissions`, `start_camera`, `start_screen`, `show_live_source` |
 | [Local Spotify desktop](../spotify/README.md) | `spotify_play`, `spotify_pause`, `spotify_next`, `spotify_previous`, `spotify_fade_out` after local one-shot review on Windows |
+| [WebRTC](../whip/README.md) | `start_webrtc_stream` and `stop_webrtc_stream` for a locally reviewed WHIP output |
 | [RTMP](../rtmp/README.md) | `start_rtmp_stream` and `stop_rtmp_stream` for a locally reviewed audience output |
 | [Icecast](../icecast/README.md) | `toggle_icecast` for one start or stop approved on the desk |
 | [Reviewed MIDI](../controls/README.md) | `send_midi` once to an operator-approved output with an exact message |

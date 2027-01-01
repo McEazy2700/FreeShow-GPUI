@@ -1,6 +1,6 @@
 # Audience streaming on Windows
 
-Open the audience window and set its size first. In **Live → RTMP**, choose the audience output, frame rate and video bitrate. A stage window is never eligible. Stop other capture or recording of the same window first. To add voice, start an available microphone locally and select **Include live microphone**. The app does not automatically select system audio, embedded media or a backup device.
+Open the audience window and set its size first. In **Live → RTMP / WebRTC → RTMP**, choose the audience output, frame rate and video bitrate. A stage window is never eligible. Stop other capture or recording of the same window first. To add voice, start an available microphone locally and select **Include live microphone**. The app does not automatically select system audio, embedded media or a backup device.
 
 Use an RTMPS application URL such as `rtmps://stream.example.org/live` and paste the stream key in the separate masked field. The server must accept RTMP v3, AMF0 and the standard publish flow. Plain RTMP only works with a numeric private or loopback IP address. It exposes the stream key and media to anyone monitoring that connection. Use accounts and destinations you control.
 

@@ -118,6 +118,8 @@ fn parse_query(query: &str) -> Checked<V> {
             | "spotify_previous"
             | "spotify_next"
             | "spotify_fade_out"
+            | "start_webrtc_stream"
+            | "stop_webrtc_stream"
             | "start_rtmp_stream"
             | "stop_rtmp_stream"
             | "toggle_icecast"

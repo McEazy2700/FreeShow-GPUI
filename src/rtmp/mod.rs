@@ -8,8 +8,51 @@ mod client;
 mod send;
 mod view;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Protocol {
+    Rtmp,
+    Whip,
+}
+impl Protocol {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rtmp => "RTMP",
+            Self::Whip => "WebRTC",
+        }
+    }
+    fn endpoint(self, w: &mut Window, cx: &mut Context<Desk>) -> Field {
+        match self {
+            Self::Rtmp => field("", "rtmps://server.example.org/live", 1, w, cx),
+            Self::Whip => cx.new(|cx| {
+                InputState::new(w, cx)
+                    .masked(true)
+                    .placeholder("WHIP endpoint")
+            }),
+        }
+    }
+}
+enum Target {
+    Rtmp(client::Target),
+    Whip(crate::whip::http::Target),
+}
+impl Target {
+    fn server(&self) -> String {
+        match self {
+            Self::Rtmp(t) => t.server(),
+            Self::Whip(t) => t.server(),
+        }
+    }
+    fn parse(protocol: Protocol, server: &str, secret: &str) -> Result<Self> {
+        Ok(match protocol {
+            Protocol::Rtmp => Self::Rtmp(client::Target::parse(server, secret)?),
+            Protocol::Whip => Self::Whip(crate::whip::http::Target::parse(server, secret)?),
+        })
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct Source {
+    protocol: Protocol,
     index: usize,
     window: WindowHandle<Output>,
     title: String,
@@ -34,7 +77,11 @@ impl Source {
                 anyhow::bail!("Windows audience output required")
             };
             let audio = self.mic.as_ref().map(|m| m.attach_rtmp()).transpose()?;
-            let (encoder, rx) = Live::start(native.hwnd.get(), self.fps, self.bitrate, audio)?;
+            let start = match self.protocol {
+                Protocol::Rtmp => Live::start,
+                Protocol::Whip => Live::start_whip,
+            };
+            let (encoder, rx) = start(native.hwnd.get(), self.fps, self.bitrate, audio)?;
             worker.attach(rx)?;
             Ok(encoder)
         })?
@@ -88,9 +135,10 @@ impl Drop for Session {
 }
 struct Review {
     source: Source,
-    target: client::Target,
+    target: Target,
 }
 pub(super) struct Panel {
+    protocol: Protocol,
     server: Field,
     key: Field,
     index: usize,
@@ -106,13 +154,14 @@ fn secret(w: &mut Window, cx: &mut Context<Desk>) -> Field {
     cx.new(|cx| {
         InputState::new(w, cx)
             .masked(true)
-            .placeholder("Stream key")
+            .placeholder("Stream key or bearer token")
     })
 }
 impl Panel {
     pub fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
-            server: field("", "rtmps://server.example.org/live", 1, w, cx),
+            protocol: Protocol::Rtmp,
+            server: Protocol::Rtmp.endpoint(w, cx),
             key: secret(w, cx),
             index: 0,
             fps: 25,
@@ -145,6 +194,7 @@ impl Panel {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Request {
+    protocol: Protocol,
     start: bool,
     id: Option<String>,
 }
@@ -156,9 +206,11 @@ impl Request {
                 .is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "action" | "id"))),
             "Review the destination on the desk"
         );
-        let start = match value["action"].as_str() {
-            Some("start_rtmp_stream") => true,
-            Some("stop_rtmp_stream") => false,
+        let (protocol, start) = match value["action"].as_str() {
+            Some("start_rtmp_stream") => (Protocol::Rtmp, true),
+            Some("stop_rtmp_stream") => (Protocol::Rtmp, false),
+            Some("start_webrtc_stream") => (Protocol::Whip, true),
+            Some("stop_webrtc_stream") => (Protocol::Whip, false),
             _ => anyhow::bail!("Unsupported streaming command"),
         };
         let id = value
@@ -170,12 +222,16 @@ impl Request {
                     .context("Invalid output ID")
             })
             .transpose()?;
-        Ok(Self { start, id })
+        Ok(Self {
+            protocol,
+            start,
+            id,
+        })
     }
 }
 impl Desk {
     fn start_rtmp(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        ensure!(cfg!(windows), "RTMP encoding requires Windows");
+        ensure!(cfg!(windows), "Live encoding requires Windows");
         ensure!(
             !self.locked && self.page == "RTMP" && self.rtmp.session.is_none(),
             "Unlock the desk and review this output"
@@ -211,7 +267,7 @@ impl Desk {
             .rtmp
             .grant
             .take()
-            .context("Approve this RTMP control locally first")?;
+            .context("Approve this streaming control locally first")?;
         let start = grant.redeem(
             self.recording_generation()
                 .context("Unlock the desk and enable the API")?,
@@ -220,9 +276,13 @@ impl Desk {
         )?;
         ensure!(
             self.page == "RTMP" && start == request.start,
-            "Approve this RTMP operation first"
+            "Approve this streaming operation first"
         );
         let source = self.rtmp.source().context("Review this stream again")?;
+        ensure!(
+            source.protocol == request.protocol,
+            "Wrong streaming protocol"
+        );
         if let Some(id) = request.id {
             ensure!(
                 self.displays.route_state(&id)?.0 == source.index,
@@ -288,7 +348,7 @@ impl Desk {
             }
             result => {
                 self.rtmp.message = match result {
-                    Err(e) => format!("RTMP stopped • {e}"),
+                    Err(e) => format!("Stream stopped • {e}"),
                     Ok(_) if self.rtmp.message.is_empty() => "Disconnected".into(),
                     _ => self.rtmp.message.clone(),
                 };
@@ -302,21 +362,31 @@ impl Desk {
 }
 #[cfg(test)]
 mod tests {
-    use super::Request;
+    use super::{Protocol, Request};
     use serde_json::json;
     #[test]
     fn api_can_only_select_an_existing_route_and_direction() {
-        for (action, start) in [("start_rtmp_stream", true), ("stop_rtmp_stream", false)] {
+        for (action, start, protocol) in [
+            ("start_rtmp_stream", true, Protocol::Rtmp),
+            ("stop_rtmp_stream", false, Protocol::Rtmp),
+            ("start_webrtc_stream", true, Protocol::Whip),
+            ("stop_webrtc_stream", false, Protocol::Whip),
+        ] {
             assert_eq!(
                 Request::parse(&json!({"action":action,"id":"audience"})).unwrap(),
                 Request {
+                    protocol,
                     start,
                     id: Some("audience".into())
                 }
             );
             assert_eq!(
                 Request::parse(&json!({"action":action})).unwrap(),
-                Request { start, id: None }
+                Request {
+                    protocol,
+                    start,
+                    id: None
+                }
             );
             for extra in ["url", "key", "streamKey", "mic", "bitrate", "fps", "value"] {
                 assert!(Request::parse(&json!({"action":action,extra:"x"})).is_err());

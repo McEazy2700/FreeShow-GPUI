@@ -1475,7 +1475,7 @@ impl Desk {
                     .child(button(cx, "", "Microphone", Page("Microphone")))
                     .child(button(cx, "", "Icecast", Page("Icecast")))
                     .when(cfg!(windows), |d| {
-                        d.child(button(cx, "", "RTMP", Page("RTMP")))
+                        d.child(button(cx, "", "RTMP / WebRTC", Page("RTMP")))
                     })
                     .child(button(cx, "text", "Captions", Page("Captions")))
                     .child(head);

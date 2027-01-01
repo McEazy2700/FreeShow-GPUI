@@ -40,6 +40,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 - **[Weather cards](src/weather/README.md)** can embed a local MET Norway forecast in a show. The operator can review and request a refresh for specific coordinates. No background downloads or automatic location lookup.
 
+- **[WebRTC](src/whip/README.md)** uses native WHIP signaling for a reviewed Windows audience stream with optional Opus voice.
 - **[RTMP](src/rtmp/README.md)** sends a reviewed Windows audience output to one destination with optional microphone audio.
 - **[Icecast](src/icecast/README.md)** sends the active microphone to a reviewed mount. The executable includes [libopus](src/icecast/COPYING).
 - **Windows integrations** include [offline dictation](src/captions/README.md) and [local Spotify transport](src/spotify/README.md). Each requires a separate local selection and review.

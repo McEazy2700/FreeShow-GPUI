@@ -302,7 +302,7 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         }
         "spotify_play" | "spotify_pause" | "spotify_previous" | "spotify_next"
         | "spotify_fade_out" => return Ok(Command::Spotify(crate::spotify::Action::parse(data)?)),
-        "start_rtmp_stream" | "stop_rtmp_stream" => {
+        "start_webrtc_stream" | "stop_webrtc_stream" | "start_rtmp_stream" | "stop_rtmp_stream" => {
             return Ok(Command::Rtmp(crate::rtmp::Request::parse(data)?));
         }
         "toggle_icecast" => {
