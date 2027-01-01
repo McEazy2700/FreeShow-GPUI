@@ -55,6 +55,7 @@ pub struct Preferences {
     pub display: Option<usize>,
     pub panes: crate::panes::Sizes,
     pub full_colors: bool,
+    pub labels_disabled: bool,
     pub number_keys: bool,
     pub auto_letter_shortcut: bool,
     pub next_item: bool,

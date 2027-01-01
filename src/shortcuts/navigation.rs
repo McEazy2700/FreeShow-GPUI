@@ -219,7 +219,7 @@ enum OptionKey {
     Next,
 }
 impl Desk {
-    pub(super) fn navigation_switches(&self, cx: &Context<Self>) -> Div {
+    pub(crate) fn navigation_switches(&self, cx: &Context<Self>) -> Div {
         row().gap_2().flex_wrap().flex_none().children([
             (OptionKey::Numbers, "Slide numbers", self.prefs.number_keys),
             (OptionKey::Initials, "First letter", self.prefs.auto_letter_shortcut),

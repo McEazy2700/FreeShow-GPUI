@@ -198,7 +198,7 @@ impl Desk {
         w.focus(&self.focus);
         cx.notify();
         let Some(f) = self.welcome.0.as_mut() else {
-            if self.page != "Language" {
+            if !matches!(self.page, "Language" | "General") {
                 return;
             }
             match action {

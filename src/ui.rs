@@ -1,6 +1,7 @@
 mod badges;
 use super::*;
 use crate::locale::tr;
+use gpui_component::tooltip::Tooltip;
 
 const PANEL: u32 = 0x242832;
 const LIGHT: u32 = 0x2f3542;
@@ -125,7 +126,11 @@ impl Desk {
                     .px(px(if width < 1110. { 5. } else { 10. }))
                     .when(on, |d| d.bg(crate::theme::chrome(DARK)))
                     .child(icon(svg, 25., if on { TEXT } else { PINK }))
-                    .child(tr(name)),
+                    .when_else(
+                        self.prefs.labels_disabled,
+                        |b| b.tooltip(move |w, cx| Tooltip::new(tr(name)).build(w, cx)),
+                        |b| b.child(tr(name)),
+                    ),
             );
         }
         let top = self.welcome.guide_track(top, welcome::Track::Top);
@@ -645,9 +650,21 @@ impl Desk {
             })
             .child(nav)
             .child(
-                button(cx, "", format!("×   {}", tr("Clear all")), Clear("All"))
-                    .bg(rgb(RED))
-                    .font_weight(FontWeight::BOLD),
+                button(
+                    cx,
+                    "",
+                    if self.prefs.labels_disabled {
+                        "×".to_owned()
+                    } else {
+                        format!("×   {}", tr("Clear all"))
+                    },
+                    Clear("All"),
+                )
+                .when(self.prefs.labels_disabled, |b| {
+                    b.tooltip(|w, cx| Tooltip::new(tr("Clear all")).build(w, cx))
+                })
+                .bg(rgb(RED))
+                .font_weight(FontWeight::BOLD),
             )
             .child(clear)
             .child(
@@ -1087,6 +1104,7 @@ impl Desk {
             "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
             "Usage" => self.usage_panel(main, cx),
+            "General" => self.general_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
             "Interaction" => self.interaction_panel(main, cx),
             "Feeds" => self.text_feed_panel(main, cx),
@@ -1341,6 +1359,37 @@ impl Desk {
             },
         ))
     }
+    fn general_panel(&self, main: Div, cx: &Context<Self>) -> Div {
+        let toggle = |label: &'static str, active: bool, cmd: Cmd| {
+            button(
+                cx,
+                "",
+                format!("{}  {}", if active { "✓" } else { "○" }, tr(label)),
+                cmd,
+            )
+            .justify_start()
+            .when(active, |b| b.bg(crate::theme::chrome(0x922561)))
+        };
+        let lang = locale::choices()
+            .iter()
+            .find(|(code, _)| locale::selected(code))
+            .map(|(_, name)| name.as_str())
+            .unwrap_or("English");
+        main.child(col().id("general-settings").size_full().overflow_y_scroll().p_4().gap_3()
+            .child(row().gap_2().flex_none().child(title("General")).child(spacer())
+                .child(button(cx,"back",tr("Settings"),Page("Settings"))))
+            .child(row().flex_wrap().gap_2().flex_none().child(button(cx,"",format!("{}  ·  {}",tr("Language"),lang),Page("Language")))
+                .child(self.welcome_settings(cx)))
+            .child(toggle("Hide button labels",self.prefs.labels_disabled,ToggleLabels))
+            .child(toggle("Full group colors",self.prefs.full_colors, FullColors))
+            .child(title("Slide"))
+            .child(row().flex_wrap().flex_none().gap_2()
+                .child(button(cx,"groups","Manage groups",Page("Groups")))
+                .child(button(cx,"settings","Keyboard shortcuts",Page("Shortcuts"))))
+            .child(self.navigation_switches(cx))
+            .child(div().text_color(crate::theme::chrome(MUTED)).child(
+                "In Show mode, type a slide number and pause, or use the first letter of a slide. Assigned letters take priority. Next project item allows navigation across show boundaries.")))
+    }
     fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         let list = col()
             .id("settings-scroll")
@@ -1348,12 +1397,13 @@ impl Desk {
             .overflow_y_scroll()
             .gap_2()
             .p_3()
-            .child(button(
-                cx,
-                "settings",
-                "Keyboard shortcuts",
-                Page("Shortcuts"),
-            ))
+            .child(
+                row()
+                    .gap_2()
+                    .flex_none()
+                    .child(button(cx, "settings", "Keyboard shortcuts", Page("Shortcuts")).flex_1())
+                    .child(button(cx, "settings", "General", Page("General")).flex_1()),
+            )
             .child(button(cx, "audio", "Audio outputs", Page("Routing")))
             .child(button(
                 cx,
@@ -1469,10 +1519,28 @@ impl Desk {
             ("functions", "Functions"),
         ] {
             bar = bar.child(
-                button(cx, i, tr(t), Drawer(t))
-                    .px(px(if width < 1310. { 3. } else { 6. }))
-                    .h_full()
-                    .when(t == drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
+                button(
+                    cx,
+                    i,
+                    if self.prefs.labels_disabled {
+                        SharedString::default()
+                    } else {
+                        tr(t)
+                    },
+                    Drawer(t),
+                )
+                .when(self.prefs.labels_disabled, |b| {
+                    b.tooltip(move |w, cx| Tooltip::new(tr(t)).build(w, cx))
+                })
+                .px(px(if self.prefs.labels_disabled {
+                    12.
+                } else if width < 1310. {
+                    3.
+                } else {
+                    6.
+                }))
+                .h_full()
+                .when(t == drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
             );
         }
         bar = bar.child(spacer());

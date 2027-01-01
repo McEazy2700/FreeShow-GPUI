@@ -337,6 +337,7 @@ enum Cmd {
     ToggleOutput(bool),
     Fullscreen,
     TogglePanels,
+    ToggleLabels,
     FullColors,
     FocusMode,
     MuteMain,
@@ -1837,9 +1838,15 @@ impl Desk {
             }
             Outputs(a) => self.display_action(a, w, cx)?,
             AudienceStyle(a) => self.style_action(a, w, cx)?,
-            FullColors => {
-                self.prefs.full_colors = !self.prefs.full_colors;
-                self.prefs.save()?;
+            ToggleLabels | FullColors => {
+                let mut next = self.prefs.clone();
+                if matches!(cmd, ToggleLabels) {
+                    next.labels_disabled = !next.labels_disabled;
+                } else {
+                    next.full_colors = !next.full_colors;
+                }
+                next.save()?;
+                self.prefs = next;
             }
             ViewMode(mode) => {
                 self.prefs.mode = mode;
