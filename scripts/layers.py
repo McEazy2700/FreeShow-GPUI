@@ -97,25 +97,27 @@ def exercise(binary, folder):
             green, blue = count("layers-covered")
             assert green < 75 and blue > 28500, (green, blue)
             send("Control_L+Left")
-            time.sleep(.5)
-            nudge, cover = count("layers-nudged")
-            assert nudge > green + 90 and abs(cover - blue) < 500, (nudge, cover)
+            # The previous frame may still be visible while rendering.
+            # Compare both colors on the same frame before sending Undo.
+            def nudged():
+                edge, cover = count("layers-nudged")
+                return edge > green + 90 and abs(cover - blue) < 500
+            wait_for(nudged)
             send("Control_L+z")
-            time.sleep(.4)
-            assert count("layers-draft-undone")[0] < 75
+            wait_for(lambda: count("layers-draft-undone")[0] < 75)
             drag(desk, (column, top + 147), (column, top + 50))
-            time.sleep(.7)
-            green, blue = count("layers-reordered")
-            assert green > 27000 and blue < 75, (green, blue)
+            def in_front():
+                front, behind = count("layers-reordered")
+                return front > 27000 and behind < 75
+            wait_for(in_front)
             reordered = [original[i] for i in (2, 1, 0, 3)]
             wait_for(lambda: rows() == reordered)
             send("Control_L+z")
             wait_for(lambda: rows() == original)
-            time.sleep(.45)
-            assert count("layers-undo")[1] > 28500
+            wait_for(lambda: count("layers-undo")[1] > 28500)
             send("Control_L+y")
             wait_for(lambda: rows() == reordered)
-            time.sleep(.45)
+            wait_for(in_front)
             double_click(desk, (canvas_x + 90, canvas_y + 90))
             send("End")
             send("v")
