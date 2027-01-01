@@ -733,10 +733,11 @@ impl Desk {
                         ),
                     )
                     .child(row().gap_1().children(
-                        PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.))),
-                    ))
+                        PALETTE.map(|c| button(cx, "", "", Color(c)).bg(rgb(c)).size(px(21.)).px_0()),
+                    ).child(self.type_menu_button(false,cx)))
                     .child(row().gap_1().child(button(cx,"","Underline",Format("underline")).px_1()).child(button(cx,"","Strike",Format("strike")).px_1()))
-                    .child(row().child(div().min_w_0().flex_1().child(input(&e.family))).child(button(cx,"","Set",Format("family"))))
+                    .child(row().child(div().min_w_0().flex_1().child(input(&e.family))).child(self.type_menu_button(true,cx)).child(button(cx,"","Set",Format("family"))))
+                    .children(self.typography_panel(cx))
                     .child(row().child(div().min_w_0().flex_1().child(input(&e.points))).child(button(cx,"","Set",Format("points"))))
                     .child(div().text_size(px(11.)).child("Select words to style them, or leave the selection empty to style the whole box."))
                     .child(self.shape_controls(cx))

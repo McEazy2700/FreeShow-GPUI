@@ -405,6 +405,9 @@ enum Cmd {
     TransitionEdit(bool, &'static str),
     Animate(animation::Action),
     Color(u32),
+    InlinePaint(bool, String),
+    TypographyMenu(bool),
+    LocalFont(SharedString),
     Format(&'static str),
     Template(&'static str),
     Attach(bindings::Binding),
@@ -480,6 +483,7 @@ struct Editor {
     group: Field,
     body: Field,
     inline: Option<V>,
+    type_tools: Option<inline::tools::Tools>,
     family: Field,
     points: Field,
     notes: Field,
@@ -551,6 +555,7 @@ impl Editor {
             group: field(&c.group, "Group", 1, w, cx),
             body,
             inline: None,
+            type_tools: None,
             family: field("", "Font family", 1, w, cx),
             points: field("", "Size in px", 1, w, cx),
             _listener: listener,
@@ -758,6 +763,7 @@ struct Desk {
     variables: variables::Panel,
     controls: controls::Panel,
     spotify: spotify::Panel,
+    font_choices: Option<Vec<SharedString>>,
     fonts: Arc<WindowTextSystem>,
     selection: Selection,
     import_target: library::ImportTarget,
@@ -884,6 +890,7 @@ impl Desk {
             pane_drag: None,
             panels_hidden: None,
             rows,
+            font_choices: None,
             fonts: w.text_system().clone(),
             editor,
             layer_shelf: Default::default(),
@@ -2033,6 +2040,9 @@ impl Desk {
                     _ => [50., 88., 1820., 904.],
                 });
             }
+            TypographyMenu(fonts) => self.typography_menu(fonts, w, cx),
+            LocalFont(font) => self.font_from_list(font, w, cx)?,
+            InlinePaint(..) => ensure!(self.apply_inline(&cmd, w, cx)?, "Select a text box"),
             Color(_) | Format(_) if self.apply_inline(&cmd, w, cx)? => {}
             Color(c) => {
                 self.editor.style.fg = c;
