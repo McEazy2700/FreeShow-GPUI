@@ -12,6 +12,10 @@ The [preview 19.1 Windows job](https://github.com/McEazy2700/FreeShow-GPUI/actio
 
 The [preview 20 capture job](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53081111680/job/164370818013) used synthetic audio to confirm H.264 with AAC, including a test pulse followed by silence. The decoder returned 48,128 frames at 48 kHz and 45,056 frames at 44.1 kHz. Physical microphone monitoring and long-term sync with an independent camera clock remain unverified.
 
+The [preview 21 workflow](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53083261399) passed on Windows and Linux. The [downloaded executable](https://github.com/McEazy2700/FreeShow-GPUI/releases/tag/v0.1.0-preview.21) measured 40,843,264 bytes. Its SHA-256 matched both GitHub and the separate checksum file, `81fd3454663916837a0532850e4070a304abcdcf01de4759156c9428030ba011`. Windows detected the first GPUI frame after 241 ms with 50 ms polling and a 69.3 MiB working set three seconds later. Native output and recording kept the private cue note on stage only.
+
+On Linux the same source passed 811 standard unit and integration tests and a separate 310-step operator exercise. A release build with Mesa software rendering passed 200 blocks of five navigation keys on a 5,000-reference show. Thread count held at 21. Resident memory measured 152.4 MiB at the start, peaked at 157.9 MiB and ended at 143.7 MiB. This 751-second exercise included OCR, input delays and concurrent compilation. It measures stability only.
+
 ## Windows regression reference
 
 The [published reference rehearsal](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53079679160) checks the [preview 18 Windows binary](https://github.com/McEazy2700/FreeShow-GPUI/releases/tag/v0.1.0-preview.18) against a pinned SHA-256 digest. Its four shows passed. The rehearsal waits separately for the imported document, the audience transition and the stage notes. Each candidate also runs the same exercise on its own freshly compiled binary. Inspect the two jobs separately.

@@ -163,7 +163,7 @@ A [Windows search benchmark](https://github.com/McEazy2700/FreeShow-GPUI/actions
 
 ## Build
 
-Use stable Rust and Cargo. Windows builds use the MSVC x64 toolchain and Windows SDK (including fxc.exe). On Linux install the GPUI build dependencies, including a C/C++ toolchain, libxcb, xkbcommon and xkbcommon-x11 development libraries and a Vulkan driver. Linux builds additionally require GStreamer and ALSA development files (on Debian, `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` and `libasound2-dev`). Install the plugins for the media formats you use. The media test uses a synthetic, silent H.264 test pattern. Windows N editions may require the Media Feature Pack.
+Use stable Rust, Cargo and CMake 3.16 or later for the bundled Opus encoder. Windows builds use the MSVC x64 toolchain and Windows SDK (including fxc.exe). On Linux install the GPUI build dependencies, including a C/C++ toolchain, libxcb, xkbcommon and xkbcommon-x11 development libraries and a Vulkan driver. Linux builds additionally require GStreamer and ALSA development files (on Debian, `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` and `libasound2-dev`). Install the plugins for the media formats you use. The media test uses a synthetic, silent H.264 test pattern. Windows N editions may require the Media Feature Pack.
 
 ```sh
 cargo test --locked --workspace

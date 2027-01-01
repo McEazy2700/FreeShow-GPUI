@@ -205,7 +205,12 @@ impl Desk {
                 range
                     .map(|r| {
                         use sections::Row;
-                        let i = match &d.order.rows[r] {
+                        // A project can be replaced between a uniform list's
+                        // measurement and its visible-range callback.
+                        let Some(entry) = d.order.rows.get(r) else {
+                            return row().h(px(30.));
+                        };
+                        let i = match entry {
                             Row::Show(i) => *i,
                             Row::Section {
                                 index,
@@ -226,7 +231,9 @@ impl Desk {
                                 );
                             }
                         };
-                        let s = &d.project().shows[i];
+                        let Some(s) = d.project().shows.get(i) else {
+                            return row().h(px(30.));
+                        };
 
                         let token = d.order.token(i, s);
                         let drop_target = token.clone();
