@@ -1297,6 +1297,7 @@ impl Desk {
         self.metronome.stop();
     }
     fn take(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.shortcuts.nav.cancel();
         if self.locked {
             self.status = "Output is locked".into();
             return;
@@ -1391,6 +1392,12 @@ impl Desk {
         }
     }
     fn step(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.try_step(delta, cx);
+    }
+    // Only an explicit operator move may cross a project boundary. Remote
+    // controls, timers and recorded events stay within the approved show.
+    fn try_step(&mut self, delta: i32, cx: &mut Context<Self>) -> bool {
+        self.shortcuts.nav.cancel();
         let active = self
             .screen
             .position
@@ -1398,7 +1405,7 @@ impl Desk {
             .is_some_and(|(key, n)| key == &self.show().key && *n == self.selection.cue);
         if active && delta.abs() == 1 && self.screen.step_reveal(delta) {
             self.timeline_capture_reveal(false, cx);
-            return;
+            return false;
         }
         let len = self.show().cues.len() as i32;
         let mut index = self.selection.cue as i32;
@@ -1439,9 +1446,10 @@ impl Desk {
                 if delta == -1 && self.screen.step_reveal(i32::MAX) {
                     self.timeline_capture_reveal(true, cx);
                 }
-                break;
+                return false;
             }
         }
+        active && !self.cycle && delta.abs() == 1
     }
     fn handle(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {
         self.status.clear();
@@ -1454,6 +1462,7 @@ impl Desk {
     fn execute(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         // A separate control or automation can interrupt the tour. Never
         // queue or swallow a live command while explaining the desk.
+        self.shortcuts.nav.cancel();
         self.welcome.end_guide();
         if self.welcome.active() && !matches!(cmd, Quit) {
             return Ok(());
@@ -1739,7 +1748,17 @@ impl Desk {
                             .min(last),
                     };
                 } else {
-                    self.step(delta, cx);
+                    if self.try_step(delta, cx)
+                        && self.page == "Show"
+                        && !self.locked
+                        && !self.macros.dispatching
+                        && !self.timeline.dispatching
+                        && (self.prefs.next_item || self.focus_active())
+                        && let Some((show, cue)) = self.adjacent_show(delta > 0)
+                    {
+                        self.execute(Select(show), w, cx)?;
+                        self.take(cue, cx);
+                    }
                 }
                 if self.page == "Edit" {
                     self.reset_editor(w, cx);

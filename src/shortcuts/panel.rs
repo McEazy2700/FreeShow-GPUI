@@ -66,6 +66,7 @@ impl Desk {
                         .text_color(crate::theme::chrome(0xbcbccc))
                         .child("Click a key to change it. Live shortcuts are paused on this page."),
                 )
+                .child(self.navigation_switches(cx))
                 .child(Input::new(&prefs.query)),
             Some(Pending::Slide(index, _)) => top.child(
                 wrap()

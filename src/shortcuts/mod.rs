@@ -3,6 +3,7 @@
 use super::*;
 use model::{Action as A, Chord, Map, Preset};
 mod model;
+mod navigation;
 mod panel;
 mod slides;
 #[cfg(test)]
@@ -25,6 +26,7 @@ enum Pending {
 pub(super) struct Preferences {
     map: Map,
     slides: slides::Index,
+    pub(crate) nav: navigation::Navigation,
     pending: Option<Pending>,
     notice: String,
     path: PathBuf,
@@ -53,6 +55,7 @@ impl Preferences {
         Self {
             map,
             slides: slides::Index::default(),
+            nav: Default::default(),
             pending: None,
             notice,
             path,
@@ -135,6 +138,11 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.navigation_key(e, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.popup.is_some() {
             return;
         }
@@ -226,6 +234,7 @@ impl Desk {
                     .shortcuts
                     .slides
                     .target(&self.selection.project.shows[self.selection.show], k)
+                    .or_else(|| self.auto_letter(k, w))
             {
                 w.prevent_default();
                 cx.stop_propagation();

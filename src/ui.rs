@@ -1599,6 +1599,8 @@ impl Desk {
                     "Searching…".into()
                 } else if total == 0 {
                     "No matching shows".into()
+                } else if total == 1 {
+                    "1 result".into()
                 } else {
                     format!("{} results", total)
                 });

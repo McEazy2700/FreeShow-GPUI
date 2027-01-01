@@ -13,7 +13,7 @@ fn letter(key: &str) -> Option<char> {
     let ch = lower.next()?;
     lower.next().is_none().then_some(ch)
 }
-fn typed(k: &Keystroke) -> Option<char> {
+pub(super) fn typed(k: &Keystroke) -> Option<char> {
     let m = k.modifiers;
     if m.control || m.alt || m.shift || m.platform || m.function {
         return None;

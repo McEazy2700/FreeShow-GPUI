@@ -55,6 +55,9 @@ pub struct Preferences {
     pub display: Option<usize>,
     pub panes: crate::panes::Sizes,
     pub full_colors: bool,
+    pub number_keys: bool,
+    pub auto_letter_shortcut: bool,
+    pub next_item: bool,
 }
 impl Preferences {
     pub fn read() -> Self {
