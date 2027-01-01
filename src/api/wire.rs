@@ -5,6 +5,8 @@
 mod chat_bus;
 use chat_bus::Authenticated;
 pub(super) use chat_bus::{Delivery, Event, Waiter};
+#[path = "remote_event.rs"]
+mod remote_event;
 #[path = "rest.rs"]
 mod rest;
 #[path = "subscription.rs"]
@@ -347,20 +349,31 @@ fn upgrade(socket: TcpStream, digest: &[u8; 32]) -> Result<(WebSocket<TcpStream>
     Ok((ws, socket_io, authenticated))
 }
 
-fn payload(text: &str, socket_io: bool) -> Result<V> {
+enum Payload {
+    Api(V),
+    Remote(V),
+}
+fn payload(text: &str, socket_io: bool) -> Result<Payload> {
     if !socket_io {
-        return Ok(serde_json::from_str(text)?);
+        return Ok(Payload::Api(serde_json::from_str(text)?));
     }
     let packet = text
         .strip_prefix("42")
         .ok_or_else(|| anyhow::anyhow!("Expected data event"))?;
     let mut frame: V = serde_json::from_str(packet)?;
+    if frame[0] == "REMOTE" {
+        ensure!(
+            frame.as_array().is_some_and(|a| a.len() == 2) && frame[1].is_object(),
+            "Invalid REMOTE event"
+        );
+        return Ok(Payload::Remote(frame[1].take()));
+    }
     ensure!(frame[0] == "data", "Expected data event");
     if let Some(encoded) = frame[1].as_str() {
-        return Ok(serde_json::from_str(encoded)?);
+        return Ok(Payload::Api(serde_json::from_str(encoded)?));
     }
     ensure!(frame[1].is_object(), "Invalid event");
-    Ok(frame[1].take())
+    Ok(Payload::Api(frame[1].take()))
 }
 fn send(ws: &mut WebSocket<TcpStream>, text: impl Into<String>) -> Result<()> {
     // tungstenite retains any partial write. Never enqueue the same packet twice.
@@ -438,6 +451,7 @@ fn serve(
     let (mut ws, socket_io, mut authorized) = upgrade(socket, digest)?;
     let mut session = None;
     let mut watch = subscription::Watch::default();
+    let mut remote = remote_event::Remote::new();
     let mut connected = !socket_io;
     let mut last_ping = Instant::now();
     let mut last_activity = last_ping;
@@ -458,7 +472,7 @@ fn serve(
         {
             send(&mut ws, event.encode(socket_io))?;
         }
-        if (!authorized || !connected) && Instant::now() >= deadline {
+        if (!authorized && !remote.active() || !connected) && Instant::now() >= deadline {
             break;
         }
         if socket_io && connected && last_ping.elapsed() >= PING {
@@ -480,6 +494,7 @@ fn serve(
         {
             reply(&mut ws, socket_io, event)?;
         }
+        remote.poll(&mut ws, shared, tx)?;
         let frame = match ws.read() {
             Ok(frame) => frame,
             Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
@@ -518,11 +533,21 @@ fn serve(
                     authorized |= auth(&serde_json::from_str(body)?, digest)
                 }
                 connected = true;
-                send(&mut ws, format!("40{}", json!({"sid":crate::id()})))?;
+                send(&mut ws, format!("40{}", json!({"sid":remote.sid()})))?;
                 continue;
             }
         }
-        let data = payload(&text, socket_io)?;
+        let data = match payload(&text, socket_io)? {
+            Payload::Remote(packet) => {
+                ensure!(!authorized, "Use a separate Remote connection");
+                remote.handle(packet, &mut ws, shared, tx, digest)?;
+                continue;
+            }
+            Payload::Api(data) => {
+                ensure!(!remote.active(), "Use a separate API connection");
+                data
+            }
+        };
         ensure!(data.is_object(), "Invalid request");
         if !authorized && !auth(&data, digest) {
             reply(

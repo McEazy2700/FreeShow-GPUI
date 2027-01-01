@@ -171,3 +171,15 @@ Only `action` and `text` are required. The default sender is External. Missing I
 - Limits include 8 KiB per input message, 512 KiB per query reply and 64 KiB per event. Subscriptions coalesce missed intervals and retain only the latest sent value per topic.
 - The API exposes the active project, compiled arrangements and selected metadata. Clients can also list saved project names and open editable copies. Project changes are undoable. Saved shelf snapshots stay unchanged. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, arbitrary show editing, stored action execution, opening cameras or screens for capture, unreviewed microphone and recording access, starting the built-in broadcaster, launching programs and third-party callbacks are unavailable.
 - The native LAN remote is independently enabled. Its session link allows basic presentation controls, group navigation, text and background visibility, and clear. It does not grant access to the loopback API. Use it on trusted private networks.
+
+
+## FreeShow Remote event format
+
+The opt-in local API accepts the upstream `REMOTE` Socket.IO event over Engine.IO 4 WebSocket transport on loopback. This is a native client protocol. The application does not serve HTML or accept browser origins or HTTP polling.
+
+1. Open a fresh Socket.IO connection without connection auth. Use the namespace socket ID from the `40` reply for the `id` in each event.
+2. Send `REMOTE` with `{"id":"<socket id>","channel":"PASSWORD","data":null}`. Expect a password challenge. Respond with channel `ACCESS` and the API password as the string data value. Never put it in the URL. Keep the connection on the local computer.
+3. After `ACCESS`, the server supplies filtered `SHOWS`, `PROJECTS`, `PROJECT`, `OUT_DATA` and `OUT` messages. Query a show with `SHOW` and a show ID. Passing null to `OUT` requests a refresh. The server polls output state every 450 ms and sends changes. Large documents remain subject to the API response limits.
+4. Send `API:next_slide` or `API:previous_slide` with null data. To take a specific occurrence send `OUT` with `{"id":"<show id>","layout":"<layout id>","index":0}`. Both this form and `API:index_select_slide` in a Remote event use **zero-based** indexes. The independent API data event and REST use one-based indexes for this action. Disabled slides are rejected. Sending `OUT` with string `clear` clears all output layers.
+
+These clients have the permissions of the local API. The operator must still approve sensitive commands on the desk. Use a separate socket for the API data event and chat. Remote snapshots cover the current project and active layout. They omit source files, speaker notes and live image/video content. Receiving the right event names does not imply compatibility with all versions of the upstream tablet, stage or camera clients.
