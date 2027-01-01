@@ -28,11 +28,14 @@ Send one JSON object per request. Successful control commands are silent over We
 | Audience feedback | `get_state`, `get_output`, `get_cleared`, `get_live_cue`, `get_next_cue`, `get_selected_cue`, `get_output_slide_text`, `get_output_group_name` |
 | Variables | `get_variables`, `get_variable`, `get_dynamic_value` and one-shot `isVariable` requests |
 | Outputs | `lock_output`, `toggle_output_windows`, `toggle_output` with ID `audience` or `stage`, `restore_output`, `clear_all`, `clear_slide`, `clear_overlays`, `clear_background`, `clear_audio`, `clear_next_timer`, `clear_drawing` |
+| Scenes | `get_scenes`, `start_scene`, `clear_scene` |
 | Overlays | `get_overlays`, `id_select_overlay`, `name_select_overlay`, `index_select_overlay`, `clear_overlay` |
 | Timers | `get_timers`, `id_start_timer`, `name_start_timer`, `id_pause_timer`, `name_pause_timer`, `id_stop_timer`, `name_stop_timer`, `pause_timers`, `stop_timers`, `timer_seekto`, `timer_seek_add`, `set_next_slide_timer` |
 | Video | `toggle_playing_media`, `pause_video`, `resume_video`, `toggle_media_loop`, `toggle_media_mute`, `video_seekto`, `get_media_loop_state`, `get_playing_video_state` |
 | Audio | `pause_audio`, `resume_audio`, `stop_audio`, `audio_seekto`, `mute`, `change_volume`, `get_playing_audio_data`, `get_playing_audio_state` |
 | Playlists | `get_playlists`, `get_playlist`, `playlist_next`, `playlist_previous` |
+
+Use `get_scenes` to list the saved scene IDs, names, active flags and output bindings. An empty binding list targets every audience output. `start_scene` requires a saved scene ID. It uses the same live input and style checks as the operator and refuses to replace a pending scene edit. `clear_scene` accepts an output binding ID or `audience` for the primary audience. Omit the ID to clear all scenes. Both commands honor the output lock.
 
 Both media types expose `get_playing_audio_time`, `get_playing_audio_duration` and `get_playing_audio_time_left` with matching `video` variants. Times are in seconds. Select an active audio channel with `channelId` set to `main`, `deck_a` or `deck_b`. The default is main audio or the first playing deck. Playlist navigation operates only on running decks. Volume accepts normalized gain from 0 to 1, percentages above 1 through 100, or −96 to 0 dB with `useDB` set to true.
 

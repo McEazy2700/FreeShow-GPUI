@@ -20,6 +20,8 @@ pub(super) enum Command {
     Lock(Option<bool>),
     Output(bool, Option<bool>),
     Restore,
+    Scene(String),
+    ClearScene(Option<String>),
     Jump(String),
     Audio(Option<String>, Track),
     Video(Media),
@@ -274,6 +276,14 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         "stop_audio" => A::ClearAudio,
         "clear_next_timer" => A::ClearNextTimer,
         "clear_drawing" => A::ClearDrawing,
+        "start_scene" => return Ok(Command::Scene(id()?.to_owned())),
+        "clear_scene" => {
+            let target = data
+                .get("id")
+                .map(|_| id().map(str::to_owned))
+                .transpose()?;
+            return Ok(Command::ClearScene(target));
+        }
         "restore_output" => return Ok(Command::Restore),
         "id_select_overlay" | "clear_overlay" | "index_select_overlay" | "name_select_overlay" => {
             let target = match action {
@@ -418,6 +428,23 @@ impl Desk {
                 self.api.owns_lock = desired;
             }
             _ if self.locked => anyhow::bail!("Output locked"),
+            Command::Scene(key) => self.api_take_scene(&key, w, cx)?,
+            Command::ClearScene(id) => {
+                let output = if let Some(id) = id {
+                    Some(
+                        self.displays
+                            .scene_targets()
+                            .find(|(i, _, key)| {
+                                key == &Some(id.as_str()) || (*i == 0 && id == "audience")
+                            })
+                            .map(|(i, _, _)| i)
+                            .ok_or_else(|| anyhow::anyhow!("Unknown audience output"))?,
+                    )
+                } else {
+                    None
+                };
+                self.scene_action(crate::scenes::Action::Clear(output), w, cx)?;
+            }
             Command::Overlay(i, desired) => {
                 let card = &self.project().overlays[i];
                 let active = self

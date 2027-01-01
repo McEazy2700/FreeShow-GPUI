@@ -62,7 +62,12 @@ impl Draft {
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
     fn targets(&self, desk: &Desk) -> Result<Vec<usize>> {
-        let ids = &self.scene.bindings;
+        self.scene.targets(desk)
+    }
+}
+impl Scene {
+    fn targets(&self, desk: &Desk) -> Result<Vec<usize>> {
+        let ids = &self.bindings;
         let mut targets = vec![];
         for (i, _, key) in desk.displays.scene_targets() {
             if ids.is_empty() || key.is_some_and(|k| ids.iter().any(|s| s == k)) {
@@ -169,6 +174,51 @@ impl Desk {
         );
         Ok(())
     }
+
+    fn install_scene(&mut self, t: live::Take, targets: Vec<usize>) -> Result<()> {
+        t.ready(self)?;
+
+        for &i in &targets {
+            if let Some(style) = &t.style {
+                ensure!(
+                    style.bounds(self.displays.window_size(i)).is_some(),
+                    "Scene crop leaves no visible screen"
+                );
+            }
+        }
+        self.status = format!("Live • {} on {} output(s)", t.name, targets.len());
+        self.screen.scenes.put(t, targets);
+
+        Ok(())
+    }
+
+    // Never select, save, or discard an operator's private draft through the API.
+    pub(crate) fn api_take_scene(
+        &mut self,
+        key: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(!self.locked, "Output locked");
+        self.open_scenes(w, cx);
+        let state = self.scenes.as_ref().context("Scenes unavailable")?;
+        ensure!(
+            state.error.is_none() && !state.dirty(cx),
+            "Resolve pending scene edits first"
+        );
+        let book = &state.book;
+        let scene = book.scenes.get(key).context("Unknown scene")?;
+        let t = scene.compile_with(key, book, &book.overlays)?;
+        self.install_scene(t, scene.targets(self)?)
+    }
+
+    pub(crate) fn api_scene_list(&self) -> Result<V> {
+        let state = self.scenes.as_ref().context("Scenes unavailable")?;
+        ensure!(state.error.is_none(), "Cannot read saved scenes");
+        Ok(V::Array(state.book.scenes.iter().map(|(key,scene)|{
+            json!({"id":key,"name":scene.label(),"active":self.screen.scenes.contains(key),"bindings":scene.bindings})
+        }).collect()))
+    }
     pub(crate) fn scene_action(
         &mut self,
         a: Action,
@@ -187,19 +237,7 @@ impl Desk {
             let d = s.draft.as_ref().context("Cue a scene")?;
             ensure!(!s.dirty(cx), "Save the scene before taking it");
             let t = d.compile(&s.book)?;
-            t.ready(self)?;
-            let targets = d.targets(self)?;
-            for &i in &targets {
-                if let Some(style) = &t.style {
-                    ensure!(
-                        style.bounds(self.displays.window_size(i)).is_some(),
-                        "Scene crop leaves no visible screen"
-                    );
-                }
-            }
-            self.status = format!("Live • {} on {} output(s)", t.name, targets.len());
-            self.screen.scenes.put(t, targets);
-            return Ok(());
+            return self.install_scene(t, d.targets(self)?);
         }
         match a {
             Import => {

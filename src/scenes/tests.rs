@@ -120,9 +120,32 @@ impl Desk {
                     .clone();
                 self.scenes = None;
                 self.handle(Page("Scenes"), w, cx);
+                let list = self
+                    .api_request(&json!({"action":"get_scenes"}), w, cx)
+                    .unwrap()
+                    .unwrap();
+                let first = &list["data"][0];
+                assert_eq!(first["id"], key);
+                assert_eq!(first["active"], false);
+                let take = json!({"action":"start_scene","id":key});
+                self.api_request(&take, w, cx).unwrap();
+                assert_eq!(self.scene_for(0).overlay, "Live scene overlay");
+                assert!(self.scenes.as_ref().unwrap().draft.is_none());
+                assert!(
+                    self.api_request(&json!({"action":"clear_scene","id":"stage"}), w, cx)
+                        .is_err()
+                );
+                assert!(self.screen.scenes.active());
+                self.api_request(
+                    &json!({"action":"clear_scene","id":first["bindings"][0]}),
+                    w,
+                    cx,
+                )
+                .unwrap();
                 self.handle(S(A::Cue(key)), w, cx);
                 assert!(!self.screen.scenes.active());
                 self.handle(Cmd::Lock, w, cx);
+                assert!(self.api_request(&take, w, cx).is_err());
                 self.handle(S(A::Take), w, cx);
                 assert!(!self.screen.scenes.active());
                 self.handle(Cmd::Lock, w, cx);
@@ -138,6 +161,16 @@ impl Desk {
             }
             2 => {
                 self.handle(S(A::Layer(0, 0)), w, cx);
+                let state = self.scenes.as_ref().unwrap();
+                let key = state.draft.as_ref().unwrap().key.clone();
+                assert!(state.dirty(cx));
+                assert!(
+                    self.api_request(&json!({"action":"start_scene","id":key}), w, cx)
+                        .is_err()
+                );
+                let state = self.scenes.as_ref().unwrap();
+                assert!(state.dirty(cx));
+                assert_eq!(state.draft.as_ref().unwrap().key, key);
                 self.handle(S(A::Style(0)), w, cx);
                 self.handle(S(A::Save), w, cx);
                 assert_eq!(self.scene_for(0).overlay, "Live scene overlay");

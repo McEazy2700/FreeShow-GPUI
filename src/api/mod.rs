@@ -155,7 +155,7 @@ impl Desk {
         true
     }
 
-    fn api_request(
+    pub(crate) fn api_request(
         &mut self,
         data: &V,
         w: &mut Window,
@@ -166,7 +166,13 @@ impl Desk {
         }
         let action = command::text(data, "action")?;
         if action.starts_with("get_") {
-            let mut envelope = json!({"action":action,"data":self.query_api(action,data)?});
+            let result = if action == "get_scenes" {
+                self.open_scenes(w, cx);
+                self.api_scene_list()?
+            } else {
+                self.query_api(action, data)?
+            };
+            let mut envelope = json!({"action":action,"data":result});
             // Never mirror arbitrary request fields, especially credentials.
             for field in ["id", "showId", "slideId", "layoutId", "name"] {
                 if let Some(v) = data[field].as_str().filter(|s| s.len() <= 256) {

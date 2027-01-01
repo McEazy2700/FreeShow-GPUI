@@ -65,7 +65,17 @@ fn imported_style(v: &V, layers: &mut Layers) -> Result<Style> {
 }
 impl Draft {
     pub fn compile(&self, book: &Book) -> Result<Take> {
-        let c = &self.scene.content;
+        self.scene.compile_with(&self.key, book, &self.cards)
+    }
+}
+impl Scene {
+    pub(super) fn compile_with(
+        &self,
+        key: &str,
+        book: &Book,
+        cards: &BTreeMap<String, Card>,
+    ) -> Result<Take> {
+        let c = &self.content;
         let mut layers = Layers::default();
         if !c.media.is_null() {
             ensure!(
@@ -96,15 +106,15 @@ impl Draft {
             .iter()
             .filter(|k| !c.hidden_overlays.contains(k))
             .map(|key| {
-                self.cards
+                cards
                     .get(key)
                     .cloned()
                     .with_context(|| format!("Missing overlay • {key}"))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(Take {
-            key: self.key.clone(),
-            name: self.scene.label().into(),
+            key: key.to_owned(),
+            name: self.label().into(),
             layers,
             style,
             stack: Stack::scene(&cards, Instant::now())?,
