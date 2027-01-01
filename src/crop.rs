@@ -140,18 +140,7 @@ fn croppable(path: &std::path::Path) -> bool {
 
 pub(crate) fn edit(show: &mut Show, cue: &Cue, action: Action) -> Result<()> {
     use Action::*;
-    let layout = &show.data["layouts"][show.layout()];
-    let entry = &layout["slides"][cue.index];
-    let parent = &show.data["slides"][crate::string(&entry["id"])];
-    ensure!(
-        show.data["locked"] != true
-            && layout["locked"] != true
-            && entry["locked"] != true
-            && parent["locked"] != true
-            && show.options(cue)["locked"] != true
-            && show.data["slides"][&cue.id]["locked"] != true,
-        "This slide, group or layout is locked"
-    );
+    show.ensure_slide_editable(cue)?;
     let items = &mut show.data["slides"][&cue.id]["items"];
     let index = match action {
         Add(path) => {

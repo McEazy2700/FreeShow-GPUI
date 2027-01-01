@@ -9,6 +9,30 @@ use std::{
     thread::JoinHandle,
 };
 
+/// Keep the Windows multithreaded apartment available between short-lived
+/// media sessions. Otherwise closing the recorder can unload WinRT services
+/// immediately before the next playback worker starts using them.
+#[cfg(windows)]
+pub struct MediaRuntime(windows::Win32::System::Com::CO_MTA_USAGE_COOKIE);
+
+#[cfg(windows)]
+impl MediaRuntime {
+    pub fn new() -> Result<Self> {
+        // Does not change the apartment chosen by the GPUI window thread.
+        Ok(Self(unsafe {
+            windows::Win32::System::Com::CoIncrementMTAUsage()?
+        }))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for MediaRuntime {
+    fn drop(&mut self) {
+        // Each guard owns exactly one successful increment.
+        let _ = unsafe { windows::Win32::System::Com::CoDecrementMTAUsage(self.0) };
+    }
+}
+
 #[cfg(any(windows, test))]
 mod abi;
 #[cfg(windows)]

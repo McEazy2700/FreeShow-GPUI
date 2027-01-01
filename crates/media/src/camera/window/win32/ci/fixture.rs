@@ -184,7 +184,7 @@ fn overlap(source: HWND, cover: HWND) -> Result<()> {
 pub(super) fn run() -> Result<()> {
     // Model the desktop host. Keep COM alive between closing the recording
     // worker and creating the player on a fresh thread.
-    let _apartment = super::Apartment::new()?;
+    let _runtime = crate::broadcast::MediaRuntime::new()?;
     let class = w!("FreeShowSyntheticWgcV1");
     let title = HSTRING::from(super::name(std::process::id()));
     let show = SWP_NOACTIVATE | SWP_SHOWWINDOW;
@@ -248,7 +248,7 @@ pub(super) fn run() -> Result<()> {
         DwmFlush()?;
     }
     announce(&format!("READY {}", source.0 as usize))?;
-    let deadline = Instant::now() + Duration::from_secs(45);
+    let deadline = Instant::now() + Duration::from_secs(100);
     let mut covered = false;
     let mut closed = false;
     while Instant::now() < deadline {
@@ -289,9 +289,12 @@ pub(super) fn run() -> Result<()> {
                     announce("COVERED")?;
                 }
                 "RECORD" if covered && !closed => {
-                    if let Err(e) = record(source, cover) {
-                        announce(&format!("ERROR {e:#}"))?;
-                        return Err(e);
+                    // Include repeated teardown and re-creation of workers.
+                    for _ in 0..3 {
+                        if let Err(e) = record(source, cover) {
+                            announce(&format!("ERROR {e:#}"))?;
+                            return Err(e);
+                        }
                     }
                     announce("RECORDED")?;
                 }

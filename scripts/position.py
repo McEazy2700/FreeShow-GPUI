@@ -32,7 +32,7 @@ def run(binary,folder):
     Image.new("RGB",(240,240),(5,15,250)).save(art)
     panel=item("A",size=100,box=(160,160,400,400))
     panel["style"]+=";background-color:#00ff00;"
-    tile=dict(type="media",src=str(art),style="left:800px;top:160px;width:400px;height:400px;")
+    tile=dict(type="media",src=str(art),style="left:800px;top:240px;width:400px;height:400px;")
     show=folder/"Selection.show"
     show.write_text(json.dumps(["test",dict(name="Selection",settings={"activeLayout":"plan"},
         slides={"one":{"group":"Test","items":[panel,tile]}},layouts={"plan":{"name":"Main","slides":[{"id":"one"}]}})]))
@@ -68,11 +68,19 @@ def run(binary,folder):
             c,d=marks(grab(desk,"position-resized"))
             print("Resized",c,d,flush=True)
             assert abs(c[0]-a[0])<4 and abs(c[2]-a[2]-20)<5 and abs(d[2]-b[2]-52)<5
+            # Align tops within the selection. Only the right-hand picture moves.
+            assert d[1]-c[1]>15
+            drag(desk,(1043,645),(1043,645))
+            time.sleep(1.1)
+            aligned=marks(grab(desk,"position-aligned"))
+            print("Aligned",aligned,flush=True)
+            assert aligned[0]==c
+            assert abs(aligned[1][1]-c[1])<3 and aligned[1][0]==d[0]
             drag(desk,(939,700),(939,700))
             time.sleep(.6)
             applied=marks(grab(desk,"position-applied"))
             print("Applied",applied,flush=True)
-            assert applied==(c,d)
+            assert applied==aligned
             send("Control_L+z")
             time.sleep(.6)
             assert marks(grab(desk,"position-undo"))==(green,blue)

@@ -138,7 +138,7 @@ impl Fixture {
     fn expect(&mut self, message: &str) -> Result<()> {
         let deadline = Instant::now()
             + if message == "RECORDED" {
-                Duration::from_secs(25)
+                Duration::from_secs(70)
             } else {
                 WAIT
             };

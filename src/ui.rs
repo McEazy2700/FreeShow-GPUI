@@ -584,6 +584,7 @@ impl Desk {
                     .child(format!("{w:.0} × {h:.0}"))
                     .child("Drag to move. Resize with the pink handle.")
                     .child("Ctrl-click items to change the selection. Shift snaps to the grid. Alt keeps proportions.")
+                    .child(self.align_controls(cx))
                     .child(button(cx,"","Text controls",Position("text")))
                     .when(e.position.changed(),|v|v.child(button(cx,"undo","Reset positions",Position("reset"))))
                     .when(n==1,|v|v.child(self.image_crops(cx))));

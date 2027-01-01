@@ -189,7 +189,11 @@ impl Desk {
         let primary = c
             .layers
             .iter()
-            .find(|l| l.item == self.editor.style.item && items[l.item]["locked"] != true)
+            .find(|l| {
+                l.item == self.editor.style.item
+                    && items[l.item]["locked"] != true
+                    && items[l.item]["readOnly"] != true
+            })
             .map(|l| l.item);
         if toggle {
             self.editor.position.toggle(primary, id);
@@ -244,7 +248,10 @@ impl Desk {
                 }
                 let rects = d.editor.group_rects();
                 let items = &d.show().data["slides"][&d.editor.cue.id]["items"];
-                if rects.iter().any(|(i, _)| items[*i]["locked"] == true) {
+                if rects
+                    .iter()
+                    .any(|(i, _)| items[*i]["locked"] == true || items[*i]["readOnly"] == true)
+                {
                     d.status = "This item is locked".into();
                     return;
                 }
@@ -340,10 +347,117 @@ impl Desk {
         )
     }
 }
+// Coordinates are in the slide's design space. Multiple items align to the
+// edges of their selection. A single item aligns to the slide itself.
+fn arrange(rects: &mut [(usize, Rect)], op: &str) -> anyhow::Result<()> {
+    let Some(bounds) = enclosing(rects.iter().map(|(_, r)| *r)) else {
+        anyhow::bail!("Select an item")
+    };
+    let target = if rects.len() == 1 {
+        [0., 0., W, H]
+    } else {
+        bounds
+    };
+    let axis = match op {
+        "left" | "right" | "center-x" | "gap-x" => 0,
+        "top" | "bottom" | "center-y" | "gap-y" => 1,
+        _ => anyhow::bail!("Unknown position command"),
+    };
+    let extent = axis + 2;
+    if matches!(op, "gap-x" | "gap-y") {
+        anyhow::ensure!(rects.len() >= 3, "Select three or more items");
+        rects.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]));
+        let occupied = rects.iter().map(|(_, r)| r[extent]).sum::<f32>();
+        anyhow::ensure!(
+            occupied <= target[extent],
+            "Make more space between the outer edges first"
+        );
+        let gap = (target[extent] - occupied) / (rects.len() - 1) as f32;
+        let mut pos = target[axis];
+        for (_, r) in rects {
+            r[axis] = pos;
+            pos += gap + r[extent];
+        }
+    } else {
+        let fraction = match op {
+            "left" | "top" => 0.,
+            "center-x" | "center-y" => 0.5,
+            _ => 1.,
+        };
+        for (_, r) in rects {
+            r[axis] = target[axis] + (target[extent] - r[extent]) * fraction;
+        }
+    }
+    Ok(())
+}
+impl Editor {
+    pub(super) fn align_items(&mut self, op: &str) -> anyhow::Result<()> {
+        let mut rects = self.group_rects();
+        arrange(&mut rects, op)?;
+        self.position.moved.extend(rects);
+        Ok(())
+    }
+}
+impl Desk {
+    pub(super) fn align_controls(&self, cx: &Context<Self>) -> Div {
+        let cmd = |label: &'static str, op: &'static str| {
+            crate::ui::button(cx, "", label, Cmd::Position(op)).px_1()
+        };
+        crate::col()
+            .gap_1()
+            .flex_none()
+            .child(if self.editor.position.ids.len() > 1 {
+                "Align to selection"
+            } else {
+                "Align to slide"
+            })
+            .child(
+                crate::row()
+                    .flex_wrap()
+                    .child(cmd("Left", "left"))
+                    .child(cmd("Center", "center-x"))
+                    .child(cmd("Right", "right")),
+            )
+            .child(
+                crate::row()
+                    .flex_wrap()
+                    .child(cmd("Top", "top"))
+                    .child(cmd("Middle", "center-y"))
+                    .child(cmd("Bottom", "bottom")),
+            )
+            .when(self.editor.position.ids.len() >= 3, |v| {
+                v.child("Equal spacing").child(
+                    crate::row()
+                        .flex_wrap()
+                        .child(cmd("Horizontal", "gap-x"))
+                        .child(cmd("Vertical", "gap-y")),
+                )
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Drag, Group, Layer, enclosing, mapped};
     use crate::json;
+    #[test]
+    fn snap_to_slide_and_distribute_different_widths() {
+        let mut line = [
+            (2, [700., 420., 100., 50.]),
+            (0, [0., 200., 200., 100.]),
+            (1, [330., 100., 50., 80.]),
+        ];
+        super::arrange(&mut line, "gap-x").unwrap();
+        assert_eq!(line[0].0, 0);
+        assert_eq!(line[1].1[0], 425.);
+        assert_eq!(line[2].1[0], 700.);
+        super::arrange(&mut line, "bottom").unwrap();
+        assert_eq!(line[0].1[1], 370.);
+        assert_eq!(line[1].1[1], 390.);
+        super::arrange(&mut line[0..1], "center-x").unwrap();
+        assert_eq!(line[0].1[0], 860.);
+        assert!(super::arrange(&mut line[0..1], "gap-y").is_err());
+    }
     #[test]
     fn grouped_items_move_and_resize_proportionally() {
         let a = [60., 150., 400., 320.];

@@ -272,6 +272,21 @@ impl Show {
             slide
         }
     }
+    pub(crate) fn ensure_slide_editable(&self, cue: &Cue) -> Result<()> {
+        let layout = &self.data["layouts"][self.layout()];
+        let entry = &layout["slides"][cue.index];
+        let parent = &self.data["slides"][crate::string(&entry["id"])];
+        ensure!(
+            self.data["locked"] != true
+                && layout["locked"] != true
+                && entry["locked"] != true
+                && parent["locked"] != true
+                && self.options(cue)["locked"] != true
+                && self.data["slides"][&cue.id]["locked"] != true,
+            "This slide, group or layout is locked"
+        );
+        Ok(())
+    }
     pub fn transitions(&self, c: &Cue) -> [crate::transition::Transition; 2] {
         use crate::transition::Transition;
         let options = self.options(c);

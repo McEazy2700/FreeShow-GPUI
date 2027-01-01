@@ -189,7 +189,11 @@ fn main() {
 
 fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut App) + 'static) {
     performance::frames::startup();
-    Application::new().with_assets(Assets).run(move |cx| {
+    let application = Application::new().with_assets(Assets);
+    #[cfg(windows)]
+    let _runtime = freeshow_media::broadcast::MediaRuntime::new()
+        .expect("Initialize Windows media services");
+    application.run(move |cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
         let bounds = Bounds::centered(None, size(px(1260.), px(760.)), cx);
@@ -542,6 +546,9 @@ impl Editor {
             .parse::<u64>()
             .map_err(|_| anyhow::anyhow!("Use whole seconds"))?;
         ensure!(seconds <= 86400, "Maximum 86400 seconds");
+        if self.position.changed() {
+            s.ensure_slide_editable(c)?;
+        }
         if self.position.changed() && !self.item_changed(cx) && self.inline.is_none() {
             // A media-only slide can have no editable text. Keep unrelated items untouched.
             let parent = string(&s.order()[c.index]["id"]).to_owned();
@@ -1793,6 +1800,7 @@ impl Desk {
             }
             Position("reset") => self.editor.position_reset(),
             Position("text") => self.editor.position.clear_selection(),
+            Position(op) if self.editor.position.active() => self.editor.align_items(op)?,
             Position(region) => {
                 self.editor.position_preset(match region {
                     "Top" => [50., 50., 1820., 270.],

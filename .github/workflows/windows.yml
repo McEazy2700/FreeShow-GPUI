@@ -174,7 +174,7 @@ jobs:
       - name: Check Windows capture against a covered synthetic window
         timeout-minutes: 15
         env:
-          FREESHOW_WGC_ALLOW_UNSUPPORTED: 1
+          FREESHOW_WGC_ALLOW_UNSUPPORTED: ${{ startsWith(github.ref, 'refs/tags/') && '0' || '1' }}
         shell: pwsh
         run: |
           cargo test --locked --release -p freeshow-media --lib camera::window::win32::ci::synthetic_window -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath capture.log
@@ -189,7 +189,7 @@ jobs:
           $result = $evidence[0].Matches[0].Groups[1].Value
           if ($result -eq 'PASS') {
             if (!(Select-String -Path capture.log -Pattern 'FREESHOW_CAPTURE_MP4=PASS')) { throw 'No verified recording of the covered window' }
-            Write-Host "::notice::Application capture verified with occlusion, MP4 recording, decoded pixel checks and source loss"
+            Write-Host "::notice::Application capture verified with occlusion, three MP4 recordings, decoded pixel checks and source loss"
             "Application capture verified with occlusion and source loss." >> $env:GITHUB_STEP_SUMMARY
           } else {
             Write-Host "::warning::Application capture unverified. $result"
