@@ -17,7 +17,7 @@ def check(root):
     local = Path(__file__).resolve().parents[1] / "src/api"
     doc = (local / "README.md").read_text(encoding="utf8")
     names = set(re.findall(r"`([a-z0-9_]+)`", doc))
-    files = [local / f for f in ("mod.rs", "command.rs", "snapshot.rs", "projects.rs")]
+    files = [local / f for f in ("mod.rs", "command.rs", "snapshot.rs", "projects.rs", "archive.rs")]
     handlers = set()
     for path in files:
         handlers.update(re.findall(r'"([a-z0-9_]+)"', path.read_text(encoding="utf8")))
