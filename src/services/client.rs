@@ -60,7 +60,20 @@ impl Auth {
                 .body(Empty::new())?,
         )
     }
-    pub fn load(self, query: Query, cancel: &AtomicBool) -> Result<Sheet> {
+    fn detail(&self, query: &Query) -> Result<Request<Empty<Bytes>>> {
+        let Query::Items(service, plan) = query else {
+            bail!("Expected a selected plan")
+        };
+        let mut request = self.request(query, 0)?;
+        *request.uri_mut() = format!(
+            "{ORIGIN}/service_types/{}/plans/{}",
+            number(&service.id)?,
+            number(&plan.id)?
+        )
+        .parse()?;
+        Ok(request)
+    }
+    pub fn load(self, mut query: Query, cancel: &AtomicBool) -> Result<Sheet> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -80,9 +93,17 @@ impl Auth {
                     .build::<_, Empty<Bytes>>(tls);
                 let mut rows = Vec::new();
                 let mut left = 8 * 1024 * 1024usize;
-                for _ in 0..10 {
+                // Read the current title and date as well as the item order.
+                // Both operations share the timeout and total byte budget.
+                let details = matches!(query, Query::Items(..));
+                for page in 0..(10 + usize::from(details)) {
                     ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
-                    let request = self.request(&query, rows.len())?;
+                    let detail = details && page == 0;
+                    let request = if detail {
+                        self.detail(&query)?
+                    } else {
+                        self.request(&query, rows.len())?
+                    };
                     let reply = client.request(request).await.map_err(|_| {
                         anyhow::anyhow!(
                             "Could not connect to Planning Center. Check network and certificates."
@@ -110,6 +131,10 @@ impl Auth {
                             data.extend_from_slice(&chunk);
                         }
                     }
+                    if detail {
+                        update_plan(&mut query, &data)?;
+                        continue;
+                    }
                     if !append(&mut rows, &data)? {
                         return query.parse(rows);
                     }
@@ -128,6 +153,28 @@ impl Auth {
             }
         })
     }
+}
+fn update_plan(query: &mut Query, data: &[u8]) -> Result<()> {
+    let Query::Items(service, plan) = query else {
+        bail!("Select a plan first")
+    };
+    let mut doc: V = serde_json::from_slice(data).context("Invalid plan details")?;
+    let row = doc
+        .get_mut("data")
+        .map(V::take)
+        .context("Missing plan details")?;
+    ensure!(
+        row["id"] == plan.id
+            && row["relationships"]["service_type"]["data"]
+                .get("id")
+                .is_none_or(|id| id == &service.id),
+        "The service or plan changed"
+    );
+    let Sheet::List(_, mut choices) = Query::Plans(service.clone()).parse(vec![row])? else {
+        bail!("Invalid plan details")
+    };
+    *plan = choices.pop().context("Missing plan details")?;
+    Ok(())
 }
 fn append(rows: &mut Vec<V>, data: &[u8]) -> Result<bool> {
     let mut v: V = serde_json::from_slice(data).context("Invalid plan response")?;
@@ -179,6 +226,35 @@ mod tests {
         s.id = "../folder".into();
         assert!(a.request(&Query::Plans(s), 0).is_err());
     }
+    #[test]
+    fn plan_details_update_title_and_date_only_for_the_selected_service() {
+        let auth = Auth(
+            Zeroizing::new("test".into()),
+            Zeroizing::new("fixture".into()),
+        );
+        let choice = |id: &str| Choice {
+            id: id.into(),
+            name: String::new(),
+            date: String::new(),
+        };
+        let mut query = Query::Items(choice("4"), choice("73"));
+        let request = auth.detail(&query).unwrap();
+        assert_eq!(
+            request.uri().to_string(),
+            format!("{ORIGIN}/service_types/4/plans/73")
+        );
+        assert!(request.headers()[AUTHORIZATION].is_sensitive());
+        let reply = |service: &str, plan: &str| {
+            serde_json::to_vec(&serde_json::json!({"data":{"id":plan,"type":"Plan","relationships":{"service_type":{"data":{"id":service}}},"attributes":{"title":"Moved","sort_date":"2027-05-04T18:00:00Z"}}})).unwrap()
+        };
+        assert!(update_plan(&mut query, &reply("5", "73")).is_err());
+        assert!(update_plan(&mut query, &reply("4", "74")).is_err());
+        update_plan(&mut query, &reply("4", "73")).unwrap();
+        let Query::Items(_, p) = query else { panic!() };
+        assert_eq!(p.name, "Moved");
+        assert_eq!(p.date, "2027-05-04");
+    }
+
     #[test]
     fn does_not_trust_paging_links_or_return_partial_plans() {
         let mut rows = vec![];
