@@ -365,6 +365,7 @@ impl Book {
                     let token = id();
                     save(&stage.path().join(format!("{token}.show")), &s.export()?)?;
                     let mut entry = Entry::from_show(&s, token);
+                    super::tags::extend_search(&s, &refs["globalTags"], &mut entry.search);
                     if !entry.category.is_empty() {
                         let cat = categories
                             .entry(entry.category.clone())
@@ -513,6 +514,12 @@ impl Book {
         let bytes = s.export()?;
         ensure!(bytes.len() as u64 <= MAX_FILE, "Show exceeds 32 MiB");
         let mut entry = Entry::from_show(&s, token.clone());
+        if s.data["quickAccess"]["tags"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty())
+        {
+            super::tags::extend_search(&s, &self.references()?["globalTags"], &mut entry.search);
+        }
         let lock = self.lock_current()?;
         save(&self.dir.join(format!("{token}.show")), &bytes)?;
         let i = if let Some(i) = index {

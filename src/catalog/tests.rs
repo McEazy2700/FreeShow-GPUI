@@ -69,6 +69,8 @@ fn migration_indexes_real_freeshow_metadata_and_keeps_originals_untouched() {
         ..Default::default()
     };
     assert_eq!(filter.results(&b), [0]);
+    filter.query = "FRANÇOIS #HOSTS start".into();
+    assert_eq!(filter.results(&b), [0]);
     filter.history = true;
     assert_eq!(filter.results(&b), [0, 1]);
     filter.category = Some("song".into());
@@ -81,6 +83,7 @@ fn migration_indexes_real_freeshow_metadata_and_keeps_originals_untouched() {
     assert_eq!(fs::read(source.join("Shows/A.show")).unwrap(), original);
     let reopened = Book::read(&Book::list(&root).unwrap()[0].0).unwrap();
     assert_eq!(reopened.load(0).unwrap().name(), "New title");
+    assert!(reopened.entries[0].search.contains("#hosts"));
     assert!(reopened.references().unwrap()["privateSettings"].is_null());
     let filter = Filter {
         service: true,

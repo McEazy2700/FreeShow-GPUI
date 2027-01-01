@@ -10,6 +10,7 @@ pub(crate) mod importers;
 pub(crate) mod migration;
 mod panel;
 mod store;
+pub(crate) mod tags;
 #[cfg(test)]
 mod tests;
 use crate::{Cmd, Context, Desk, Field, Window, field, home, value};
@@ -102,6 +103,7 @@ impl Filter {
 }
 #[derive(Default)]
 pub(crate) struct Catalog {
+    tags: tags::State,
     migration: migration::Wizard,
     zip_review: Option<Arc<Book>>,
     initialized: bool,

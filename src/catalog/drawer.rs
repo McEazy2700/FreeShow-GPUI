@@ -15,6 +15,7 @@ pub(crate) use view::Dragging;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
+    Tags(super::tags::Action),
     Library,
     Current,
     Copy,
@@ -47,6 +48,11 @@ impl Source {
                 let s = p.shows.get(i)?;
                 let mut entry = Entry::from_show(s, String::new());
                 if let Some(data) = p.interchange_data.as_deref() {
+                    super::tags::extend_search(
+                        s,
+                        &data["manifest"]["tags"]["show"],
+                        &mut entry.search,
+                    );
                     let category = &data["manifest"]["categories"][&entry.category];
                     entry.archived = category["isArchive"] == true;
                     entry.locked |= data["entries"][&s.key]["entry"]["locked"] == true;
@@ -466,6 +472,7 @@ impl Desk {
         use Action::*;
         ensure!(self.page == "Show", "Return to Show first");
         match action {
+            Tags(a) => self.tag_action(a, w, cx)?,
             Current => {
                 self.pool.reset();
                 self.find(w, cx);
