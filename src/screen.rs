@@ -699,6 +699,15 @@ fn items_with_media(
             } else {
                 hide_text
             };
+            if !hidden && let Some(turn) = layer.rotation {
+                if let Some(turned) =
+                    turn.draw(layer, original, scale, opacity, pose.rotation, fonts)
+                {
+                    view = view.child(turned);
+                    continue;
+                }
+                view = crate::rotation::retry(view);
+            }
             if !hidden && let Some(panel) = &layer.panel {
                 view = panel.behind(view, [x, y, width, height], scale, opacity);
             }
