@@ -147,6 +147,9 @@ impl Fixture {
                 .messages
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .with_context(|| {
+                    // Windows closes inherited handles just before process
+                    // termination is signaled. Give try_wait time to see it.
+                    thread::sleep(Duration::from_millis(300));
                     format!(
                         "Waiting for {message}, fixture status {:?}",
                         self.process.try_wait()

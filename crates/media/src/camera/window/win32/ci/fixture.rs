@@ -182,6 +182,9 @@ fn overlap(source: HWND, cover: HWND) -> Result<()> {
 }
 
 pub(super) fn run() -> Result<()> {
+    // Model the desktop host. Keep COM alive between closing the recording
+    // worker and creating the player on a fresh thread.
+    let _apartment = super::Apartment::new()?;
     let class = w!("FreeShowSyntheticWgcV1");
     let title = HSTRING::from(super::name(std::process::id()));
     let show = SWP_NOACTIVATE | SWP_SHOWWINDOW;
@@ -353,6 +356,7 @@ fn record(source: HWND, cover: HWND) -> Result<()> {
                     frame.width == WIDTH as u32 && frame.height == HEIGHT as u32,
                     "MP4 did not retain the source dimensions"
                 );
+                announce("STEP verified decoded pixels")?;
                 return Ok(());
             }
         } else if let Some(done) = recording.finished() {
@@ -367,6 +371,7 @@ fn record(source: HWND, cover: HWND) -> Result<()> {
             );
             announce("STEP opening MP4 for pixel verification")?;
             playback = Some(Player::open(&saved.path, true)?);
+            announce("STEP waiting for decoded pixels")?;
         } else if !recording.stopping() {
             ensure!(!path.exists(), "Partial MP4 appeared before Stop");
             if recording.status().sent >= 15 {
