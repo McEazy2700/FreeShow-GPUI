@@ -238,9 +238,44 @@ fn matches(raw: &str, digest: &[u8; 32]) -> bool {
     let candidate: [u8; 32] = Sha256::digest(token.trim()).into();
     &candidate == digest
 }
+// In the upstream editing protocol "key" is an operation or property name.
+// It must never double as authentication or carry a password into the desk.
+fn property(data: &V) -> bool {
+    matches!(
+        data["action"].as_str(),
+        Some("change_variable" | "edit_timer")
+    )
+}
+
+fn public_field(data: &V) -> bool {
+    match data["key"].as_str() {
+        Some(name) if data["action"] == "change_variable" => matches!(
+            name,
+            "value" | "number" | "text" | "enabled" | "increment" | "decrement" | "reset"
+        ),
+        Some(name) if data["action"] == "edit_timer" => matches!(
+            name,
+            "name"
+                | "start"
+                | "end"
+                | "showHours"
+                | "overflow"
+                | "warn"
+                | "warnOffset"
+                | "warnFlash"
+                | "viewType"
+                | "time"
+                | "event"
+                | "warnColor"
+                | "overflowColor"
+        ),
+        _ => false,
+    }
+}
 fn auth(data: &V, digest: &[u8; 32]) -> bool {
     AUTH_FIELDS
         .iter()
+        .filter(|&&k| k != "key" || !property(data))
         .any(|k| data[*k].as_str().is_some_and(|s| matches(s, digest)))
 }
 
@@ -351,8 +386,15 @@ fn request(
     chat_waiter: Option<Waiter>,
 ) -> Result<Option<V>> {
     ensure!(!shared.stopped.load(Ordering::Acquire), "Session ended");
+    let keep = property(&data) && data.get("key").is_some();
+    if keep && !public_field(&data) {
+        return Ok(Some(json!({"status":400,"error":"Unknown property"})));
+    }
     if let Some(obj) = data.as_object_mut() {
         for key in AUTH_FIELDS {
+            if keep && key == "key" {
+                continue;
+            }
             obj.remove(key);
         }
         obj.remove("returnId");

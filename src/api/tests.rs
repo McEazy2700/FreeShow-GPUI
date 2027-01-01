@@ -265,13 +265,20 @@ impl Desk {
         assert!(self.api.server.is_none());
         let original = self.screen.clone();
         let old = self.selection.cue;
+        let edit =
+            |value: i64| json!({"action":"edit_timer","id":"default","key":"start","value":value});
         let lock = |value: bool| json!({"action":"lock_output","value":value});
         self.handle(Cmd::Page("API"), w, cx);
         self.api_request(&lock(true), w, cx).unwrap();
         assert!(self.locked);
         for cmd in [
+            edit(120),
             json!({"action":"timer_seek_add","seconds":5}),
             json!({"action":"random_slide"}),
+            json!({"action":"start_timeline"}),
+            json!({"action":"mark_active_as_played"}),
+            json!({"action":"unmark_all_as_played"}),
+            json!({"action":"change_draw_zoom","size":250}),
             json!({"action":"playlist_next"}),
             json!({"action":"mute","value":true}),
         ] {
@@ -282,6 +289,27 @@ impl Desk {
                 .is_err()
         );
         self.api_request(&lock(false), w, cx).unwrap();
+        let timer = |desk: &Desk| {
+            desk.planner
+                .api_timers()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == "default")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(timer(self)["start"], 300);
+        assert!(self.api_request(&edit(0), w, cx).is_err());
+        self.api_request(&edit(120), w, cx).unwrap();
+        assert_eq!(timer(self)["canEdit"], true);
+        assert_eq!(timer(self)["start"], 120);
+        self.handle(Cmd::Page("Timers"), w, cx);
+        for (redo, value) in [(false, 300), (true, 120), (false, 300)] {
+            self.handle(Cmd::Undo(redo), w, cx);
+            assert_eq!(timer(self)["start"], value);
+        }
+        self.handle(Cmd::Page("API"), w, cx);
         self.handle(Cmd::Lock, w, cx);
         assert!(self.api_request(&lock(false), w, cx).is_err());
         self.handle(Cmd::Lock, w, cx);
@@ -290,6 +318,28 @@ impl Desk {
             self.api_request(&json!({"action":"clear_all"}), w, cx)
                 .is_err()
         );
+        let zoom = json!({"action":"change_draw_zoom","size":200,"x":25,"y":80});
+        assert!(self.api_request(&zoom, w, cx).is_err());
+        assert!(
+            self.api_request(&json!({"action":"mark_active_as_played"}), w, cx)
+                .is_err()
+        );
+        self.handle(Cmd::Page("Show"), w, cx);
+        self.api_request(&zoom, w, cx).unwrap();
+        assert_eq!(self.page, "Draw");
+        assert_eq!(
+            self.screen.spot.as_ref().and_then(|s| s.zoom(1920.)),
+            Some((3840., -480., -864.))
+        );
+        self.api_request(&json!({"action":"change_draw_zoom","size":100}), w, cx)
+            .unwrap();
+        assert!(self.screen.spot.is_none());
+        self.drawing_action(
+            crate::drawing::Action::Select(crate::drawing::Tool::Pen),
+            w,
+            cx,
+        )
+        .unwrap();
         self.handle(Cmd::Page("Show"), w, cx);
         self.api_request(&json!({"action":"index_select_slide","index":2}), w, cx)
             .unwrap();
@@ -680,4 +730,91 @@ fn dynamic_feedback_is_bounded_and_never_reinterprets_inserted_text() {
     assert_eq!(dynamic("plain", lookup).unwrap(), "plain");
     assert!(dynamic(&"{index}".repeat(17), lookup).is_err());
     assert!(dynamic("{big}", |_| json!("x".repeat(8193))).is_err());
+}
+
+#[test]
+fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
+    let server = Server::with_rest(0, PASSWORD).unwrap();
+    let port = server.rest_port.unwrap();
+    let credentials = format!("Authorization: Bearer {PASSWORD}\r\n");
+    for action in [
+        "change_variable",
+        "edit_timer",
+        "mark_active_as_played",
+        "unmark_all_as_played",
+    ] {
+        response(
+            http(port, "GET", &format!("/?action={action}"), &credentials, ""),
+            405,
+        );
+    }
+    let post = |key: &str, auth: &str| {
+        let body = json!({"action":"edit_timer","key":key,"value":120,"id":"intro"}).to_string();
+        http(
+            port,
+            "POST",
+            "/",
+            &format!(
+                "{auth}Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            ),
+            &body,
+        )
+    };
+    response(post(PASSWORD, ""), 401);
+    response(post(PASSWORD, &credentials), 400);
+    assert!(server.rx.try_recv().is_err());
+    let socket = post("start", &credentials);
+    let call = server.rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        call.data,
+        json!({"action":"edit_timer","key":"start","value":120,"id":"intro"})
+    );
+    call.reply.send(None).unwrap();
+    response(socket, 204);
+}
+
+#[test]
+fn transport_settings_reject_invalid_targets_before_dispatch() {
+    let p = sample();
+    let parse_command = |v: V| parse(&v, &p, 0);
+    for args in [
+        json!({"action":"mark_active_as_played","value":2}),
+        json!({"action":"change_draw_zoom","size":99}),
+        json!({"action":"change_draw_zoom","size":401}),
+        json!({"action":"change_draw_zoom","x":-1}),
+        json!({"action":"change_draw_zoom","y":101}),
+        json!({"action":"change_draw_zoom","size":"150"}),
+        json!({"action":"set_timeline_time","seconds":-1}),
+        json!({"action":"set_timeline_time","seconds":86401}),
+        json!({"action":"start_timeline","path":"no"}),
+    ] {
+        assert!(parse_command(args.clone()).is_err(), "{args}");
+    }
+    assert_eq!(
+        parse_command(json!({"action":"change_draw_zoom","size":200})).unwrap(),
+        Command::DrawZoom(200., 50., 50.)
+    );
+    assert_eq!(
+        parse_command(json!({"action":"mark_active_as_played"})).unwrap(),
+        Command::Played(None)
+    );
+    assert_eq!(
+        parse_command(json!({"action":"set_timeline_time","seconds":1.234})).unwrap(),
+        Command::Timeline(crate::timeline::Transport::Seek(1234))
+    );
+}
+
+#[test]
+fn project_queries_return_played_status_without_private_row_fields() {
+    let mut p = sample();
+    p.interchange_data = Some(Arc::new(json!({
+        "entries":{(p.shows[1].key.clone()):{"entry":{"played":true,"notes":"private row notes"}}}
+    })));
+    let one = library("get_project", &json!({}), &p, 0).unwrap();
+    let all = library("get_projects", &json!({}), &p, 0).unwrap();
+    assert_eq!(one, all["active"]);
+    assert_eq!(one["shows"][0]["played"], false);
+    assert_eq!(one["shows"][1]["played"], true);
+    assert!(!one.to_string().contains("private row notes"));
 }

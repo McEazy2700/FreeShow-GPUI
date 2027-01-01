@@ -38,7 +38,7 @@ pub(super) fn library(action: &str, data: &V, p: &Project, selected: usize) -> R
         let shows = p
             .shows
             .iter()
-            .map(|s| json!({"id":label(&s.key),"name":label(s.name()),"type":"show"}))
+            .map(|s| json!({"id":label(&s.key),"name":label(s.name()),"type":"show","played":crate::context_menu::played(p,s)}))
             .collect::<Vec<_>>();
         let project = json!({"name":label(&p.name),"shows":shows});
         return Ok(if action == "get_project" {

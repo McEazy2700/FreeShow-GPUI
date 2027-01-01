@@ -308,23 +308,38 @@ impl Plan {
     pub fn seek(&mut self, now: u64) -> Vec<usize> {
         self.cursor = self.events.partition_point(|e| e.time < now);
         let mut active = [None; 3];
-        for (n, e) in self.events[..self.cursor].iter().enumerate() {
-            let slot = match e.op {
-                Operation::Slide(..) => 0,
-                Operation::Audio(_) => 1,
-                Operation::Video(_) => 2,
-                Operation::Command(ref name, _) => {
-                    match name.as_str() {
-                        "clear_all" => active = [None; 3],
-                        "clear_slide" => active[0] = None,
-                        "clear_audio" => active[1] = None,
-                        "clear_background" => active[2] = None,
-                        _ => {}
-                    }
-                    continue;
-                }
+        // The latest event on each track supersedes all earlier ones. Stop
+        // at a global clear, or once all three tracks are accounted for.
+        // Include boundary events to block stale media, but leave dispatch
+        // of the actual event (and any linked actions) to due().
+        let mut seen = [false; 3];
+        let end = self.events.partition_point(|e| e.time <= now);
+        for (n, e) in self.events[..end].iter().enumerate().rev() {
+            let (slot, clear) = match &e.op {
+                Operation::Slide(..) => (0, false),
+                Operation::Audio(_) => (1, false),
+                Operation::Video(_) => (2, false),
+                Operation::Command(name, _) => match name.as_str() {
+                    "clear_all" => break,
+                    "clear_slide" => (0, true),
+                    "clear_audio" => (1, true),
+                    "clear_background" => (2, true),
+                    _ => continue,
+                },
             };
-            active[slot] = (slot == 0 || e.duration == 0 || e.time + e.duration > now).then_some(n);
+            if seen[slot] {
+                continue;
+            }
+            seen[slot] = true;
+            if !clear
+                && n < self.cursor
+                && (slot == 0 || e.duration == 0 || e.time + e.duration > now)
+            {
+                active[slot] = Some(n);
+            }
+            if seen == [true; 3] {
+                break;
+            }
         }
         active.into_iter().flatten().collect()
     }

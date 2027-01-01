@@ -1,6 +1,7 @@
 //! Optional, session-scoped FreeShow API. Only the local operator can enable
 //! the listener. A request comes from one live connection, never a document.
 use super::*;
+mod change_variable;
 mod chat;
 mod command;
 mod panel;

@@ -68,6 +68,12 @@ fn parse_query(query: &str) -> Checked<V> {
     let Some(action) = action else {
         return Err(Code::BAD_REQUEST);
     };
+    if matches!(
+        action.as_ref(),
+        "change_variable" | "edit_timer" | "mark_active_as_played" | "unmark_all_as_played"
+    ) {
+        return Err(Code::METHOD_NOT_ALLOWED);
+    }
     let mut data: V =
         serde_json::from_str(args.as_deref().unwrap_or("{}")).map_err(|_| Code::BAD_REQUEST)?;
     if !data.is_object() || data.get("action").is_some() {

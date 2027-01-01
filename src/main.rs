@@ -191,8 +191,8 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
     performance::frames::startup();
     let application = Application::new().with_assets(Assets);
     #[cfg(windows)]
-    let _runtime = freeshow_media::broadcast::MediaRuntime::new()
-        .expect("Initialize Windows media services");
+    let _runtime =
+        freeshow_media::broadcast::MediaRuntime::new().expect("Initialize Windows media services");
     application.run(move |cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -260,7 +260,10 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 return false;
                             }
                             d.broadcast.stop();
-                            if let Err(e) = d.writer.remember(d.project(), d.selection.show, d.selection.cue) {
+                            if let Err(e) =
+                                d.writer
+                                    .remember(d.project(), d.selection.show, d.selection.cue)
+                            {
                                 eprintln!("Could not remember operator position: {e}");
                             }
                             true
@@ -767,9 +770,7 @@ impl Desk {
         let (project, writer, status) = session::Writer::open(&home());
         let status = profiles::initial_status(status);
         let saved = writer.position(&project);
-        let (show, cue) = saved.unwrap_or_else(|| {
-            if writer.fresh { (1, 0) } else { (0, 0) }
-        });
+        let (show, cue) = saved.unwrap_or_else(|| if writer.fresh { (1, 0) } else { (0, 0) });
         let init = &project.shows[show];
         let editor = Editor::new(init, &init.cues[cue], w, cx);
         let focus = cx.focus_handle();
@@ -871,7 +872,13 @@ impl Desk {
             remote: None,
         };
         if saved.is_some() {
-            d.order.name = field(d.project().section(show).unwrap_or(""), "Section title", 1, w, cx);
+            d.order.name = field(
+                d.project().section(show).unwrap_or(""),
+                "Section title",
+                1,
+                w,
+                cx,
+            );
             d.reveal();
         }
         d.refresh_values(true);
@@ -1627,6 +1634,7 @@ impl Desk {
             }
             Sketch(a) => self.drawing_action(a, w, cx)?,
             Erase => self.clear_drawing(),
+            Undo(redo) if self.page == "Timers" => self.timer_history(redo, w, cx)?,
             Undo(redo) if self.page == "Draw" => self.undo_drawing(redo)?,
             Quit => {
                 self.check_quick_edit(cx)?;

@@ -60,6 +60,10 @@ fn playback_catches_skipped_frames_without_retriggering_and_preserves_order() {
         Operation::Command("clear_audio".into(), V::Null)
     );
     assert_eq!(plan.due(3000), 3..4);
+    assert_eq!(plan.seek(499), [0]);
+    assert!(plan.seek(500).is_empty());
+    assert_eq!(plan.due(500), 1..3);
+    assert_eq!(plan.due(500), 3..3);
     assert_eq!(plan.seek(800), [1]);
     assert_eq!(plan.due(2000), 3..4);
 }
@@ -147,6 +151,11 @@ impl crate::Desk {
         self.timecode_check(w, cx);
         self.handle(Take(0), w, cx);
         self.timeline_button(Button::Record, w, cx).unwrap();
+        assert!(
+            self.api_request(&json!({"action":"stop_timeline"}), w, cx)
+                .is_err()
+        );
+        assert!(self.timeline.recording);
         self.timeline.origin = Some((std::time::Instant::now(), 1000));
         self.handle(Take(1), w, cx);
         self.timeline_button(Button::Stop, w, cx).unwrap();
@@ -166,6 +175,33 @@ impl crate::Desk {
         assert_eq!(actions(self.track()).len(), 0);
         self.timeline_button(Button::Fill, w, cx).unwrap();
         assert_eq!(actions(self.track()).len(), 4);
+        let play = json!({"action":"start_timeline"});
+        let pause = json!({"action":"pause_timeline"});
+        let stop = json!({"action":"stop_timeline"});
+        let seek = |s: f64| json!({"action":"set_timeline_time","seconds":s});
+        self.handle(Page("Show"), w, cx);
+        self.api_request(&play, w, cx).unwrap();
+        assert_eq!(self.page, "Timeline");
+        assert!(self.timeline.origin.is_some());
+        let origin = self.timeline.origin;
+        self.api_request(&play, w, cx).unwrap();
+        assert_eq!(self.timeline.origin, origin);
+        assert!(self.api_request(&seek(600.), w, cx).is_err());
+        assert_eq!(self.timeline.origin, origin);
+        self.api_request(&seek(5.), w, cx).unwrap();
+        assert!(self.timeline.origin.is_some());
+        assert_eq!(self.selection.cue, 1);
+        self.api_request(&pause, w, cx).unwrap();
+        self.api_request(&pause, w, cx).unwrap();
+        assert!(self.timeline.origin.is_none());
+        self.api_request(&seek(0.25), w, cx).unwrap();
+        assert_eq!(self.timeline.pos, 250);
+        assert_eq!(self.selection.cue, 1);
+        self.api_request(&play, w, cx).unwrap();
+        assert_eq!(self.selection.cue, 0);
+        self.api_request(&stop, w, cx).unwrap();
+        assert_eq!(self.timeline.pos, 0);
+        assert!(self.timeline.origin.is_none() && self.timeline.plan.is_none());
         self.timeline_button(Button::Play, w, cx).unwrap();
         self.handle(Lock, w, cx);
         assert!(self.timeline.origin.is_none());
@@ -191,4 +227,30 @@ fn seek_does_not_restart_cleared_media_or_slides() {
     let mut plan = Plan::build(&p, 0, 0, Scope::Show).unwrap();
     assert_eq!(plan.seek(14), [0, 1]);
     assert!(plan.seek(26).is_empty());
+}
+
+#[test]
+fn seek_resolves_three_tracks_once_even_at_a_cut_or_after_a_short_replacement() {
+    use Operation::*;
+    let mut plan = Plan::default();
+    for (time, op, duration) in [
+        (0, Slide(0, 0, 0), 0),
+        (3, Audio(0), 0),
+        (4, Video(0), 0),
+        (5, Slide(0, 1, 0), 0),
+        (5, Audio(1), 3),
+        (7, Command("clear_background".into(), V::Null), 0),
+        (10, Command("clear_all".into(), V::Null), 0),
+        (11, Video(1), 0),
+    ] {
+        plan.events.push(Event { time, op, duration });
+    }
+    assert_eq!(plan.seek(5), [2]);
+    assert_eq!(plan.due(5), 3..5);
+    assert_eq!(plan.seek(6), [3, 4, 2]);
+    assert_eq!(plan.seek(7), [3, 4]);
+    assert_eq!(plan.seek(8), [3]);
+    assert!(plan.seek(10).is_empty());
+    assert_eq!(plan.seek(12), [7]);
+    assert_eq!(plan.seek(4), [0, 1]);
 }

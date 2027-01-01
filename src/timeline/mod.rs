@@ -4,6 +4,8 @@ use super::*;
 use freeshow_media::Control as MediaControl;
 mod panel;
 mod sequence;
+mod transport;
+pub(crate) use transport::Transport;
 mod style;
 #[path = "../timecode/mod.rs"]
 mod timecode;

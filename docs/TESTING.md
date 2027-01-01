@@ -2,11 +2,15 @@
 
 The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.com/ChurchApps/FreeShow/tree/9107f605f925970dae4e52cb71cf4c1b4ffb4765). A green build certifies only the scenarios exercised on that commit. The Windows executable is unsigned. Keep a separate backup of the original service.
 
+## Controller compatibility
+
+Run `python3 scripts/api_coverage.py /path/to/FreeShow` against the version above to list action names missing from either the [local API guide](../src/api/README.md) or the corresponding dispatch and query sources. The current scan matches 90 of 168 upstream names. The script compares names only. It cannot determine whether a device, protocol, payload or workflow is compatible. For example, the desk can start a camera locally while the API cannot. Test your controllers separately before using them in a service.
+
 ## Rehearsals
 
-[Three example shows](../tests/rehearsal/README.md) · [Audience and stage comparison](rehearsal.jpg)
+[Four example shows](../tests/rehearsal/README.md) · [Audience and stage comparison](rehearsal.jpg)
 
-On an isolated X11 desktop, `scripts/rehearsal.py` opens three separate services with disposable profiles. The ten cues include an announcement skipped during normal navigation, a light background, and a repeated bilingual response. The script checks the audience and the stage separately, verifies clearing to black and tests session recovery.
+On an isolated X11 desktop, `scripts/rehearsal.py` opens four separate services with disposable profiles. The 17 projected cues cover announcements, a pale reading background, a repeated bilingual response and [a generated FreeShow arrangement](outing.jpg) with linked parent and child slides. The disabled announcement must be skipped. The script checks the audience and the stage separately, verifies clearing to black and tests session recovery. `scripts/arrangement.py` selects Short, compares the three projected cues against the full layout, and checks that Undo and Redo preserve the live audience frame.
 
 The [1,000-key run on 12b0ae4](rehearsal-soak.json) completed all 200 navigation blocks with 5,000 layout references in 464.85 seconds. The Linux debug build used software rendering. The thread count held at 21. Resident memory measured 186.7 MiB at the start and 199.0 MiB at the end. This test includes OCR, input delays and concurrent workloads. Use it to check stability rather than frame rate.
 

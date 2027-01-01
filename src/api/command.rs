@@ -1,5 +1,5 @@
 //! Translate a deliberately limited transport API into the same commands used
-//! by the MIDI/OSC inputs. No arbitrary paths, URLs, project mutations, new
+//! by the MIDI/OSC inputs. No arbitrary paths, URLs, project deletion, new
 //! device connections, recording, program launches, chat or OBS controls.
 use super::*;
 use freeshow_controls::Action as A;
@@ -16,6 +16,12 @@ pub(crate) enum Track {
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Control(A),
+    Timeline(crate::timeline::Transport),
+    DrawZoom(f32, f32, f32),
+    Variable(V),
+    Played(Option<bool>),
+    UnmarkAll,
+    EditTimer(crate::planning::TimerEdit),
     Group(String),
     Lock(Option<bool>),
     Output(bool, Option<bool>),
@@ -196,7 +202,38 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
     let id = || text(data, "id");
     let value = || text(data, "value");
     let show_name = || by_name(p, value()?);
+    use crate::timeline::Transport;
     let control = match action {
+        "start_timeline" => return Ok(Command::Timeline(Transport::Play)),
+        "pause_timeline" => return Ok(Command::Timeline(Transport::Pause)),
+        "stop_timeline" => return Ok(Command::Timeline(Transport::Stop)),
+        "set_timeline_time" => {
+            let pos = seek(data)?;
+            ensure!(pos <= 86_400_000, "Time exceeds one day");
+            return Ok(Command::Timeline(Transport::Seek(pos)));
+        }
+        "change_draw_zoom" => {
+            let number = |key: &str, default: f64| -> Result<f64> {
+                data.get(key).map_or(Ok(default), |v| {
+                    v.as_f64()
+                        .ok_or_else(|| anyhow::anyhow!("Invalid zoom setting"))
+                })
+            };
+            let (size, x, y) = (number("size", 100.)?, number("x", 50.)?, number("y", 50.)?);
+            ensure!(
+                size == 100. || (110.0..=400.).contains(&size),
+                "Unsupported zoom"
+            );
+            ensure!(
+                (0.0..=100.).contains(&x) && (0.0..=100.).contains(&y),
+                "Invalid focus"
+            );
+            return Ok(Command::DrawZoom(size as f32, x as f32, y as f32));
+        }
+        "mark_active_as_played" => return Ok(Command::Played(toggle(data)?)),
+        "unmark_all_as_played" => return Ok(Command::UnmarkAll),
+        "change_variable" => return Ok(Command::Variable(data.clone())),
+        "edit_timer" => return Ok(Command::EditTimer(crate::planning::TimerEdit::parse(data)?)),
         "next_slide" => A::Next,
         "previous_slide" => A::Previous,
         "first_slide" | "last_slide" | "random_slide" | "previous_group" | "next_group" => {
@@ -428,6 +465,12 @@ impl Desk {
                 self.api.owns_lock = desired;
             }
             _ if self.locked => anyhow::bail!("Output locked"),
+            Command::Timeline(request) => self.api_timeline(request, w, cx)?,
+            Command::DrawZoom(size, x, y) => self.api_draw_zoom(size, x, y, w, cx)?,
+            Command::Variable(data) => self.api_change_variable(&data)?,
+            Command::Played(value) => self.mark_active_as_played(value, w, cx)?,
+            Command::UnmarkAll => self.unmark_all_as_played(w, cx)?,
+            Command::EditTimer(edit) => self.api_edit_timer(edit, w, cx)?,
             Command::Scene(key) => self.api_take_scene(&key, w, cx)?,
             Command::ClearScene(id) => {
                 let output = if let Some(id) = id {

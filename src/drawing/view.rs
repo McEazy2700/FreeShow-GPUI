@@ -236,6 +236,49 @@ impl Desk {
             )
     }
 
+    pub(crate) fn api_draw_zoom(
+        &mut self,
+        size: f32,
+        x: f32,
+        y: f32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.page == "Draw" || self.page == "Show",
+            "Finish current task first"
+        );
+        ensure!(
+            self.drawing.history.gesture.is_none(),
+            "Local drawing in progress"
+        );
+        ensure!(
+            self.screen.spot.as_ref().is_none_or(|s| s.tool == Zoom),
+            "Local pointer in use"
+        );
+        if size == 100. {
+            self.screen.spot = None;
+            if self.drawing.tool == Zoom {
+                self.drawing.tool = Focus;
+            }
+            return Ok(());
+        }
+        if self.page != "Draw" {
+            self.execute(Cmd::Page("Draw"), w, cx)?;
+        }
+        self.drawing.zoom = size.round() as u16;
+        self.drawing.tool = Zoom;
+        self.screen.spot = Some(Spot {
+            tool: Zoom,
+            center: [W * (x / 100.), H * (y / 100.)],
+            color: self.drawing.color,
+            size,
+            alpha: 255,
+            trail: None,
+        });
+        Ok(())
+    }
+
     pub fn drawing_action(
         &mut self,
         a: Action,
