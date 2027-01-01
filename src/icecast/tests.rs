@@ -1,7 +1,11 @@
-use super::*;
+use super::{State, Target, stream};
 use std::{
     io::{Read, Write},
     net::TcpListener,
+};
+use std::{
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
 };
 
 fn receiver(status: &'static str) -> (Target, std::thread::JoinHandle<Vec<u8>>) {
