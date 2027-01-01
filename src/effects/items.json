@@ -1,0 +1,224 @@
+{
+  "stars": {
+    "count": 800,
+    "size": 1,
+    "speed": 2,
+    "color": "#ffffff"
+  },
+  "galaxy": {
+    "count": 1500,
+    "size": 1.5,
+    "swirlStrength": 0.5,
+    "rotationSpeed": 10,
+    "armCount": 5,
+    "colors": [
+      "#ffffff",
+      "#9aadff",
+      "#ffaaee"
+    ]
+  },
+  "rain": {
+    "count": 300,
+    "speed": 10,
+    "length": 10,
+    "width": 1,
+    "color": "rgba(135,206,250,0.6)"
+  },
+  "snow": {
+    "count": 300,
+    "size": 2,
+    "speed": 1,
+    "drift": 2,
+    "color": "#ffffff"
+  },
+  "bubbles": {
+    "count": 100,
+    "size": 20,
+    "pulseSpeed": 1,
+    "speed": 1,
+    "color": "rgba(160,215,255,0.5)",
+    "maxSizeVariation": 5
+  },
+  "grass": {
+    "count": 250,
+    "height": 60,
+    "width": 4,
+    "speed": 1,
+    "color": "#4a7c59"
+  },
+  "wave": {
+    "amplitude": 10,
+    "wavelength": 200,
+    "speed": 3,
+    "color": "rgba(80, 140, 200, 0.4)",
+    "offset": 0.15,
+    "side": "bottom"
+  },
+  "sun": {
+    "x": 0.8,
+    "y": 0.24,
+    "radius": 50,
+    "color": "rgba(255, 223, 120, 0.8)",
+    "rayCount": 12,
+    "rayLength": 150,
+    "rayWidth": 5,
+    "speed": 0
+  },
+  "lens_flare": {
+    "x": 0.8,
+    "y": 0.24,
+    "radius": 150,
+    "flareDiscNum": 8
+  },
+  "rainbow": {
+    "bandWidth": 30,
+    "offset": 0
+  },
+  "spotlight": {
+    "x": 0.5,
+    "y": 0,
+    "length": 2000,
+    "baseWidth": 1000,
+    "swayAmplitude": 0,
+    "swaySpeed": 0,
+    "color": "rgba(234, 140, 255, 0.6)",
+    "angle": 0
+  },
+  "aurora": {
+    "bandCount": 7,
+    "amplitude": 60,
+    "wavelength": 500,
+    "speed": 0.6,
+    "colorStops": [
+      "#00ffcc",
+      "#00ffb7",
+      "#00ff88"
+    ],
+    "opacity": 0.4
+  },
+  "bloom": {
+    "blobCount": 25,
+    "blurAmount": 60,
+    "speed": 2,
+    "colors": [
+      "#18a5db",
+      "#8751d8",
+      "#72abcf",
+      "#e1a8af"
+    ]
+  },
+  "mesh_gradient": {
+    "speed": 1,
+    "motion": 0.07,
+    "spread": 1,
+    "density": 4,
+    "grain": 0,
+    "colors": [
+      "#101020",
+      "#111124",
+      "#141530",
+      "#181a3a",
+      "#1e2044",
+      "#24264e",
+      "#2b2c58",
+      "#3a3663",
+      "#4d4270",
+      "#65517d",
+      "#7d5f83",
+      "#9b7288",
+      "#b98a8b",
+      "#d2a48f",
+      "#e4bd9b",
+      "#f0d3ae"
+    ]
+  },
+  "fog": {
+    "count": 40,
+    "size": 120,
+    "speed": 2,
+    "opacity": 0.05,
+    "blur": 45,
+    "spread": 200,
+    "color": "#ffffff"
+  },
+  "city": {
+    "count": 40,
+    "height": 200,
+    "width": 40,
+    "color": "#222222",
+    "windowColor": "#ffff99",
+    "night": true,
+    "flickerSpeed": 1
+  },
+  "fireworks": {
+    "speed": 0.5,
+    "count": 50,
+    "size": 1.5
+  },
+  "confetti": {
+    "speed": 1,
+    "count": 100,
+    "size": 1,
+    "loop": false,
+    "color": ""
+  },
+  "candle": {
+    "width": 140,
+    "height": 280,
+    "color": "#ece2d0",
+    "lit": true,
+    "speed": 5,
+    "x": 0.5,
+    "y": 0.85
+  },
+  "rays": {
+    "speed": 1,
+    "color_1": "#000000",
+    "color_2": "#ffffff",
+    "numRays": 8
+  },
+  "cycle": {
+    "speed": 1,
+    "colors": [
+      "#136497",
+      "#763ac2",
+      "#a42d52"
+    ]
+  },
+  "circle": {
+    "radius": 200,
+    "thickness": 10,
+    "color": "#00ddff",
+    "hollow": false,
+    "angle": 0,
+    "speed": 0,
+    "x": 0.5,
+    "y": 0.5
+  },
+  "rectangle": {
+    "width": 200,
+    "height": 200,
+    "thickness": 10,
+    "color": "#00ddff",
+    "hollow": false,
+    "angle": 0,
+    "speed": 0,
+    "x": 0.5,
+    "y": 0.5
+  },
+  "triangle": {
+    "size": 200,
+    "thickness": 10,
+    "color": "#00ddff",
+    "hollow": false,
+    "angle": 0,
+    "speed": 0,
+    "x": 0.5,
+    "y": 0.5
+  },
+  "mountains": {
+    "color": "#223565",
+    "offset": 0.2,
+    "height": 300
+  }
+}

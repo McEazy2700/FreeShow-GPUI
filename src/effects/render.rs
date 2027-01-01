@@ -1,6 +1,7 @@
 //! GPUI canvas primitives. Motion is a function of a shared instant rather
 //! than the number of frames painted by each output.
 use super::*;
+mod primitives;
 use std::f32::consts::TAU;
 
 fn rand(mut s: u32) -> f32 {
@@ -52,16 +53,24 @@ impl Paint<'_> {
             self.w.paint_path(p, shade(color, self.alpha * a));
         }
     }
-    fn gradient(&mut self, colors: &[u32], t: f32) {
+    fn gradient(&mut self, layer: &LayerSpec, t: f32) {
+        let colors = &layer.palette;
+        let motion = layer.f("motion") * 6.8;
+        let spread = layer.f("spread").clamp(0.1, 5.);
+        let grain = layer.f("grain");
         // Smoothly interpolate across a low-resolution colour lattice. Each
         // horizontal segment is shaded by the GPU. Bound the work per output.
-        let cols = 4;
+        let cols = layer.f("density") as usize;
         let rows = (f32::from(self.b.size.height) / 4.).clamp(12., 192.) as usize;
-        let pick = |x: usize, y: usize| colors[(x + y * 5) % colors.len()];
+        let pick = |x: usize, y: usize| colors[(x + y * cols) % colors.len()];
         let sample = |x: usize, y: f32| {
-            let p = (y * 4. + 0.55 + 0.48 * (x as f32 * 1.2 + t * 0.42 + y * 5.).sin()).max(0.);
+            let p = (y * cols as f32 / spread
+                + 0.55
+                + motion * (x as f32 * 1.2 + t * 0.42 + y * 5.).sin())
+            .max(0.);
             let s = p.floor() as usize;
-            let k = p.fract();
+            let k =
+                (p.fract() + grain * (rand((y * 10000.) as u32 + x as u32) - 0.5)).clamp(0., 1.);
             mix(pick(x, s), pick(x, s + 1), k * k * (3. - 2. * k))
         };
         for row in 0..rows {
@@ -92,31 +101,51 @@ impl Paint<'_> {
         let c = layer.color;
         let a = layer.alpha;
         match layer.kind {
-            Kind::Mesh => self.gradient(&layer.palette, t),
+            Kind::Mesh => self.gradient(layer, t),
+            Kind::Procedural => self.procedural(layer, elapsed, offset),
             Kind::Wave => {
-                let base = 1080. * (1. - layer.y);
+                let side = string(&layer.item["side"]);
+                let (length, depth) = if matches!(side, "left" | "right") {
+                    (1080., 1920.)
+                } else {
+                    (1920., 1080.)
+                };
+                let at = |x, y| match side {
+                    "top" => (x, y),
+                    "left" => (y, x),
+                    "right" => (1920. - y, x),
+                    _ => (x, 1080. - y),
+                };
                 let points = (0..=160)
                     .map(|i| {
-                        let x = i as f32 * 12.;
-                        let phase = x * TAU / layer.span + t;
-                        (x, base + layer.size * phase.sin())
+                        let x = i as f32 * length / 160.;
+                        at(
+                            x,
+                            depth * layer.y - layer.size * (x * TAU / layer.span + t).sin(),
+                        )
                     })
-                    .chain([(1920., 1080.), (0., 1080.)]);
+                    .chain([at(length, 0.), at(0., 0.)]);
                 self.poly(points, c, a);
             }
             Kind::Spot => {
                 let x = 1920. * layer.x;
-                let dest = x + layer.size * (t + offset as f32).sin() * 510.;
+                let y = 1080. * layer.f("y");
+                let angle =
+                    layer.f("angle").to_radians() + layer.size * (t + offset as f32).sin() * 0.45;
+                let (sin, cos) = angle.sin_cos();
+                let length = layer.f("length");
                 let r = layer.span * 0.5;
-                self.poly(
-                    [(x, 0.), (dest + r, 1080.), (dest - r, 1080.)].into_iter(),
-                    c,
-                    a * 0.65,
-                );
+                let end = |s: f32| {
+                    (
+                        x + length * sin + s * r * cos,
+                        y + length * cos - s * r * sin,
+                    )
+                };
+                self.poly([(x, y), end(1.), end(-1.)].into_iter(), c, a * 0.65);
             }
             Kind::Fireworks => {
                 for j in 0..3 {
-                    let u = t * 0.82 + j as f32 * 0.42;
+                    let u = (t * 0.82 + j as f32 * 0.42).rem_euclid(1_000_000.);
                     let m = u.floor() as u32 + j * 317;
                     let f = u.fract();
                     let x = 190. + rand(m + 5) * 1520.;
@@ -189,6 +218,9 @@ pub(super) fn paint(run: Running) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, w, _| {
+            if run.params.alpha <= 0. || b.size.width <= px(0.) || b.size.height <= px(0.) {
+                return;
+            }
             let seconds = run.since.elapsed().as_secs_f32();
             let mut d = Paint {
                 b,
