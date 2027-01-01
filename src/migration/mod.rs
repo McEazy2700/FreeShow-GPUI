@@ -1,6 +1,7 @@
 //! Guided FreeShow migration. This module is a child of catalog so it reuses
 //! the existing show validator, dependency resolver and library snapshot.
 mod backup;
+mod general;
 mod inspect;
 mod panel;
 #[path = "../s3/review.rs"]
@@ -30,6 +31,7 @@ pub(crate) enum Action {
     More(usize),
     Install(usize),
     Language,
+    General,
     View,
 }
 #[derive(Default)]
@@ -282,6 +284,26 @@ impl Desk {
                     w,
                     cx,
                 );
+            }
+            Action::General => {
+                ensure!(
+                    !self.locked,
+                    "Unlock output before changing presenter shortcuts"
+                );
+                let report = c
+                    .book
+                    .as_ref()
+                    .and_then(|b| b.migration.as_ref())
+                    .context("No settings in this snapshot")?;
+                ensure!(
+                    !report.general.summary().is_empty(),
+                    "No general settings available"
+                );
+                let mut prefs = self.prefs.clone();
+                report.general.apply(&mut prefs);
+                prefs.save()?;
+                self.prefs = prefs;
+                self.status = "Applied general operator settings".into();
             }
             Action::View | Action::Language => {
                 let b = c.book.clone().context("Choose a library")?;

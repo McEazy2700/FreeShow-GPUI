@@ -117,6 +117,9 @@ impl<'a> Extract<'a> {
                     // the temporary extraction folder.
                     let mut doc: V =
                         serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))?;
+                    if name == "settings" {
+                        super::general::sanitize(&mut doc);
+                    }
                     doc.as_object_mut()
                         .context("Invalid backup settings")?
                         .retain(|k, _| {
@@ -125,6 +128,9 @@ impl<'a> Extract<'a> {
                                     k.as_str(),
                                     "categories"
                                         | "slidesOptions"
+                                        | "fullColors"
+                                        | "labelsDisabled"
+                                        | "special"
                                         | "resized"
                                         | "drawer"
                                         | "language"

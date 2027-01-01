@@ -210,6 +210,24 @@ impl Desk {
                     }),
             );
         }
+        let general = r.general.summary();
+        if !general.is_empty() {
+            area = area.child(
+                col()
+                    .flex_none()
+                    .gap_1()
+                    .child(general)
+                    .child("Number and letter shortcuts can present slides immediately.")
+                    .when(!pending, |v| {
+                        v.child(btn(
+                            cx,
+                            "settings",
+                            "Apply general settings",
+                            Action::General,
+                        ))
+                    }),
+            );
+        }
         if let Some(code) = &r.language {
             area = area.child(
                 row()

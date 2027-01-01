@@ -43,6 +43,8 @@ pub(in crate::catalog) struct Report {
     pub ignored: usize,
     pub assets: Vec<Asset>,
     pub preserved: Vec<String>,
+    #[serde(default)]
+    pub general: super::general::General,
     pub mode: Option<crate::views::Mode>,
     pub columns: Option<usize>,
     pub language: Option<String>,
@@ -184,6 +186,7 @@ impl Report {
         Ok(())
     }
     fn settings(&mut self, v: &V) {
+        self.general = super::general::General::read(v);
         self.columns = v["slidesOptions"]["columns"]
             .as_u64()
             .filter(|n| (1..=8).contains(n))

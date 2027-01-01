@@ -23,7 +23,9 @@ fn synced() -> V {
     json!({"categories":{"briefing":{"name":"Training"}},"groups":{"custom":{"name":"Registration"}},"timers":{"lunch":{"start":90}},"cloudSyncData":{"token":"not-for-catalog"}})
 }
 fn prefs() -> V {
-    json!({"slidesOptions":{"columns":3,"mode":"grouped"},"resized":{"leftPanel":220,"rightPanel":9999},"language":"es","obsData":{"password":"not-for-catalog"}})
+    json!({"fullColors":true,"labelsDisabled":false,
+        "special":{"autoLetterShortcut":true,"numberKeys":false,"nextItemOnLastSlide":"invalid","unrelated":"not-for-catalog"},
+        "slidesOptions":{"columns":3,"mode":"grouped"},"resized":{"leftPanel":220,"rightPanel":9999},"language":"es","obsData":{"password":"not-for-catalog"}})
 }
 fn folder(p: &Path) {
     let cfg = p.join("Config");
@@ -158,6 +160,17 @@ fn zip_backup_maps_portable_store_names_and_omits_credentials() {
         p.migration.as_ref().unwrap().mode,
         Some(crate::views::Mode::Grouped)
     );
+    let mut view = crate::views::Preferences {
+        next_item: true,
+        number_keys: true,
+        labels_disabled: true,
+        ..Default::default()
+    };
+    let changes = &p.migration.as_ref().unwrap().general;
+    assert!(!changes.summary().contains("Next project item"));
+    changes.apply(&mut view);
+    assert!(view.full_colors && view.auto_letter_shortcut && view.next_item);
+    assert!(!view.number_keys && !view.labels_disabled);
     for item in fs::read_dir(&p.dir).unwrap() {
         assert!(
             !fs::read_to_string(item.unwrap().path())
@@ -337,4 +350,30 @@ fn corrupted_snapshot_cannot_publish_an_incomplete_library_backup() {
     let target = temp.path().join("new.zip");
     assert!(crate::catalog::backup::export(&b, target.clone()).is_err());
     assert!(!target.exists());
+}
+
+#[test]
+fn general_settings_only_keep_supported_boolean_preferences() {
+    let mut raw = json!({"special":{"numberKeys":true,"autoLetterShortcut":"false",
+        "nextItemOnLastSlide":false,"serverPassword":"do not retain"},
+        "labelsDisabled":["bad"],"fullColors":false,"language":"sv"});
+    super::general::sanitize(&mut raw);
+    assert_eq!(
+        raw,
+        json!({"special":{"numberKeys":true,"nextItemOnLastSlide":false},
+                     "fullColors":false,"language":"sv"})
+    );
+    let mut view = crate::views::Preferences {
+        next_item: true,
+        full_colors: true,
+        auto_letter_shortcut: true,
+        ..Default::default()
+    };
+    super::general::General::read(&raw).apply(&mut view);
+    assert!(view.number_keys && view.auto_letter_shortcut);
+    assert!(!view.next_item && !view.full_colors);
+    let mut old = serde_json::to_value(Report::default()).unwrap();
+    old.as_object_mut().unwrap().remove("general");
+    let restored: Report = serde_json::from_value(old).unwrap();
+    assert!(restored.general.summary().is_empty());
 }
