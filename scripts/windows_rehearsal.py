@@ -162,12 +162,25 @@ def run(profile, name, background, links, last):
             frames.append(pixels)
             if pixels != frames[linked-1] or frames.index(pixels) != linked-1:
                 raise RuntimeError(f"Incorrect linked occurrence at {label}")
-            notes = frame(app, stage)
+            # The stage is a separate swap chain. A ready audience frame
+            # does not imply that the stage has presented its notes.
+            def stage_note():
+                notes = frame(app, stage)
+                red, _, blue = notes.split()
+                count = sum(ImageChops.subtract(red, blue).histogram()[61:])
+                return (notes, count) if count >= 40 else None
+            try:
+                notes, count = wait(app, label + " stage notes", stage_note)
+            except RuntimeError:
+                diagnostic = frame(app, stage)
+                diagnostic.save(OUT / (label + "-stage-failure.png"))
+                red, _, blue = diagnostic.split()
+                diff = ImageChops.subtract(red, blue)
+                print(f"::error::Stage {label} {diagnostic.size} range {diagnostic.getextrema()} "
+                      f"gold {sum(diff.histogram()[61:])} maximum {diff.getextrema()[1]}", flush=True)
+                raise
             notes.save(OUT / (label + "-stage.png"))
-            red, _, blue = notes.split()
-            if sum(ImageChops.subtract(red, blue).histogram()[61:]) < 40:
-                raise RuntimeError(f"Missing highlighted stage notes at {label}")
-            print(f"::notice::Verified {label} audience and stage pixels", flush=True)
+            print(f"::notice::Verified {label} audience and stage pixels, {count} highlighted", flush=True)
         key(app, desk, 0x77)  # F8
         wait(app, name + " blackout", lambda: not frame(app, audience).getbbox())
         if not owned(app, desk) or not post(desk, 0x10, 0, 0):
