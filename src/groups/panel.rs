@@ -40,7 +40,7 @@ impl Desk {
     pub(crate) fn groups_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         let state = &self.groups;
         let rules = &state.rules;
-        let mut panel = main.p_3().gap_2().child(
+        let panel = main.p_3().gap_2().child(
             row()
                 .gap_2()
                 .flex_none()
