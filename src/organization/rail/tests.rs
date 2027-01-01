@@ -222,6 +222,10 @@ impl Desk {
         };
         self.handle(Cmd::Organize(Action::Home(Nav::Tab(tab))), w, cx);
         self.handle(Cmd::Organize(Action::Home(Nav::Manage(key))), w, cx);
+        let mut target = self.project_archive_target().unwrap();
+        assert!(self.check_archive_title(&target, cx).is_ok());
+        target.name.push_str(" edited");
+        assert!(self.check_archive_title(&target, cx).is_err());
     }
 }
 

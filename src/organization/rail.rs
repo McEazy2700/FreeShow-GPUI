@@ -292,7 +292,7 @@ impl Desk {
                 return Ok(());
             }
             ArchiveAccess => {
-                return self.toggle_archive_access(crate::api::archive::Source::Project);
+                return self.toggle_archive_access(crate::api::archive::Source::Project, cx);
             }
             History => {
                 r.history = !r.history;

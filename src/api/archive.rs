@@ -166,7 +166,7 @@ impl Desk {
             "Allow API restore once"
         }
     }
-    pub(crate) fn toggle_archive_access(&mut self, source: Source) -> Result<()> {
+    pub(crate) fn toggle_archive_access(&mut self, source: Source, cx: &gpui::App) -> Result<()> {
         if self
             .current_archive_grant()
             .is_some_and(|g| g.target.source == source)
@@ -179,6 +179,7 @@ impl Desk {
             .archive_target(source)
             .filter(Target::valid)
             .context("Select one unlocked public copy with the local API running")?;
+        self.check_archive_title(&target, cx)?;
         let verb = if target.archive { "archive" } else { "restore" };
         self.status = format!(
             "API may {verb} “{}” once within 60 seconds. Keep this selection open.",
@@ -204,6 +205,7 @@ impl Desk {
                 "Archive is busy"
             );
             let grant = self.current_archive_grant().context("No permission")?;
+            self.check_archive_title(&grant.target, cx)?;
             let preview = grant.parse(&call.data)?;
             let work = match grant.target.source {
                 Source::Project => self.stage_project_archive(&grant.target, preview)?,
@@ -220,7 +222,11 @@ impl Desk {
         cx.spawn_in(w, async move |this, cx| {
             let result = pending.await;
             let _ = this.update_in(cx, |desk, w, cx| {
-                desk.api.archive.busy = false;
+                // Stopping the API has already discarded the previous queue.
+                // An older callback must not release a newer session's work.
+                if desk.api_generation() == grant.session {
+                    desk.api.archive.busy = false;
+                }
                 let same = desk
                     .current_archive_grant()
                     .is_some_and(|g| g.revision == grant.revision);
@@ -229,6 +235,7 @@ impl Desk {
                         same && Instant::now() < call.deadline,
                         "Archive permission expired"
                     );
+                    desk.check_archive_title(&grant.target, cx)?;
                     let plan = result?;
                     if preview {
                         ensure!(plan.is_none(), "Unexpected write");

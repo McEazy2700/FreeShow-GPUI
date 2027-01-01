@@ -2,6 +2,19 @@ use super::*;
 use crate::api::archive::{Install, Source, Stage, Target};
 
 impl Desk {
+    pub(crate) fn check_archive_title(&self, t: &Target, cx: &App) -> Result<()> {
+        if t.source == Source::Project {
+            ensure!(
+                self.organization
+                    .name
+                    .as_ref()
+                    .is_some_and(|f| value(f, cx) == t.name),
+                "Finish renaming this saved copy first"
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn project_archive_target(&self) -> Option<Target> {
         let o = &self.organization;
         let r = &o.rail;

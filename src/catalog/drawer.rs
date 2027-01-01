@@ -546,7 +546,7 @@ impl Desk {
             ArchiveAccess(choice) => {
                 ensure!(self.pool.choice == choice, "Selection changed");
                 self.pool.confirm = false;
-                self.toggle_archive_access(crate::api::archive::Source::Show)?;
+                self.toggle_archive_access(crate::api::archive::Source::Show, cx)?;
             }
             Add(at) => self.pool_insert(at, None, w, cx)?,
             Drop(rev, pos, target) => {
