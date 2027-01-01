@@ -172,3 +172,24 @@ fn quantized_sample_peaks_respect_each_limiter_ceiling_and_report_unlimited_clip
         assert_eq!(p.stats.clipped, 0);
     }
 }
+
+#[test]
+fn m4a_decoder_supplies_missing_track_channels_from_aac_specific_config() {
+    use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, DecoderOptions};
+    for count in [1, 2] {
+        // MPEG-4 AudioSpecificConfig for AAC-LC at 44100 Hz.
+        let mut params = CodecParameters::new();
+        params
+            .for_codec(CODEC_TYPE_AAC)
+            .with_sample_rate(44100)
+            .with_extra_data(Box::new([0x12, count << 3]));
+        assert!(params.channels.is_none());
+        let decoder = symphonia::default::get_codecs()
+            .make(&params, &DecoderOptions::default())
+            .unwrap();
+        assert_eq!(
+            render::channels(&params, decoder.as_ref()).unwrap(),
+            count as usize
+        );
+    }
+}

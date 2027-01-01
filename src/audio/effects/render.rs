@@ -11,7 +11,7 @@ use std::{
 };
 use symphonia::core::{
     audio::SampleBuffer,
-    codecs::DecoderOptions,
+    codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder, DecoderOptions},
     errors::Error,
     formats::FormatOptions,
     io::MediaSourceStream,
@@ -120,6 +120,19 @@ fn remaining(dir: &Path) -> Result<u64> {
     Ok(budget.min(MAX_WAV) - 44)
 }
 
+pub(super) fn channels(params: &CodecParameters, decoder: &dyn Decoder) -> Result<usize> {
+    // The ISO MP4 demuxer supplies AAC's AudioSpecificConfig to the decoder,
+    // leaving the channel layout out of the track. The initialized AAC
+    // buffer already has the resolved spec, even before the first packet.
+    let count = match params.channels {
+        Some(channels) => channels.count(),
+        None if params.codec == CODEC_TYPE_AAC => decoder.last_decoded().spec().channels.count(),
+        None => anyhow::bail!("Unknown channel layout"),
+    };
+    ensure!((1..=2).contains(&count), "Use mono or stereo audio");
+    Ok(count)
+}
+
 pub fn run(home: &Path, path: &Path, settings: Settings, work: &Work) -> Result<Ready> {
     work.check()?;
     settings.validate()?;
@@ -154,8 +167,12 @@ pub fn run(home: &Path, path: &Path, settings: Settings, work: &Work) -> Result<
     let track = format.default_track().context("No audio track")?;
     let params = &track.codec_params;
     let rate = params.sample_rate.context("Unknown source sample rate")?;
-    let channels = params.channels.context("Unknown channel layout")?.count();
-    ensure!((1..=2).contains(&channels), "Use mono or stereo audio");
+    if let Some(layout) = params.channels {
+        ensure!(
+            (1..=2).contains(&layout.count()),
+            "Use mono or stereo audio"
+        );
+    }
     ensure!(
         params
             .max_frames_per_packet
@@ -167,6 +184,7 @@ pub fn run(home: &Path, path: &Path, settings: Settings, work: &Work) -> Result<
     let mut decoder = symphonia::default::get_codecs()
         .make(params, &DecoderOptions { verify: true })
         .context("Unsupported audio codec")?;
+    let channels = channels(params, decoder.as_ref())?;
     let id = track.id;
     let dir = home.join(DIR);
     let limit = remaining(&dir)? / (channels as u64 * 2);
