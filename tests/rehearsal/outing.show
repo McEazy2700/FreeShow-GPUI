@@ -1,0 +1,241 @@
+[
+  "upstream-trail",
+  {
+    "name": "River walk",
+    "category": "onstage",
+    "timestamps": {
+      "created": 1798765760845,
+      "modified": null,
+      "used": null
+    },
+    "meta": {
+      "title": "River walk",
+      "artist": "",
+      "CCLI": "",
+      "copyright": "",
+      "key": ""
+    },
+    "settings": {
+      "activeLayout": "os1u17gvr59",
+      "template": null
+    },
+    "layouts": {
+      "os1u17gvr59": {
+        "name": "Default",
+        "notes": "",
+        "slides": [
+          {
+            "id": "af7e0440fd1"
+          },
+          {
+            "id": "e0440fd10dc"
+          },
+          {
+            "id": "e0440fd10dc"
+          },
+          {
+            "id": "40fd10dcf06"
+          }
+        ]
+      },
+      "os18wbx0f2j": {
+        "name": "Short",
+        "notes": "",
+        "slides": [
+          {
+            "id": "af7e0440fd1"
+          },
+          {
+            "id": "40fd10dcf06"
+          }
+        ]
+      }
+    },
+    "slides": {
+      "af7e0440fd1": {
+        "group": "Intro 1",
+        "globalGroup": "intro",
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Check the group",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "River walk"
+                  }
+                ]
+              },
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "Begin at sunrise"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "children": [
+          "f7e0440fd10"
+        ]
+      },
+      "f7e0440fd10": {
+        "group": null,
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Check the group",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "Water station"
+                  }
+                ]
+              },
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "By the bridge"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "7e0440fd10d": {
+        "group": "Bridge 1",
+        "globalGroup": "bridge",
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Never projected",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "OMITTED"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "e0440fd10dc": {
+        "group": "Chorus 1",
+        "globalGroup": "chorus",
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Volunteer cue",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "Lunch under the trees"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "children": [
+          "0440fd10dcf"
+        ]
+      },
+      "0440fd10dcf": {
+        "group": null,
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Volunteer cue",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "Refill your bottles"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "440fd10dcf0": {
+        "group": "Verse 1",
+        "globalGroup": "verse",
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Never projected",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "UNSCHEDULED"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "40fd10dcf06": {
+        "group": "Outro 1",
+        "globalGroup": "outro",
+        "color": null,
+        "settings": {},
+        "notes": "PRIVATE Count the group",
+        "items": [
+          {
+            "style": "left:50px;top:120px;width:1820px;height:840px;",
+            "lines": [
+              {
+                "align": "",
+                "text": [
+                  {
+                    "style": "",
+                    "value": "Meet at the ferry"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

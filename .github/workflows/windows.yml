@@ -282,10 +282,10 @@ jobs:
             fi
             exit 1
           fi
-      - name: Package the three verified rehearsal shows
+      - name: Package the four verified rehearsal shows
         run: |
           git diff --exit-code -- tests/rehearsal
-          zip -j Rehearsal-shows.zip tests/rehearsal/{README.md,gather.show,response.show,stories.show} docs/rehearsal.jpg LICENSE
+          zip -j Rehearsal-shows.zip tests/rehearsal/{README.md,gather.show,response.show,stories.show,outing.show} docs/rehearsal.jpg docs/outing.jpg LICENSE
           unzip -t Rehearsal-shows.zip
       - uses: actions/upload-artifact@v6
         with:
@@ -324,4 +324,4 @@ jobs:
           for view in operator audience stage recording; do
             test -s "screenshots/windows-$view.png"
           done
-          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE Rehearsal-shows.zip screenshots/windows-{operator,audience,stage,recording}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. Rehearsal-shows.zip includes three sample presentations and screenshots. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."
+          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE Rehearsal-shows.zip screenshots/windows-{operator,audience,stage,recording}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. Rehearsal-shows.zip includes four sample presentations and screenshots. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."

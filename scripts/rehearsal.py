@@ -1,4 +1,4 @@
-"""Exercise three portable FreeShow documents on an isolated X11 desktop."""
+"""Exercise four portable FreeShow documents on an isolated X11 desktop."""
 from pathlib import Path
 import os
 import json
@@ -49,8 +49,12 @@ def run(binary, name, words, rgb):
                     frame = grab(audience, case)
                     if max(abs(a-b) for a,b in zip(frame.getpixel((16,16)),rgb)) > 2:
                         return False
+                    # FreeShow's generated arrangement uses a default fade.
+                    # OCR can already read the lettering during that fade.
+                    if name == "outing" and frame.getextrema()[0][1] != 255:
+                        return False
                     text = read(case)
-                    assert "PRIVATE" not in text and "RAIN PLAN" not in text, text
+                    assert all(v not in text for v in ("PRIVATE","RAIN PLAN","OMITTED","UNSCHEDULED")), text
                     return text if all(w in text for w in expected) else None
                 print(case, wait_for(content).strip().replace("\n"," / "), flush=True)
                 def notes():
@@ -67,10 +71,11 @@ def run(binary, name, words, rgb):
                     frame.crop((0,50,frame.width,y-4)).save(OUT/(case+"-cue.png"))
                     return "PRIVATE" in read(case+"-notes") and expected[0] in read(case+"-cue")
                 wait_for(notes)
-            if name == "response":
-                assert Image.open(OUT/"response-1.png").convert("RGB").tobytes() == (
-                    Image.open(OUT/"response-4.png").convert("RGB").tobytes()
-                ), "Linked response changed"
+            for a,b in {"response":[(1,4)], "outing":[(3,5),(4,6)]}.get(name,[]):
+                with Image.open(OUT/f"{name}-{a}.png") as left, Image.open(OUT/f"{name}-{b}.png") as right:
+                    assert left.convert("RGB").tobytes() == right.convert("RGB").tobytes(), (
+                        f"Linked cues {a} and {b} differed"
+                    )
             send("period")
             wait_for(lambda: all(maximum == 0 for _,maximum in grab(audience, name+"-clear").getextrema()))
             close_window(desk)
@@ -78,8 +83,12 @@ def run(binary, name, words, rgb):
             assert source.read_bytes() == pristine, "Source changed during presentation"
             profile = Path(folder)/"FreeShow-GPUI"
             saved = json.loads((profile/"selection.json").read_text())
-            entries = json.loads(pristine)[1]["layouts"]["main"]["slides"]
-            assert saved["cue"] == len(entries)-1 and saved["slide"] == entries[-1]["id"], saved
+            show = json.loads(pristine)[1]
+            entries = show["layouts"][show["settings"]["activeLayout"]]["slides"]
+            # A disabled row still occupies a position. A repeated parent
+            # contributes its children once per occurrence.
+            last = {"gather":3, "stories":2, "response":3, "outing":6}[name]
+            assert saved["cue"] == last and saved["slide"] == entries[-1]["id"], saved
             # With no launch arguments the same profile should recover the
             # imported document, without automatically opening live outputs.
             app = subprocess.Popen([binary], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -109,3 +118,6 @@ if __name__ == "__main__":
     run(exe, "stories", [("SUNRISE", "MILL"), ("BRIDGE", "SING"), ("BOOTS", "SUN")], (243,235,217))
     run(exe, "response", [("GATHER", "REUNIMOS"), ("VOICE", "CADA"), ("LISTEN", "JUNTOS"),
                           ("GATHER", "REUNIMOS")], (36,25,64))
+    run(exe, "outing", [("RIVER","SUNRISE"), ("WATER","BRIDGE"), ("LUNCH","TREES"),
+                        ("REFILL","BOTTLES"), ("LUNCH","TREES"), ("REFILL","BOTTLES"),
+                        ("MEET","FERRY")], (0,0,0))

@@ -35,6 +35,7 @@ cargo test --locked --bin freeshow-gpui video_item::tests::native_trim_transport
 xvfb-run -a -s "-screen 0 1920x1280x24 -nolisten tcp" dbus-run-session -- bash scripts/audio-test.sh "$1"
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/rehearsal.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/arrangement.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/selection.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/context_menu.py "$1" target/debug/freeshow-gpui
