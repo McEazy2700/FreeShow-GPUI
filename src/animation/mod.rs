@@ -1,10 +1,12 @@
 //! Native item animation. All displays use the same monotonic take timestamp.
 //! A scrolling layer or an active transition schedules its own repaint.
 mod editor;
+mod expiry;
 mod marquee;
 pub(crate) mod spin;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use crate::{
     Screen,
@@ -14,6 +16,7 @@ use serde_json::Value;
 use std::time::Instant;
 
 pub use editor::{Action, Draft};
+pub(crate) use expiry::Expiry;
 pub use marquee::Marquee;
 pub use spin::rotated;
 pub(crate) use spin::{warm, warming};
@@ -30,7 +33,7 @@ const KINDS: [&str; 8] = [
 ];
 const PHASES: [&str; 3] = ["in", "out", "between"];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Phases {
     pub base: Option<Transition>,
     pub parts: [Option<Transition>; 3],
@@ -63,6 +66,27 @@ impl Phases {
             edge.or(self.base)
         }
     }
+}
+
+/// Rotation::draw uses the rotated bounding box for text and panel art.
+/// Keep stills on their ordinary raster path to avoid decoding and caching
+/// a new image for each animation frame.
+pub(crate) fn turn(layer: &crate::Layer, spin: f32) -> Option<(crate::rotation::Rotation, f32)> {
+    if spin.abs() < 0.01 || layer.image.is_some() {
+        return layer.rotation.map(|r| (r, 0.));
+    }
+    let base = layer
+        .rotation
+        .or_else(|| crate::rotation::Rotation::editable("", layer))?;
+    let angle = base.degrees() + spin;
+    let turn = base.at(angle);
+    // Preserve sub-hundredth text angles, even when crossing zero.
+    let extra = if angle.abs() < 0.01 {
+        360.
+    } else {
+        angle - turn.degrees()
+    };
+    Some((turn, extra))
 }
 
 pub fn samples(p: Pose, scale: f32) -> impl Iterator<Item = (f32, f32, f32)> {

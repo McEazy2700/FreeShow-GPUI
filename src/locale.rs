@@ -119,3 +119,10 @@ pub(crate) fn show_verb() -> SharedString {
         .with_borrow(|c| c.labels.get("@show_verb").cloned())
         .unwrap_or_else(|| "Show".into())
 }
+
+/// The animation named Slide is a motion, separate from a slide in a show.
+pub(crate) fn slide_motion() -> SharedString {
+    CURRENT
+        .with_borrow(|c| c.labels.get("@slide_motion").cloned())
+        .unwrap_or_else(|| "Slide".into())
+}
