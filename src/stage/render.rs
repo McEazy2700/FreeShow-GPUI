@@ -19,20 +19,37 @@ pub struct Snapshot {
     cache: Cache,
 }
 
+impl Snapshot {
+    /// Linked fields are already resolved. Never evaluate them again against a guest project.
+    pub(super) fn linked(
+        layout: Arc<Layout>,
+        sources: Arc<Sources>,
+        cache: Cache,
+        chat: Arc<str>,
+    ) -> Self {
+        Self {
+            layout,
+            sources,
+            cache,
+            chat,
+            title: String::new(),
+            total: 0,
+            clocks: Default::default(),
+        }
+    }
+}
+
 impl Desk {
     pub fn stage_snapshot(&self) -> Option<Snapshot> {
         // Received text must bypass stage_for: it is literal display data,
         // never a dynamic expression to resolve against the guest project.
         if let Some((layout, sources, cache)) = self.designer.link.followed() {
-            return Some(Snapshot {
+            return Some(Snapshot::linked(
                 layout,
-                cache,
-                title: String::new(),
-                total: 0,
-                chat: self.designer.posted.text.clone(),
                 sources,
-                clocks: Default::default(),
-            });
+                cache,
+                self.designer.posted.text.clone(),
+            ));
         }
         let book = &self.designer.book;
         let layout = book.layouts.get(book.active?)?.clone();

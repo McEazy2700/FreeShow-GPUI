@@ -196,6 +196,8 @@ fn operator_windows() {
                                         d.handle(ToggleOutput(true), w, cx);
                                     }
                                     9 => {
+                                        d.exercise_guide(w,cx);
+                                        d.exercise_live_controller(w,cx);
                                         d.exercise_record_picker(w,cx);
                                         assert_eq!(live(d), Some(1));
                                         for (i, slot) in d.outputs.iter().enumerate() {

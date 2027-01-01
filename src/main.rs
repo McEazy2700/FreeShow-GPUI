@@ -68,6 +68,7 @@ mod session;
 mod shapes;
 mod shortcuts;
 mod show;
+mod slide_image;
 mod song_export;
 mod stage;
 mod styles;
@@ -702,6 +703,7 @@ struct Selection {
 struct Desk {
     profiles: Option<profiles::Panel>,
     welcome: welcome::Welcome,
+    still: slide_image::Panel,
     usage: usage::Panel,
     performance: performance::Panel,
     broadcast: broadcast::Panel,
@@ -814,6 +816,7 @@ impl Desk {
         let mut d = Self {
             profiles: None,
             welcome,
+            still: Default::default(),
             usage: Default::default(),
             performance: Default::default(),
             feeds: Default::default(),
@@ -1161,6 +1164,7 @@ impl Desk {
         self.interaction
             .guard(self.page == "Interaction", self.locked);
         self.weather_guard();
+        self.guard_source();
         self.guard_boxes();
         self.guard_slide_videos();
         self.screen.hold_slide(self.locked);
@@ -1380,6 +1384,9 @@ impl Desk {
         self.sync(cx);
     }
     fn execute(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        // A separate control or automation can interrupt the tour. Never
+        // queue or swallow a live command while explaining the desk.
+        self.welcome.end_guide();
         if self.welcome.active() && !matches!(cmd, Quit) {
             return Ok(());
         }
@@ -1515,6 +1522,9 @@ impl Desk {
             Usage(action) => self.usage_action(action, w, cx)?,
             Performance(action) => self.performance.command(action),
             Page(p) => {
+                if p == "Slide image" {
+                    self.review_slide(w, cx)?;
+                }
                 if p != "Show" {
                     self.leave_project_home();
                 }

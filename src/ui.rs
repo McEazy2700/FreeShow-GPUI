@@ -117,7 +117,7 @@ impl Desk {
             ("Draw", "draw"),
             ("Stage", "stage"),
         ] {
-            let on = self.page == name;
+            let on = self.welcome.guide_page(self.page) == name;
             top = top.child(
                 button(cx, "", "", Page(name))
                     .h_full()
@@ -127,6 +127,7 @@ impl Desk {
                     .child(tr(name)),
             );
         }
+        let top = self.welcome.guide_track(top, welcome::Track::Top);
         top.child(spacer()).child(
             row()
                 .w(px(side))
@@ -194,7 +195,7 @@ impl Desk {
                         .child(button(cx, "delete", "", Delete)),
                 );
         }
-        if self.project_home_visible() {
+        if self.project_home_visible() || self.welcome.guide_projects() {
             return self.project_home(pane, cx);
         }
         let list = uniform_list(
@@ -308,7 +309,7 @@ impl Desk {
         .flex_1();
         pane.child(
             bar()
-                .child(if self.page == "Show" {
+                .child(if self.welcome.guide_page(self.page) == "Show" {
                     button(
                         cx,
                         "back",
@@ -630,6 +631,9 @@ impl Desk {
                     )
                     .child(format!("{}/{}", self.selection.cue + 1, s.cues.len())),
             );
+        right = self
+            .welcome
+            .guide_track(right, welcome::Track::Preview(self.screen.scenes.active()));
         if self.page == "Edit" {
             if self.layer_shelf.open {
                 return right.child(self.layers_panel(cx));
@@ -1005,8 +1009,9 @@ impl Desk {
     }
     fn center(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let main = col().size_full().bg(crate::theme::chrome(DARK));
-        match self.page {
+        match self.welcome.guide_page(self.page) {
             "Calendar" | "Timers" => self.planning_panel(main, width, cx),
+            "Slide image" => self.slide_image_panel(main, width, height, cx),
             "Scenes" => self.scenes_panel(main, width, cx),
             "Replace" => self.replace_panel(main, cx),
             "Quick" => self.quick_panel(main, width, cx),
@@ -1335,7 +1340,7 @@ impl Desk {
         main.child(list)
     }
     fn help_panel(&self, main: Div, cx: &Context<Self>) -> Div {
-        main.p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Ctrl-click to select slides. Ctrl+Shift-click selects a range. Escape ends selection.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").when(cfg!(all(windows,target_arch="x86_64")),|s|s.child(broadcast::credit(cx))).child(button(cx,"back","Back",Page("Show")))
+        main.child(col().size_full().id("help-scroll").overflow_y_scroll().p_6().gap_3().child(title("FreeShow GPUI  •  0.1  •  Preview")).child(self.guide_button(cx)).child("Click a slide to send it live. Shift-click to edit without presenting.").child("Ctrl-click to select slides. Ctrl+Shift-click selects a range. Escape ends selection.").child(self.shortcut_help(cx)).child("Changes are saved locally after Apply. Export a .show copy or save the whole project as a .fsproject file.").child("Based on ChurchApps FreeShow  •  GPLv3").when(cfg!(all(windows,target_arch="x86_64")),|s|s.child(broadcast::credit(cx))).child(button(cx,"back","Back",Page("Show"))))
     }
     pub(super) fn transport(
         &self,
@@ -1379,13 +1384,16 @@ impl Desk {
     }
     fn tray(&self, width: f32, tray_height: f32, cx: &Context<Self>) -> Div {
         let p = self.project();
+        let drawer = self.welcome.guide_drawer(self.drawer);
         let mut body = col()
             .id("drawer-body")
             .overflow_y_scroll()
             .flex_1()
             .p_2()
             .gap_2();
-        let mut bar = bar()
+        let mut bar = self
+            .welcome
+            .guide_track(bar(), welcome::Track::Tabs)
             .id("tray-tabs")
             .overflow_x_scroll()
             .justify_start()
@@ -1411,7 +1419,7 @@ impl Desk {
                 button(cx, i, tr(t), Drawer(t))
                     .px(px(if width < 1310. { 3. } else { 6. }))
                     .h_full()
-                    .when(t == self.drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
+                    .when(t == drawer, |v| v.bg(crate::theme::chrome(LIGHT))),
             );
         }
         bar = bar.child(spacer());
@@ -1420,18 +1428,18 @@ impl Desk {
                 div()
                     .flex_none()
                     .w(px((width * 0.193).clamp(162., 310.)
-                        - if self.drawer.is_empty() { 0. } else { 36. }))
-                    .child(input(if self.drawer == "Shows" {
+                        - if drawer.is_empty() { 0. } else { 36. }))
+                    .child(input(if drawer == "Shows" {
                         self.pool.query().unwrap_or(&self.finder.query)
                     } else {
                         &self.finder.query
                     })),
             );
-        } else if self.drawer != "Shows" {
+        } else if drawer != "Shows" {
             bar = bar.child(button(cx, "search", "", Search));
         }
-        if !self.drawer.is_empty() {
-            bar = bar.child(button(cx, "close", "", Drawer(self.drawer)));
+        if !drawer.is_empty() {
+            bar = bar.child(button(cx, "close", "", Drawer(drawer)));
         }
         let mut controls = row()
             .flex_none()
@@ -1439,7 +1447,8 @@ impl Desk {
             .bg(crate::theme::chrome(LIGHT))
             .px_2()
             .h(px(42.));
-        match self.drawer {
+        controls = self.welcome.guide_track(controls, welcome::Track::Tools);
+        match drawer {
             "Metronome" => {
                 (controls, body) = self.metronome_controls(controls, body, cx);
             }
@@ -1515,7 +1524,7 @@ impl Desk {
                             )
                         },
                     )
-                    .child(button(cx, "import", "Import shows", Open(self.drawer)))
+                    .child(button(cx, "import", "Import shows", Open(drawer)))
                     .child(button(cx, "add", tr("New show"), New))
                     .when(width < 1080., |b| {
                         b.child(div().w(px(175.)).child(input(&self.finder.query)))
@@ -1710,7 +1719,7 @@ impl Desk {
             .flex_none()
             .bg(crate::theme::chrome(PANEL))
             .child(bar)
-            .when(!self.drawer.is_empty(), |x| {
+            .when(!drawer.is_empty(), |x| {
                 x.h(px(tray_height))
                     .child(controls.id("tray-controls").overflow_x_scroll())
                     .child(body)
@@ -1739,11 +1748,12 @@ impl Render for Desk {
         let side = (width * 0.193).clamp(200., 310.).floor();
         let [left, right, tray] = self.prefs.panes.layout(width, view.height.into());
         let height = f32::from(view.height)
-            - if self.drawer.is_empty() {
+            - if self.welcome.guide_drawer(self.drawer).is_empty() {
                 120.
             } else {
                 80. + tray
             };
+        let menu = self.welcome.guide_menu(self.menu);
         let mut head = row()
             .h(px(26.))
             .flex_none()
@@ -1758,7 +1768,7 @@ impl Render for Desk {
                     if t == "Help" { Page("Help") } else { Menu(t) },
                 )
                 .h_full()
-                .when(self.menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
+                .when(menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
             );
         }
         head = self.recording_badge(head, cx);
@@ -1819,13 +1829,13 @@ impl Render for Desk {
                     .child(self.pane_grip(panes::Edge::Right, right, cx)),
             )
             .child(self.tray(width, tray, cx))
-            .when(!self.drawer.is_empty(), |root| {
+            .when(!self.welcome.guide_drawer(self.drawer).is_empty(), |root| {
                 root.child(self.pane_grip(panes::Edge::Tray, tray, cx))
             });
         root = self.track_panes(root, cx);
         root = self.track_canvas(root, cx);
-        if !self.menu.is_empty() {
-            let (x, items) = match self.menu {
+        if !menu.is_empty() {
+            let (x, items) = match menu {
                 "File" => (
                     0.,
                     vec![
@@ -1848,6 +1858,7 @@ impl Render for Desk {
                         ("Export project with media…", ExportPacked),
                         ("Show text handout (PDF)…", Handout(false)),
                         ("Project text handout (PDF)…", Handout(true)),
+                        ("Export slide image…", Page("Slide image")),
                         ("Quit", Quit),
                     ],
                 ),
@@ -1936,7 +1947,7 @@ impl Render for Desk {
                         .top(px(26.))
                         .left(px(x))
                         .w(px(250.))
-                        .id(self.menu)
+                        .id(menu)
                         .max_h(px((f32::from(view.height) - 34.).max(50.)))
                         .overflow_y_scroll()
                         .bg(crate::theme::chrome(LIGHT))

@@ -29,9 +29,10 @@ Send one JSON object per request. Successful control commands are silent over We
 | [Arrangement edits](arrangement/README.md) | `change_layout`, `disable_slide`, `add_group`, `rearrange_groups` |
 | [Local scripture](../scripture/API.md) | `start_scripture`, `scripture_next`, `scripture_previous` |
 | [Transitions and slide animation](../timeline/API.md) | `change_transition`, `change_slide_timeline_speed` |
-| Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout` |
+| Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout`, [`id_select_stage_layout`](../stage/README.md#switch-the-guests-layout-from-a-controller) |
 | [Live questions, effects and clocks](LIVE.md) | `id_start_effect`, `interaction_start`, `interaction_stop`, `interaction_next`, `interaction_previous`, `start_metronome`, `start_slide_timers` |
 | [Archive local copies](archive/README.md) | `delete_show`, `delete_project`, `restore_show`, `restore_project` with one-time local approval and preview |
+| [Slide image](../slide_image/README.md) | `get_slide_thumbnail` for the locally reviewed still |
 | [Approved thumbnails](thumbnails/README.md) | `get_thumbnail_items`, `get_thumbnail`, `get_pdf_thumbnails` with separate operator approval |
 | [Song usage](../usage/README.md) | `toggle_log_song_usage` with separate session permission, `log_song_usage` status |
 | Played marks | `mark_active_as_played`, `unmark_all_as_played` |
@@ -47,6 +48,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | Timers | `edit_timer`, `get_timers`, `id_start_timer`, `name_start_timer`, `id_pause_timer`, `name_pause_timer`, `id_stop_timer`, `name_stop_timer`, `pause_timers`, `stop_timers`, `timer_seekto`, `timer_seek_add`, `set_next_slide_timer` |
 | Video | `toggle_playing_media`, `pause_video`, `resume_video`, `toggle_media_loop`, `toggle_media_mute`, `video_seekto`, `get_media_loop_state`, `get_playing_video_state` |
 | Audio | `pause_audio`, `resume_audio`, `stop_audio`, `audio_seekto`, `mute`, `change_volume`, `get_playing_audio_data`, `get_playing_audio_state` |
+| [Reviewed live video](../live/API.md) | `get_live_source_permissions`, `start_camera`, `start_screen`, `show_live_source` |
 | [Reviewed recording](../recording/README.md) | `start_output_recording`, `stop_output_recording`, `start_microphone`, `stop_microphone`, `toggle_audio_recording` |
 | [OBS Studio permissions](../obs/README.md#local-api) | `get_obs_permissions`, `obs_set_scene`, `obs_start_livestream`, `obs_stop_livestream`, `obs_start_recording`, `obs_stop_recording` |
 | [Approved playback](playback/README.md) | `get_playback_items`, `start_playlist`, `name_start_playlist`, `play_audio`, `start_audio_effect`, `play_media` |
@@ -156,5 +158,5 @@ Only `action` and `text` are required. The default sender is External. Missing I
 
 - Operator lock and Edit mode block transport changes. An API client cannot release a local operator lock. Requests waiting more than 1.2 seconds for the desk expire.
 - Limits include 8 KiB per input message, 512 KiB per query reply and 64 KiB per event. Subscriptions coalesce missed intervals and retain only the latest sent value per topic.
-- The API exposes the active project, compiled arrangements and selected metadata. Clients can also list saved project names and open editable copies. Project changes are undoable. Saved shelf snapshots stay unchanged. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, arbitrary show editing, stored action execution, camera and screen startup, unreviewed microphone and recording access, starting the built-in broadcaster, launching programs and third-party callbacks are unavailable.
+- The API exposes the active project, compiled arrangements and selected metadata. Clients can also list saved project names and open editable copies. Project changes are undoable. Saved shelf snapshots stay unchanged. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, arbitrary show editing, stored action execution, opening cameras or screens for capture, unreviewed microphone and recording access, starting the built-in broadcaster, launching programs and third-party callbacks are unavailable.
 - The native LAN remote is independently enabled. Its session link allows basic presentation controls, group navigation, text and background visibility, and clear. It does not grant access to the loopback API. Use it on trusted private networks.

@@ -24,6 +24,13 @@ impl Config {
 }
 
 impl Manager {
+    pub(crate) fn source_output_id(&self, i: usize) -> Option<&str> {
+        let profile = self.config.0.get(i)?;
+        if self.is_stage(i) || profile.hidden.media {
+            return None;
+        }
+        Some(self.config.output_id(i)).filter(|id| !id.is_empty())
+    }
     pub(crate) fn route_state(&self, id: &str) -> Result<(usize, bool)> {
         let i = (0..self.count())
             .find(|&i| !id.is_empty() && self.config.output_id(i) == id)

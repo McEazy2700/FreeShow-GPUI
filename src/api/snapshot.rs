@@ -426,7 +426,7 @@ impl Desk {
             "get_output" => self.output(),
             "get_outputs" => self.api_outputs(),
             "get_output_styles" => crate::styles::api_styles()?,
-            "get_stage_layouts" => self.api_stage_layouts(),
+            "get_stage_layouts" => self.peer_layout_flags(self.api_stage_layouts()),
             "get_live_cue" => self.cue_feedback(false),
             "get_next_cue" => self.cue_feedback(true),
             "get_selected_cue" => cue_data(self.show(), self.cue(), self.selection.cue),
@@ -477,6 +477,7 @@ impl Desk {
                 }
             }
             "get_templates" => self.templates.api_templates()?,
+            "get_live_source_permissions" => self.source_permissions(),
             "get_obs_permissions" => self.api_obs_permissions(),
             "get_playback_items" => self.api_playback_items(),
             "get_playlists" => self.api_playlists(),

@@ -762,6 +762,7 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
         "set_template",
         "change_output_style",
         "id_select_output_style",
+        "id_select_stage_layout",
         "change_stage_output_layout",
         "change_variable",
         "edit_timer",
@@ -798,6 +799,9 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     call.reply.send(None).unwrap();
     response(socket, 204);
 }
+
+#[path = "../live/transport.rs"]
+mod source_transport;
 
 #[path = "../recording/transport.rs"]
 mod recording_transport;

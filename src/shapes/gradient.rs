@@ -139,6 +139,47 @@ impl Gradient {
         }
         before.1
     }
+    pub(super) fn print_fill(&self, [w, h]: P, opacity: f32) -> Option<tiny_skia::Shader<'static>> {
+        use tiny_skia::{
+            Color, GradientStop, LinearGradient, Point, RadialGradient, SpreadMode, Transform,
+        };
+        let stops = self
+            .stops
+            .iter()
+            .map(|(pos, c)| {
+                GradientStop::new(
+                    *pos,
+                    Color::from_rgba(c.r, c.g, c.b, c.a * opacity).unwrap_or(Color::TRANSPARENT),
+                )
+            })
+            .collect();
+        let center = Point::from_xy(w * 0.5, h * 0.5);
+        if let Some(deg) = self.angle {
+            let rad = deg.to_radians();
+            let [x, y] = [rad.sin(), -rad.cos()];
+            let span = (w * x.abs() + h * y.abs()) * 0.5;
+            LinearGradient::new(
+                Point::from_xy(center.x - span * x, center.y - span * y),
+                Point::from_xy(center.x + span * x, center.y + span * y),
+                stops,
+                SpreadMode::Pad,
+                Transform::identity(),
+            )
+        } else {
+            let radius = if self.circle {
+                w.hypot(h) * 0.5
+            } else {
+                w * FRAC_1_SQRT_2
+            };
+            let ts = if self.circle {
+                Transform::identity()
+            } else {
+                Transform::from_scale(1., h / w).post_translate(0., (h - h * h / w) * 0.5)
+            };
+            RadialGradient::new(center, center, radius, stops, SpreadMode::Pad, ts)
+        }
+    }
+
     pub(super) fn draw(
         &self,
         win: &mut Window,

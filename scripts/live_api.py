@@ -87,6 +87,8 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
             playback["exercise"](desk,query,send_cmd,profile,path)
         hit(449,52)
         time.sleep(.45)
+        import runpy
+        runpy.run_path(str(ROOT/"src/slide_image/controller.py"))["exercise"](desk,query,send_cmd)
         edit_service(query,send_cmd)
         send_cmd("interaction_start",id="survey")
         send_cmd("interaction_next",id="survey")

@@ -235,11 +235,17 @@ impl Desk {
             }
             stage
         } else {
-            if self.screen.scenes.active() {
+            let mut scene = if self.screen.scenes.active() {
                 self.displays.scene_mask(i, &self.scene_program(i))
             } else {
                 self.displays.scene_mask(i, &self.screen)
+            };
+            if !scene.hide_bg
+                && let Some(frame) = self.live.source_frame(i, self.outputs[i])
+            {
+                scene.motion = Some(frame);
             }
+            scene
         }
     }
     // Update only the shared image pointer for video/camera frames. The rest
@@ -258,12 +264,17 @@ impl Desk {
             if self.screen.hide_bg || !receives_video {
                 continue;
             }
+            let source = self.live.source_frame(i, Some(*handle));
             if handle
                 .update(cx, |o, _, cx| {
                     // Taking a camera live can clear a previously hidden background
                     // on a frame tick, without a separate operator command.
                     o.scene.hide_bg = false;
-                    o.scene.motion = self.screen.motion.clone();
+                    o.scene.motion = if o.stage {
+                        self.screen.motion.clone()
+                    } else {
+                        source.or_else(|| self.screen.motion.clone())
+                    };
                     if o.stage || self.screen.scenes.slide_media(i) {
                         o.scene.video_items = self.screen.video_items.clone();
                     }

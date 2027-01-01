@@ -181,6 +181,9 @@ impl Rotation {
         })
     }
 
+    pub(crate) fn origin(self, w: f32, h: f32) -> [f32; 2] {
+        [self.anchor[0].value(w, 1.), self.anchor[1].value(h, 1.)]
+    }
     pub(crate) fn bounds(self, [x, y, w, h]: Rect, scale: f32) -> Rect {
         let pivot = [
             self.anchor[0].value(w, scale),

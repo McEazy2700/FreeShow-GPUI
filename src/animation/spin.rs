@@ -41,7 +41,7 @@ pub(crate) fn warm() {
 }
 
 #[derive(Clone, Copy)]
-enum Segment {
+pub(crate) enum Segment {
     Move(Point<Pixels>),
     Line(Point<Pixels>),
     Quad(Point<Pixels>, Point<Pixels>),
@@ -92,7 +92,7 @@ struct Key {
     align: String,
     vertical: String,
 }
-type Plan = Arc<Vec<(Hsla, Vec<Segment>)>>;
+pub(crate) type Plan = Arc<Vec<(Hsla, Vec<Segment>)>>;
 thread_local! {
     static CACHE:RefCell<Vec<(Key,Option<Plan>)>>=const { RefCell::new(Vec::new()) };
 }
@@ -266,6 +266,28 @@ fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
     }
     batches.append(&mut markings);
     (!batches.is_empty()).then(|| Arc::new(batches))
+}
+
+// Export on a worker using the same run shaping and paths as the native
+// viewer. The export cache is separate so a file write never contends with
+// projecting the current slide.
+pub(crate) fn print_paths(layer: &Layer, w: f32, h: f32, fonts: &mut FontSystem) -> Option<Plan> {
+    if layer.text.is_empty() || layer.text.len() > 4096 {
+        return None;
+    }
+    build(
+        &Key {
+            text: layer.text.clone(),
+            runs: layer.rich.animation_runs().to_vec(),
+            metrics: layer.rich.animation_metrics(),
+            size: layer.size.clamp(1., 1000.),
+            w,
+            h,
+            align: layer.align.clone(),
+            vertical: layer.vertical.clone(),
+        },
+        fonts,
+    )
 }
 
 pub fn rotated(layer: &Layer, scale: f32, degrees: f32, fonts: &WindowTextSystem) -> Option<Div> {

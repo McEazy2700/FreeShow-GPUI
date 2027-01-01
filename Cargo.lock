@@ -2267,6 +2267,7 @@ dependencies = [
  "snow",
  "symphonia",
  "tempfile",
+ "tiny-skia",
  "tokio",
  "tungstenite",
  "url",

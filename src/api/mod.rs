@@ -1,8 +1,8 @@
 //! Optional, session-scoped FreeShow API. Only the local operator can enable
 //! the listener. A request comes from one live connection, never a document.
 use super::*;
+use anyhow::Context as _;
 pub(crate) mod archive;
-mod thumbnails;
 mod arrangement;
 mod change_variable;
 mod chat;
@@ -14,6 +14,7 @@ mod projects;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod thumbnails;
 mod wire;
 pub(crate) use command::Track;
 use wire::Server;
@@ -24,6 +25,7 @@ pub(super) struct Panel {
     pub(crate) obs_session: std::sync::Arc<()>,
     pub(crate) playback: crate::audio::PlaybackAccess,
     thumbnails: thumbnails::State,
+    pub(crate) still: Option<crate::slide_image::Grant>,
     archive: archive::State,
     projects: projects::Queue,
     port: Field,
@@ -42,6 +44,7 @@ impl Panel {
             obs_session: Default::default(),
             playback: Default::default(),
             thumbnails: thumbnails::State::default(),
+            still: None,
             archive: archive::State::default(),
             projects: projects::Queue::default(),
             port: field("5505", "WebSocket port", 1, w, cx),
@@ -59,6 +62,7 @@ impl Panel {
         self.obs_session = Default::default();
         self.playback = Default::default();
         self.thumbnails.stop(w);
+        self.still = None;
         self.archive = archive::State::default();
         self.server = None;
         self.generation = self.generation.wrapping_add(1);
@@ -228,7 +232,9 @@ impl Desk {
         }
         let action = command::text(data, "action")?;
         if action.starts_with("get_") {
-            let result = if action == "get_scenes" {
+            let result = if action == "get_slide_thumbnail" {
+                self.slide_thumbnail(data, queued.context("Live controller required")?)?
+            } else if action == "get_scenes" {
                 self.open_scenes(w, cx);
                 self.api_scene_list()?
             } else {

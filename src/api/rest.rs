@@ -87,6 +87,7 @@ fn parse_query(query: &str) -> Checked<V> {
             | "delete_project"
             | "restore_project"
             | "get_thumbnail"
+            | "get_slide_thumbnail"
             | "get_pdf_thumbnails"
             | "delete_show"
             | "restore_show"
@@ -104,6 +105,9 @@ fn parse_query(query: &str) -> Checked<V> {
             | "play_media"
             | "start_audio_effect"
             | "start_playlist"
+            | "show_live_source"
+            | "start_camera"
+            | "start_screen"
             | "start_output_recording"
             | "stop_output_recording"
             | "start_microphone"
@@ -127,6 +131,7 @@ fn parse_query(query: &str) -> Checked<V> {
             | "interaction_previous"
             | "change_output_style"
             | "id_select_output_style"
+            | "id_select_stage_layout"
             | "change_stage_output_layout"
     ) {
         return Err(Code::METHOD_NOT_ALLOWED);

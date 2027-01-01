@@ -23,6 +23,7 @@ pub(super) enum Command {
     Content(content::Edit),
     PlaybackStyle(crate::timeline::PlaybackStyle),
     OutputStyle(Option<String>, String),
+    PeerLayout(crate::stage::PeerLayoutRequest),
     StageLayout(Option<String>, String),
     Timeline(crate::timeline::Transport),
     DrawZoom(f32, f32, f32),
@@ -38,6 +39,7 @@ pub(super) enum Command {
     Scene(String),
     ClearScene(Option<String>),
     Jump(String),
+    LiveSource(crate::live::SourceRequest),
     Recording(crate::recording::ApiRequest),
     Obs(crate::obs::ApiRequest),
     StartPlayback(crate::audio::PlaybackStart),
@@ -259,12 +261,19 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
         }
+        "start_camera" | "start_screen" | "show_live_source" => {
+            return Ok(Command::LiveSource(crate::live::SourceRequest::parse(
+                data,
+            )?));
+        }
         "start_output_recording"
         | "stop_output_recording"
         | "start_microphone"
         | "stop_microphone"
         | "toggle_audio_recording" => {
-            return Ok(Command::Recording(crate::recording::ApiRequest::parse(data)?));
+            return Ok(Command::Recording(crate::recording::ApiRequest::parse(
+                data,
+            )?));
         }
         "obs_set_scene"
         | "obs_start_livestream"
@@ -297,6 +306,11 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
                 }
             };
             return Ok(Command::OutputStyle(target, style.to_owned()));
+        }
+        "id_select_stage_layout" => {
+            return Ok(Command::PeerLayout(crate::stage::PeerLayoutRequest::parse(
+                data,
+            )?));
         }
         "change_stage_output_layout" => {
             return Ok(Command::StageLayout(
@@ -569,6 +583,7 @@ impl Desk {
             Command::OutputStyle(output, style) => {
                 self.api_apply_style(output.as_deref(), &style, cx)?
             }
+            Command::PeerLayout(request) => self.api_select_peer_layout(request, queued)?,
             Command::StageLayout(output, layout) => {
                 self.api_stage_layout(output.as_deref(), &layout)?
             }
@@ -618,6 +633,11 @@ impl Desk {
                     .api_seek_timer(&mut self.screen, id.as_deref(), seconds, relative)?
             }
             Command::Video(c) => self.execute(Playback(true, c), w, cx)?,
+            Command::LiveSource(request) => self.api_source(
+                request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+                cx,
+            )?,
             Command::Recording(request) => self.api_recording(
                 request,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,

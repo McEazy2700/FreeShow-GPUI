@@ -2,7 +2,7 @@
 //! A scrolling layer or an active transition schedules its own repaint.
 mod editor;
 mod marquee;
-mod spin;
+pub(crate) mod spin;
 #[cfg(test)]
 mod tests;
 

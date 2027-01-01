@@ -18,7 +18,7 @@ const XML_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_LINES: usize = 100_000;
 const MAX_COLUMN: usize = 65536;
 
-fn reserved_name(name: &str) -> bool {
+pub(crate) fn reserved_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()

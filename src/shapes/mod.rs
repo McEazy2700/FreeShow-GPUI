@@ -240,6 +240,19 @@ impl Art {
             stroke,
         }))
     }
+    pub(crate) fn rounded_path(size: [f32; 2], radii: [f32; 4]) -> Vec<[f32; 2]> {
+        Shape::Rect(radii).points(size, 1., 0.)
+    }
+    pub(crate) fn print_path(&self, size: [f32; 2]) -> Vec<[f32; 2]> {
+        self.shape.points(size, 1., 0.)
+    }
+    pub(crate) fn print_fill(
+        &self,
+        size: [f32; 2],
+        opacity: f32,
+    ) -> Option<tiny_skia::Shader<'static>> {
+        self.gradient.as_ref()?.print_fill(size, opacity)
+    }
     pub(crate) fn shaped(&self) -> bool {
         !matches!(self.shape, Shape::Rect(_))
     }
