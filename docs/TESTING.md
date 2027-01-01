@@ -42,6 +42,20 @@ The Linux workspace passed 990 standard tests. Nine explicit integration or meas
 
 [Preview 28](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53089828345) could not publish. The Linux poll rehearsal used an outdated menu position and clicked Focus mode. The new check reads the Interactions label before clicking. Lobby, open, private review, publish, hide and end passed in the local rerun. The optimized Linux executable for preview 28 passed its self-test and native dependency check at 51,983,832 bytes. Builds and checks on Linux do not verify Windows device drivers or external streaming providers.
 
+## Additional desktop evidence
+
+A Linux revision after preview 31 passed 1,013 standard tests and the separate 315-step operator test in 166 seconds. The following checks used private X11 desktops and disposable profiles. They preceded the final group palette, rendering refinements and Windows provider change.
+
+| Scenario | Observation |
+|---|---|
+| [Show tags](tags-reopened.png) | Assigned two tags, filtered by both tags and a prefix, confirmed deletion, then used Undo and Redo. Reopening retained the selected tags and original project bytes. |
+| [Keyboard navigation](../src/shortcuts/desktop.py) | Enabled the three switches and restarted. Typed 12, stepped forward and back across shows and took a slide by its initial. A disabled cue and locked output each kept the previous audience image. |
+| [Scripture](spoken-review.png) | Used a synthetic local edition. French caption text and a typed range left the audience unchanged until explicit presentation. Checked the first and second verses. No live microphone or provider was used. |
+| [Effects](effect-designer.png) | [Four audience samples](effect-isolation.jpg) show the initial frame, the same frame after a private edit, the newly presented effect and a blackout after Stop. The first two frames matched exactly. |
+| [Paired controller](../src/controller/desktop.py) | The combined Remote and playback rehearsal passed on preview 31 with a private host and controller. An earlier revision reported HTTP 503 during a read-only observation under heavy build load. A successful rerun does not guarantee responsiveness under saturation. |
+
+The [API inventory](../scripts/api_coverage.py) matched 168 of 168 upstream action names to local documentation and source. This is a vocabulary check. It does not establish matching payloads, permissions, results or behavior for every command.
+
 ## Windows regression reference
 
 The [published reference rehearsal](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53079679160) checks the [preview 18 Windows binary](https://github.com/McEazy2700/FreeShow-GPUI/releases/tag/v0.1.0-preview.18) against a pinned SHA-256 digest. Its four shows passed. The rehearsal waits separately for the imported document, the audience transition and the stage notes. Each candidate also runs the same exercise on its own freshly compiled binary. Inspect the two jobs separately.

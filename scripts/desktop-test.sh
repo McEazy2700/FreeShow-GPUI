@@ -67,6 +67,7 @@ FREESHOW_PLAYBACK_TEST=1 FREESHOW_REMOTE_TEST=1 /usr/bin/python3 scripts/live_ap
 /usr/bin/python3 scripts/slide_flags.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/focus_mode/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/desktop.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/scripture/spoken/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/timed.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/song_export/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/slide_image/desktop.py "$1" target/debug/freeshow-gpui
