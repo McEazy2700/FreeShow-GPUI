@@ -106,6 +106,7 @@ impl Desk {
                 let source = Source {
                     index,
                     title: self.displays.title(index),
+                    size: Source::review_size(window, cx)?,
                     window,
                     fps: p.fps,
                     bitrate: p.bitrate,
@@ -173,7 +174,7 @@ impl Desk {
             let s = &r.source;
             let server = r.target.server();
             body=body.child(format!("{} → {server}",s.title))
-              .child(format!("H.264 • {} fps • {} Mb/s • {}",s.fps,s.bitrate/1_000_000,s.mic.as_ref().map_or_else(||"Video only".into(),|m|m.label())))
+              .child(format!("H.264 • {}×{} • {} fps • {} Mb/s • {}",s.size[0]&!1,s.size[1]&!1,s.fps,s.bitrate/1_000_000,s.mic.as_ref().map_or_else(||"Video only".into(),|m|m.label())))
               .when(server.starts_with("rtmp://"),|b|b.child(div().text_color(rgb(0xffbb70)).child("Unencrypted. Anyone monitoring the network can read the stream key and content.")))
               .child("All future content on this audience output will be sent, including cameras and shared screens. Check the destination and permissions before going live.")
               .child(choices().child(key(cx,"Cancel",Action::Cancel)).child(key(cx,"Start stream",Action::Start)));

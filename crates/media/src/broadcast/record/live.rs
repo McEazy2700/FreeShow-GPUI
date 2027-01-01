@@ -48,17 +48,24 @@ pub struct Live {
     binding: Option<capture::Binding>,
 }
 impl Live {
+    /// Snapshot the client geometry without starting a capture or keeping
+    /// the window reserved while the operator checks the destination.
+    #[cfg(windows)]
+    pub fn review_size(hwnd: isize) -> Result<[i32; 2]> {
+        capture::Binding::new(hwnd)?.target().client()
+    }
     /// Call on the owner thread for the specific reviewed audience HWND.
     /// Bitrate is in bits per second. Audio must come from an existing tap.
     pub fn start(
         hwnd: isize,
+        approved: [i32; 2],
         fps: u32,
         bitrate: u32,
         audio: Option<audio::Audio>,
     ) -> Result<(Self, Receiver<Packet>)> {
         #[cfg(not(windows))]
         {
-            let _ = (hwnd, fps, bitrate, audio);
+            let _ = (hwnd, approved, fps, bitrate, audio);
             anyhow::bail!("Live audience encoding requires Windows")
         }
         #[cfg(windows)]
@@ -66,6 +73,10 @@ impl Live {
             settings(fps, bitrate)?;
             let binding = capture::Binding::new(hwnd)?;
             let target = binding.target();
+            ensure!(
+                target.client()? == approved,
+                "Audience size changed. Review again."
+            );
             let stop = Arc::new(AtomicBool::new(false));
             let status = Arc::new(Mutex::new(Status::default()));
             let (halt, stats) = (stop.clone(), status.clone());
@@ -73,7 +84,7 @@ impl Live {
             let worker = std::thread::Builder::new()
                 .name("audience-encoder".into())
                 .spawn(move || {
-                    let result = run(target, fps, bitrate, audio, &halt, &stats, tx);
+                    let result = run(target, approved, fps, bitrate, audio, &halt, &stats, tx);
                     // A local stop revokes the HWND binding immediately. That
                     // can interrupt a pending read, which is a normal shutdown.
                     if halt.load(Ordering::Acquire) {
@@ -314,6 +325,7 @@ impl Codecs {
 #[cfg(windows)]
 fn run(
     target: capture::Target,
+    approved: [i32; 2],
     fps: u32,
     bitrate: u32,
     mic: Option<audio::Audio>,
@@ -327,6 +339,12 @@ fn run(
     let _apt = capture::Apartment::new()?;
     let mut source = capture::Capture::new(target).context("Opening approved audience output")?;
     let crop = source.crop();
+    ensure!(
+        target.client()? == approved
+            && crop.width as i32 == (approved[0] & !1)
+            && crop.height as i32 == approved[1],
+        "Audience size changed. Review again."
+    );
     let (w, h) = (crop.width, crop.height & !1);
     let mut codecs = Codecs::new(w, h, fps, bitrate, mic)?;
     let mut bgra = vec![0; crop.len()];

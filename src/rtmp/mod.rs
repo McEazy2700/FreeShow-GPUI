@@ -13,11 +13,30 @@ struct Source {
     index: usize,
     window: WindowHandle<Output>,
     title: String,
+    size: [i32; 2],
     mic: Option<Permission>,
     fps: u32,
     bitrate: u32,
 }
 impl Source {
+    #[cfg(windows)]
+    fn review_size(window: WindowHandle<Output>, cx: &mut Context<Desk>) -> Result<[i32; 2]> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        window.update(cx, |output, w, _| {
+            ensure!(!output.stage, "Stage output is private");
+            let handle = HasWindowHandle::window_handle(&*w)
+                .map_err(|_| anyhow::anyhow!("Output unavailable"))?;
+            let RawWindowHandle::Win32(native) = handle.as_raw() else {
+                anyhow::bail!("Windows audience output required")
+            };
+            Live::review_size(native.hwnd.get())
+        })?
+    }
+    #[cfg(not(windows))]
+    fn review_size(_: WindowHandle<Output>, _: &mut Context<Desk>) -> Result<[i32; 2]> {
+        anyhow::bail!("Windows audience output required")
+    }
+
     fn current(&self, desk: &Desk, cx: &App) -> bool {
         desk.record_target(self.index, cx) == Some(self.window)
             && self.title == desk.displays.title(self.index)
@@ -34,7 +53,8 @@ impl Source {
                 anyhow::bail!("Windows audience output required")
             };
             let audio = self.mic.as_ref().map(|m| m.attach_rtmp()).transpose()?;
-            let (encoder, rx) = Live::start(native.hwnd.get(), self.fps, self.bitrate, audio)?;
+            let (encoder, rx) =
+                Live::start(native.hwnd.get(), self.size, self.fps, self.bitrate, audio)?;
             worker.attach(rx)?;
             Ok(encoder)
         })?
@@ -63,6 +83,11 @@ impl Session {
     fn poll(&mut self, cx: &mut Context<Desk>) -> Result<bool> {
         if let Some(result) = self.publisher.finished() {
             if !self.stopping {
+                // Capture failure drops the packet sender. Prefer its
+                // diagnostic to a simultaneous receiver disconnect.
+                if let Some(Err(error)) = self.encoder.as_mut().and_then(Live::finished) {
+                    return Err(error);
+                }
                 result?
             }
             return Ok(true);
