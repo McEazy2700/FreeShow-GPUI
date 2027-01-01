@@ -27,6 +27,7 @@ mod formatting;
 mod handout;
 mod indicators;
 mod inline;
+mod interaction;
 mod library;
 mod live;
 mod locale;
@@ -269,6 +270,7 @@ enum Cmd {
     Stage(stage::Action),
     Plan(planning::Action),
     Feed(feeds::Action),
+    Interaction(interaction::Action),
     Variable(variables::Action),
     Page(&'static str),
     Language(usize),
@@ -654,6 +656,7 @@ struct Desk {
     designer: stage::Designer,
     planner: planning::Planner,
     feeds: feeds::Panel,
+    interaction: interaction::Panel,
     variables: variables::Panel,
     controls: controls::Panel,
     fonts: Arc<WindowTextSystem>,
@@ -737,6 +740,7 @@ impl Desk {
             profiles: None,
             performance: Default::default(),
             feeds: Default::default(),
+            interaction: Default::default(),
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
             microphone: Default::default(),
@@ -838,6 +842,7 @@ impl Desk {
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
+                            || d.interaction.sharing()
                             || d.variables.drawing()
                             || d.decoder.is_some()
                             || d.live.running()
@@ -927,6 +932,7 @@ impl Desk {
                         repaint |= d.tick_draws();
                         repaint |= d.metronome_poll();
                         repaint |= d.tick_captions(cx);
+                        repaint |= d.interaction_tick();
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             d.performance_tick(cx);
@@ -1053,6 +1059,8 @@ impl Desk {
         self.performance_guard(cx);
         self.calendar_feed_guard();
         self.feeds.guard(self.page == "Feeds", self.locked);
+        self.interaction
+            .guard(self.page == "Interaction", self.locked);
         self.weather_guard();
         self.guard_boxes();
         self.sync_marks();
@@ -1098,6 +1106,7 @@ impl Desk {
         self.stop_motion(cx);
         self.captions.stop();
         self.feeds.stop();
+        self.interaction.stop();
         self.designer.clear_chat();
         self.screen = Screen::default();
         self.advance_on_end = false;
@@ -1410,6 +1419,7 @@ impl Desk {
                 self.refresh_values(false);
             }
             Feed(action) => self.feed_action(action, w, cx)?,
+            Interaction(action) => self.interaction_command(action, w, cx)?,
             Variable(action) => self.variable_action(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },

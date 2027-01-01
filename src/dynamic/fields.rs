@@ -178,6 +178,11 @@ impl Resolver<'_> {
         {
             return Some(value);
         }
+        if key.starts_with("interaction_")
+            && let Some(value) = self.desk.and_then(|d| d.interaction.resolve(key, t.slot))
+        {
+            return Some(value);
+        }
         if key.starts_with("interaction_") || key.starts_with("txt_") || key.starts_with("rss_") {
             return self.snapshot(key, t);
         }
