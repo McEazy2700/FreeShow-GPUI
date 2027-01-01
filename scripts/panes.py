@@ -29,9 +29,9 @@ def check(binary,folder,reopen):
     from startup import existing_operator
     existing_operator(folder)
     with (OUT/"panes.log").open("ab") as log:
-        app=subprocess.Popen([binary],env={**os.environ,"XDG_DATA_HOME":str(folder)},stdout=log,stderr=subprocess.STDOUT)
+        app=subprocess.Popen([binary],env={**os.environ,"XDG_DATA_HOME":str(folder),"FREESHOW_FRAME_PROBE":"1"},stdout=log,stderr=subprocess.STDOUT)
         try:
-            win=wait_for(lambda:window("FreeShow GPUI"))
+            win=wait_for(lambda:window("FreeShow GPUI - Frame ready"))
             time.sleep(1.6)
             initial=grab(win,"panes-reopen" if reopen else "panes-initial")
             width,height=initial.size
