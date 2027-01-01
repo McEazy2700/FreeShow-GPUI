@@ -28,6 +28,7 @@ cargo test --locked --bin freeshow-gpui video_item::tests::native_trim_transport
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/position.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/resize.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/layers.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/crop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/indicators.py "$1" target/debug/freeshow-gpui
