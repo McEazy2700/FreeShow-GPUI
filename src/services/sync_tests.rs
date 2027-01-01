@@ -233,6 +233,14 @@ impl Desk {
                 self.selection.project = service();
                 self.selection.show = 0;
                 self.selection.cue = 0;
+                // As with a real import, rebuild the editor, slide grid and
+                // project rows before the next GPUI presentation.
+                self.changed(w, cx);
+                assert!(self.order.rows.iter().all(|row| match row {
+                    crate::sections::Row::Show(i) => *i < self.project().shows.len(),
+                    crate::sections::Row::Section { index, .. } =>
+                        *index < self.project().shows.len(),
+                }));
                 self.macro_test_api(true, w, cx);
                 self.handle(Cmd::Page("Services"), w, cx);
                 let path = crate::home().join("local-service.json");
