@@ -6,14 +6,16 @@ use freeshow_media::Control;
 mod api_playlist;
 #[path = "../api/playback/mod.rs"]
 mod playback;
-pub(crate) use playback::{Access as PlaybackAccess, Start as PlaybackStart};
 pub(crate) use playback::Stamp as LocalMedia;
+pub(crate) use playback::{Access as PlaybackAccess, Start as PlaybackStart};
 mod browse;
 mod deck;
 mod effects;
 mod interchange;
 mod model;
 mod panel;
+mod streams;
+pub(crate) use streams::StreamRequest;
 #[cfg(test)]
 mod tests;
 pub(crate) use deck::Mixer;
@@ -72,6 +74,7 @@ enum Transport {
 }
 
 pub(super) struct Library {
+    streams: streams::Panel,
     epoch: Instant,
     paint: Instant,
     lists: Lists,
@@ -116,6 +119,7 @@ impl Library {
             cx.notify()
         });
         Self {
+            streams: Default::default(),
             epoch: Instant::now(),
             paint: Instant::now(),
             name: field(&list.name, "Playlist name", 1, w, cx),
@@ -224,6 +228,7 @@ impl Library {
 
 impl Desk {
     pub(super) fn tick_audio(&mut self, cx: &mut Context<Self>) {
+        self.tick_stream(cx);
         if self.page == "Playlists"
             && self
                 .audio

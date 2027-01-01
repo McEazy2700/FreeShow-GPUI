@@ -47,3 +47,5 @@ The import limit is 8 MiB, 256 playlists and 4096 tracks total per file. M3U sup
 ## Local API playback
 
 To let an authenticated controller start specific audio files or playlists, enable the local API and open **Review playback**. See [approved playback](../api/playback/README.md) for the session controls, deck routing and example requests.
+
+For reviewed, session-only HTTPS MP3 input on Main audio, see [Live MP3 streams](streams/README.md).

@@ -57,6 +57,7 @@ fn times_search_and_invalid_edits() {
 impl Desk {
     pub(crate) fn playlists_check(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         assert!(crate::operator::DATA.get().is_some());
+        self.exercise_stream_reviews(w, cx);
         self.handle(Page("Playlists"), w, cx);
         let original = self.selection.project.audio.clone();
         let temp = tempfile::tempdir().unwrap();

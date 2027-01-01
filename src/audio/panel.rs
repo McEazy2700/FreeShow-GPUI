@@ -57,6 +57,7 @@ impl Desk {
                             .text_color(crate::theme::chrome(0xff58b3))
                             .child("Audio playlists"),
                     )
+                    .child(ui::button(cx, "audio", "Streams", Page("Streams")))
                     .child(fill(if a.lists.len() == 1 {
                         "1 playlist".into()
                     } else {

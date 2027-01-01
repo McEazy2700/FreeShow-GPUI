@@ -3,6 +3,8 @@
 pub mod broadcast;
 pub mod camera;
 mod output;
+mod stream;
+pub use stream::AudioStream;
 #[cfg(any(windows, test))]
 mod readback;
 use anyhow::{Context, Result, ensure};
@@ -54,7 +56,12 @@ struct Shared {
     error: Option<anyhow::Error>,
     status: Status,
 }
+enum Origin {
+    File(url::Url),
+    Stream(mpsc::Receiver<stream::Packet>),
+}
 pub struct Player {
+    streaming: bool,
     caption_clock: Arc<AtomicBool>,
     frame_clock: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
@@ -92,6 +99,16 @@ impl Player {
         let uri = url::Url::from_file_path(path.canonicalize()?)
             .map_err(|_| anyhow::anyhow!("Unsupported media path"))?;
         ensure!(uri.host_str().is_none(), "Choose a local file");
+        Self::run(Origin::File(uri), video, volume, precise, device)
+    }
+    fn run(
+        origin: Origin,
+        video: bool,
+        volume: u8,
+        precise: bool,
+        device: Option<Endpoint>,
+    ) -> Result<Self> {
+        let streaming = matches!(origin, Origin::Stream(_));
         let status = Status {
             paused: false,
             muted: video,
@@ -115,14 +132,41 @@ impl Player {
             .name("freeshow-media".into())
             .spawn(move || {
                 let run = || -> Result<()> {
-                    let mut backend = platform::Backend::open(
-                        uri.as_str(),
-                        video,
-                        volume,
-                        device.as_ref(),
-                        &stopped,
-                    )?;
+                    let mut backend = match origin {
+                        Origin::File(uri) => platform::Backend::open(
+                            uri.as_str(),
+                            video,
+                            volume,
+                            device.as_ref(),
+                            &stopped,
+                        )?,
+                        // Start silently. Mute, pause and volume changes can
+                        // arrive while a remote connection is buffering.
+                        Origin::Stream(rx) => platform::Backend::stream(
+                            stream::Input::prepare(rx, stopped.clone())?,
+                            0,
+                            device.as_ref(),
+                        )?,
+                    };
                     let mut state = status;
+                    if streaming {
+                        let snapshot = out.lock().unwrap();
+                        if stopped.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
+                        state = snapshot.status;
+                        // Producers of streaming controls hold the same lock.
+                        // The last requested value for each setting wins.
+                        while rx.try_recv().is_ok() {}
+                        drop(snapshot);
+                        if state.paused {
+                            backend.control(Control::Pause(true))?;
+                        }
+                        if state.muted {
+                            backend.control(Control::Mute(true))?;
+                        }
+                        backend.control(Control::Volume(state.volume))?;
+                    }
                     let start = Instant::now();
                     let mut received = false;
                     let mut last_position = None;
@@ -211,7 +255,13 @@ impl Player {
                             wake = Duration::ZERO;
                             continue;
                         }
-                        slot.status = state;
+                        if streaming {
+                            // Keep pending UI controls immediate during buffering.
+                            slot.status.position_ms = state.position_ms;
+                            slot.status.ended = state.ended;
+                        } else {
+                            slot.status = state;
+                        }
                         if let Some(frame) = frame {
                             received = true;
                             // A slow consumer must still receive the final
@@ -233,11 +283,13 @@ impl Player {
                     }
                 };
                 if let Err(e) = run() {
-                    out.lock().unwrap().error = Some(e);
+                    out.lock().unwrap().error.get_or_insert(e);
+                    stopped.store(true, Ordering::Release);
                 }
             })
             .context("Start media worker")?;
         Ok(Self {
+            streaming,
             send,
             shared,
             cancelled,
@@ -246,8 +298,25 @@ impl Player {
         })
     }
     pub fn control(&self, c: Control) -> Result<()> {
+        ensure!(
+            !self.streaming || !matches!(c, Control::Seek(_) | Control::Repeat(_)),
+            "Live streams cannot seek or loop"
+        );
         if let Control::Volume(n) = c {
             ensure!(n <= 100, "Maximum volume is 100%");
+        }
+        if self.streaming {
+            let mut slot = self.shared.lock().unwrap();
+            self.send
+                .try_send(c)
+                .context("Stream controls unavailable")?;
+            match c {
+                Control::Pause(v) => slot.status.paused = v,
+                Control::Volume(v) => slot.status.volume = v,
+                Control::Mute(v) => slot.status.muted = v,
+                Control::Seek(_) | Control::Repeat(_) => unreachable!(),
+            }
+            return Ok(());
         }
         if matches!(c, Control::Seek(_)) {
             let mut s = self.shared.lock().unwrap();

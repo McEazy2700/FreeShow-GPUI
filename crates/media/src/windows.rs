@@ -136,12 +136,32 @@ pub(super) struct Backend {
     video: bool,
     surface: Option<Surface>,
     watch: Option<Watch>,
+    stream_cancel: Option<Arc<AtomicBool>>,
     _apartment: Apartment,
 }
 
 impl Backend {
     pub fn open(
         uri: &str,
+        video: bool,
+        volume: u8,
+        device: Option<&Endpoint>,
+        cancelled: &AtomicBool,
+    ) -> Result<Self> {
+        Self::start(Some(uri), None, video, volume, device, cancelled)
+    }
+    pub fn stream(
+        input: super::stream::Input,
+        volume: u8,
+        device: Option<&Endpoint>,
+    ) -> Result<Self> {
+        let flag = input.cancel.clone();
+        Self::start(None, Some(input), false, volume, device, &flag)
+    }
+
+    fn start(
+        uri: Option<&str>,
+        input: Option<super::stream::Input>,
         video: bool,
         volume: u8,
         device: Option<&Endpoint>,
@@ -212,7 +232,14 @@ impl Backend {
                 Ok(())
             },
         ))?;
-        let source = MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(uri))?)?;
+        let stream_cancel = input.as_ref().map(|s| s.cancel.clone());
+        let source = if let Some(input) = input {
+            audio_source(input)?
+        } else {
+            MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(
+                uri.context("Missing media file")?,
+            ))?)?
+        };
         player.SetSource(&source)?;
         if let Some(watch) = &watch {
             watch.check()?;
@@ -227,6 +254,7 @@ impl Backend {
             awaiting: Cell::new(None),
             surface: None,
             watch,
+            stream_cancel,
             _apartment: apartment,
         })
     }
@@ -356,8 +384,53 @@ impl Backend {
 }
 impl Drop for Backend {
     fn drop(&mut self) {
+        if let Some(flag) = &self.stream_cancel {
+            flag.store(true, Ordering::Release);
+        }
         let _ = self.player.Close();
     }
+}
+
+// WinRT receives already delimited audio samples from a bounded queue.
+// The callback captures no COM object, URI, credentials or GPUI state.
+fn audio_source(input: super::stream::Input) -> Result<MediaSource> {
+    use windows::Media::{
+        Core::{
+            AudioStreamDescriptor, MediaStreamSample, MediaStreamSource,
+            MediaStreamSourceSampleRequestedEventArgs,
+        },
+        MediaProperties::AudioEncodingProperties,
+    };
+    use windows::Storage::Streams::DataWriter;
+    let properties = AudioEncodingProperties::CreateMp3(input.rate, input.channels, input.bitrate)?;
+    let descriptor = AudioStreamDescriptor::Create(&properties)?;
+    let source = MediaStreamSource::CreateFromDescriptor(&descriptor)?;
+    source.SetCanSeek(false)?;
+    source.SetBufferTime(TimeSpan {
+        Duration: 2_500_000,
+    })?;
+    let input = std::sync::Mutex::new(input);
+    source.SampleRequested(&TypedEventHandler::<
+        MediaStreamSource,
+        MediaStreamSourceSampleRequestedEventArgs,
+    >::new(move |_, args| {
+        let request = args.ok()?.Request()?;
+        let Some(packet) = input.lock().ok().and_then(|mut i| i.next()) else {
+            return request.SetSample(None::<&MediaStreamSample>);
+        };
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(&packet.data)?;
+        let start = (packet.start_ns / 100) as i64;
+        let sample = MediaStreamSample::CreateFromBuffer(
+            &writer.DetachBuffer()?,
+            TimeSpan { Duration: start },
+        )?;
+        sample.SetDuration(TimeSpan {
+            Duration: (packet.end_ns / 100) as i64 - start,
+        })?;
+        request.SetSample(&sample)
+    }))?;
+    Ok(MediaSource::CreateFromMediaStreamSource(&source)?)
 }
 
 struct Surface {
@@ -478,3 +551,11 @@ impl Surface {
 #[cfg(test)]
 #[path = "windows_ci.rs"]
 mod ci;
+
+#[cfg(test)]
+#[test]
+fn synthetic_stream_builds_a_native_source_without_a_player_or_device() {
+    let _apartment = Apartment::enter().unwrap();
+    let source = audio_source(crate::stream::tests::sample_input()).unwrap();
+    source.Close().unwrap();
+}

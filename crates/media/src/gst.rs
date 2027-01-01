@@ -99,6 +99,7 @@ pub(super) struct Backend {
     pub(super) time_frames: bool,
     pub(super) frame_ms: Option<u64>,
     watch: Option<Watch>,
+    stream: Option<(gst::Element, std::sync::Arc<AtomicBool>)>,
 }
 impl Backend {
     pub fn open(
@@ -157,12 +158,112 @@ impl Backend {
             time_frames: false,
             frame_ms: None,
             watch,
+            stream: None,
         };
         output::before_play(cancelled)?;
         backend.player.set_state(State::Playing)?;
         Ok(backend)
     }
+    pub fn stream(
+        input: super::stream::Input,
+        volume: u8,
+        device: Option<&Endpoint>,
+    ) -> Result<Self> {
+        Self::stream_to(input, volume, device, "autoaudiosink")
+    }
+    fn stream_to(
+        mut input: super::stream::Input,
+        volume: u8,
+        device: Option<&Endpoint>,
+        default_sink: &str,
+    ) -> Result<Self> {
+        use gstreamer_app::{AppSrc, AppSrcCallbacks};
+        gst::init()?;
+        let cancelled = input.cancel.clone();
+        let watch = device.map(Watch::start).transpose()?;
+        let sink = if let Some(w) = &watch {
+            let pin = &w.pin;
+            output::resolve(pin, Ok(devices(&w.monitor)))?
+                .create_element(None)
+                .map_err(|_| pin.failure("could not be opened by GStreamer"))?
+        } else {
+            gst::ElementFactory::make(default_sink)
+                .property("sync", true)
+                .build()?
+        };
+        let caps = gst::Caps::builder("audio/mpeg")
+            .field("mpegversion", 1i32)
+            .field("layer", 3i32)
+            .field("rate", input.rate as i32)
+            .field("channels", input.channels as i32)
+            .build();
+        let source = AppSrc::builder()
+            .caps(&caps)
+            .format(gst::Format::Time)
+            .max_bytes(16384)
+            .callbacks(
+                AppSrcCallbacks::builder()
+                    .need_data(move |src, _| {
+                        let Some(packet) = input.next() else {
+                            let _ = src.end_of_stream();
+                            return;
+                        };
+                        let mut buffer = gst::Buffer::from_mut_slice(packet.data);
+                        let writable = buffer.make_mut();
+                        writable.set_pts(ClockTime::from_nseconds(packet.start_ns));
+                        writable.set_duration(ClockTime::from_nseconds(
+                            packet.end_ns - packet.start_ns,
+                        ));
+                        let _ = src.push_buffer(buffer);
+                    })
+                    .build(),
+            )
+            .build();
+        let parser = gst::ElementFactory::make("mpegaudioparse").build()?;
+        let decoder = gst::ElementFactory::make("mpg123audiodec")
+            .build()
+            .context("Install the GStreamer MP3 decoder")?;
+        let convert = gst::ElementFactory::make("audioconvert").build()?;
+        let resample = gst::ElementFactory::make("audioresample").build()?;
+        let gain = gst::ElementFactory::make("volume")
+            .property("volume", volume as f64 / 100.)
+            .build()?;
+        let pipeline = gst::Pipeline::new();
+        let parts = [
+            source.upcast_ref::<gst::Element>(),
+            &parser,
+            &decoder,
+            &convert,
+            &resample,
+            &gain,
+            &sink,
+        ];
+        pipeline.add_many(parts)?;
+        gst::Element::link_many(parts)?;
+        let bus = pipeline.bus().context("Missing audio bus")?;
+        output::before_play(&cancelled)?;
+        if let Some(watch) = &watch {
+            watch.check()?;
+        }
+        let backend = Self {
+            player: pipeline.upcast(),
+            bus,
+            sink: None,
+            time_frames: false,
+            frame_ms: None,
+            watch,
+            stream: Some((gain, cancelled)),
+        };
+        backend.player.set_state(State::Playing)?;
+        Ok(backend)
+    }
+
     pub fn control(&self, cmd: Control) -> Result<()> {
+        let gain = self
+            .stream
+            .as_ref()
+            .map(|(gain, _)| gain)
+            .unwrap_or(&self.player);
         match cmd {
             Control::Pause(paused) => {
                 self.player.set_state(if paused {
@@ -171,8 +272,8 @@ impl Backend {
                     State::Playing
                 })?;
             }
-            Control::Volume(v) => self.player.set_property("volume", v as f64 / 100.),
-            Control::Mute(m) => self.player.set_property("mute", m),
+            Control::Volume(v) => gain.set_property("volume", v as f64 / 100.),
+            Control::Mute(m) => gain.set_property("mute", m),
             Control::Repeat(_) => {}
             Control::Seek(ms) => self.player.seek_simple(
                 gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
@@ -242,6 +343,9 @@ impl Backend {
 }
 impl Drop for Backend {
     fn drop(&mut self) {
+        if let Some((_, flag)) = &self.stream {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
         let _ = self.player.set_state(State::Null);
     }
 }
@@ -267,4 +371,26 @@ mod tests {
         p.set("device.api", "pipewire");
         assert_ne!(identity(&p).as_deref(), Some(old.as_str()));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn live_stream_uses_native_mp3_parser_and_clock_without_speakers() {
+    use std::time::{Duration, Instant};
+    let mut sink =
+        Backend::stream_to(crate::stream::tests::sample_input(), 25, None, "fakesink").unwrap();
+    sink.control(Control::Mute(true)).unwrap();
+    sink.control(Control::Volume(12)).unwrap();
+    let mut state = Status::default();
+    let begin = Instant::now();
+    while !state.ended {
+        assert!(sink.tick(&mut state).unwrap().is_none());
+        sink.position(&mut state);
+        assert!(
+            begin.elapsed() < Duration::from_secs(6),
+            "Native stream stalled"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(state.position_ms >= 300, "{state:?}");
 }
