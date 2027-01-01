@@ -336,6 +336,7 @@ enum Cmd {
     ToggleOutput(bool),
     Fullscreen,
     TogglePanels,
+    FullColors,
     FocusMode,
     MuteMain,
     ImportClipboard,
@@ -579,6 +580,7 @@ impl Editor {
     }
     fn changed(&self, show: &Show, cx: &App) -> bool {
         self.item_changed(cx)
+            || self.animation.group_changed()
             || self.position.changed()
             || self.transition_changed.contains(&true)
             || value(&self.title, cx) != show.name()
@@ -671,6 +673,8 @@ impl Editor {
                 )?;
             }
         }
+        self.animation
+            .write_groups(&mut s.data["slides"][&c.id]["items"])?;
         self.position
             .commit(&mut s.data["slides"][&c.id]["items"])?;
         s.data["name"] = json!(title);
@@ -1799,6 +1803,10 @@ impl Desk {
             }
             Outputs(a) => self.display_action(a, w, cx)?,
             AudienceStyle(a) => self.style_action(a, w, cx)?,
+            FullColors => {
+                self.prefs.full_colors = !self.prefs.full_colors;
+                self.prefs.save()?;
+            }
             ViewMode(mode) => {
                 self.prefs.mode = mode;
                 self.reveal();
@@ -1979,10 +1987,7 @@ impl Desk {
             }
             Shape(a) => self.shape_command(a)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
-            Animate(action) => self
-                .editor
-                .animation
-                .command(action, self.editor.transitions[0]),
+            Animate(action) => self.animate_item(action)?,
             TransitionEdit(media, field) => {
                 use transition::{DIRECTIONS, EASINGS, KINDS, cycle};
                 let i = media as usize;

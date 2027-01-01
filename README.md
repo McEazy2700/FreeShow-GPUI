@@ -42,6 +42,8 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 ## Compatibility
 
+- **Slide indicators** in the grid show timing, linked media, overlays and other settings for each layout occurrence. Hover to see the action. Click an indicator to remove that setting or change a video mode. Ctrl+Z undoes the edit. The notes icon opens Edit without taking the slide live. View → Full group colors fills the caption with its group color.
+
 - **[Weather cards](src/weather/README.md)** can embed a local MET Norway forecast in a show. The operator can review and request a refresh for specific coordinates. No background downloads or automatic location lookup.
 
 - **[WebRTC](src/whip/README.md)** uses native WHIP signaling for a reviewed Windows audience stream with optional Opus voice.

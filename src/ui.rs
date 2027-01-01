@@ -1,3 +1,4 @@
+mod badges;
 use super::*;
 use crate::locale::tr;
 
@@ -168,6 +169,7 @@ impl Desk {
                 self.show().cues.len(),
                 cx.processor(|d, range: std::ops::Range<usize>, _, cx| {
                     range
+                        .take_while(|&i| i < d.show().cues.len())
                         .map(|i| {
                             let c = &d.show().cues[i];
                             button(cx, "", format!("{}   {}", i + 1, c.group), Take(i))
@@ -367,6 +369,9 @@ impl Desk {
                         };
                         let mut line = row().pl(px(4.)).h(px(height));
                         for &n in d.rows.row(r) {
+                            if n >= d.show().cues.len() {
+                                continue;
+                            }
                             let resolved = grid.resolve(n, Some(d));
                             let cue = resolved.as_ref().unwrap_or(&d.show().cues[n]);
                             let active = d.screen.position.as_ref().is_some_and(|(k, i)| {
@@ -382,22 +387,47 @@ impl Desk {
                             let caption = row()
                                 .w(px(tw))
                                 .h(px(24.))
-                                .bg(crate::theme::chrome(0x161620))
+                                .bg(if d.prefs.full_colors {
+                                    rgb(cue.accent)
+                                } else {
+                                    crate::theme::chrome(0x161620)
+                                })
                                 .border_b_2()
                                 .border_color(rgb(cue.accent))
-                                .text_color(rgb(cue.accent))
+                                .text_color(rgb(if d.prefs.full_colors {
+                                    badges::contrast(cue.accent)
+                                } else {
+                                    cue.accent
+                                }))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::BOLD)
                                 .px_1()
-                                .child((n + 1).to_string())
+                                .when(cue.child, |r| {
+                                    r.child(div().w(px(3.)).h(px(14.)).mr_1().bg(rgb(
+                                        if d.prefs.full_colors {
+                                            badges::contrast(cue.accent)
+                                        } else {
+                                            cue.accent
+                                        },
+                                    )))
+                                })
+                                .child(
+                                    div()
+                                        .text_color(if d.prefs.full_colors {
+                                            rgb(badges::contrast(cue.accent))
+                                        } else {
+                                            theme::chrome(MUTED)
+                                        })
+                                        .child((n + 1).to_string()),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
                                         .text_center()
                                         .truncate()
                                         .child(cue.group.clone()),
-                                )
-                                .when(cue.delay > 0, |x| x.child(icon("timer", 13., TEXT)));
+                                );
+                            let caption = d.caption_flags(caption, n, tw, cx);
                             line = line.child(
                                 col()
                                     .id(("slide", n))
@@ -470,6 +500,9 @@ impl Desk {
                                         )
                                     })
                                     .relative()
+                                    .when(mode.tiled() && mode != Mode::Simple, |v| {
+                                        v.children(d.slide_flags(n, tw, cx))
+                                    })
                                     .when(marked, |v| {
                                         v.child(
                                             div()
@@ -1981,6 +2014,14 @@ impl Render for Desk {
                         ("Mute main audio", MuteMain),
                         ("Settings", Page("Settings")),
                         ("Interactions", Page("Interaction")),
+                        (
+                            if self.prefs.full_colors {
+                                "Underline group colors"
+                            } else {
+                                "Full group colors"
+                            },
+                            FullColors,
+                        ),
                     ],
                 ),
             };

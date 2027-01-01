@@ -701,10 +701,8 @@ fn items_with_media(
             } else {
                 hide_text
             };
-            if !hidden && let Some(turn) = layer.rotation {
-                if let Some(turned) =
-                    turn.draw(layer, original, scale, opacity, pose.rotation, fonts)
-                {
+            if !hidden && let Some((turn, extra)) = crate::animation::turn(layer, pose.rotation) {
+                if let Some(turned) = turn.draw(layer, original, scale, opacity, extra, fonts) {
                     view = view.child(turned);
                     continue;
                 }
