@@ -1,15 +1,12 @@
 //! WinRT owns demux, decode, clock and audio sync. Copy only frames that are
 //! requested by the player worker, reusing the same two Direct3D surfaces.
-use super::{Control, Endpoint, Frame, Status, output};
+use super::{Control, Endpoint, Frame, Status, output, readback::Seek};
 use anyhow::{Context as _, Result, ensure};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, time::Instant};
 use windows::{
     Devices::Enumeration::{
         DeviceClass, DeviceInformation, DeviceInformationUpdate, DeviceWatcher,
@@ -135,7 +132,7 @@ pub(super) struct Backend {
     player: MediaPlayer,
     session: MediaPlaybackSession,
     events: Arc<Events>,
-    awaiting: Cell<Option<(u64, Instant)>>,
+    awaiting: Cell<Option<Seek>>,
     video: bool,
     surface: Option<Surface>,
     watch: Option<Watch>,
@@ -233,32 +230,43 @@ impl Backend {
             _apartment: apartment,
         })
     }
+    fn set_position(&self, ms: u64) -> Result<()> {
+        self.events.ended.store(false, Ordering::Release);
+        self.events.frame.store(false, Ordering::Release);
+        self.events.seek_complete.store(false, Ordering::Release);
+        self.session.SetPosition(TimeSpan {
+            Duration: ms.saturating_mul(10000).min(i64::MAX as u64) as i64,
+        })?;
+        Ok(())
+    }
+
     pub fn control(&self, command: Control) -> Result<()> {
         match command {
             Control::Pause(true) => self.player.Pause()?,
             Control::Pause(false) => {
-                self.awaiting.set(None);
+                if let Some(seek) = self.awaiting.take()
+                    && seek.priming
+                {
+                    self.set_position(seek.target)?;
+                }
                 self.player.Play()?;
             }
             Control::Volume(v) => self.player.SetVolume(v as f64 / 100.)?,
             Control::Mute(m) => self.player.SetIsMuted(m)?,
             Control::Repeat(r) => self.player.SetIsLoopingEnabled(r)?,
             Control::Seek(ms) => {
-                self.events.ended.store(false, Ordering::Release);
-                self.events.frame.store(false, Ordering::Release);
-                self.events.seek_complete.store(false, Ordering::Release);
                 if self.video {
-                    self.awaiting.set(Some((ms, Instant::now())));
+                    self.awaiting.set(Some(Seek::new(ms, Instant::now())));
                 }
-                self.session.SetPosition(TimeSpan {
-                    Duration: ms.saturating_mul(10000).min(i64::MAX as u64) as i64,
-                })?;
+                self.set_position(ms)?;
             }
         }
         Ok(())
     }
     pub fn position(&self, state: &mut Status) {
-        if let Ok(t) = self.session.Position() {
+        if let Some(seek) = self.awaiting.get() {
+            state.position_ms = seek.target;
+        } else if let Ok(t) = self.session.Position() {
             state.position_ms = t.Duration.max(0) as u64 / 10000;
         }
         if let Ok(t) = self.session.NaturalDuration() {
@@ -276,25 +284,24 @@ impl Backend {
         if self.events.ended.swap(false, Ordering::AcqRel) && !state.repeat {
             state.ended = true;
         }
-        let ready = if let Some((target, started)) = self.awaiting.get()
+        let ready = if let Some(seek) = self.awaiting.get()
             && state.paused
         {
-            // While paused WinRT may raise SeekCompleted without a separate
-            // VideoFrameAvailable. Check both completion and target clock
-            // before probing the held frame, including on a retry.
-            let elapsed = started.elapsed();
             let completed = self.events.seek_complete.load(Ordering::Acquire);
-            if !completed && elapsed < Duration::from_millis(750) {
-                return Ok(None);
-            }
-            let position = self.session.Position()?.Duration.max(0) as u64 / 10000;
-            if position.abs_diff(target) > 100 {
+            let now = Instant::now();
+            if seek.priming {
+                if let Some(restored) = seek.restore(now, completed) {
+                    self.set_position(restored.target)?;
+                    self.awaiting.set(Some(restored));
+                }
                 return Ok(None);
             }
             let available = self.events.frame.swap(false, Ordering::AcqRel);
-            // A no-op seek can omit both events. Give arriving samples one
-            // worker interval before explicitly requesting the held surface.
-            available || elapsed >= Duration::from_millis(100)
+            if !seek.can_probe(now, completed, available) {
+                return Ok(None);
+            }
+            let position = self.session.Position()?.Duration.max(0) as u64 / 10000;
+            position.abs_diff(seek.target) <= 100
         } else {
             self.awaiting.set(None);
             self.events.frame.swap(false, Ordering::AcqRel)
@@ -320,14 +327,20 @@ impl Backend {
             .as_ref()
             .unwrap()
             .frame(&self.player, state.paused);
-        if let Some((target, started)) = self.awaiting.get() {
-            let Some(frame) = super::readback::after_seek(copy, started.elapsed())? else {
-                // Keep awaiting armed. The next tick must retry even if
-                // VideoFrameAvailable never fires again while paused.
+        if let Some(seek) = self.awaiting.get() {
+            let Some(frame) = super::readback::after_seek(copy, seek.started.elapsed())? else {
+                let duration = self
+                    .session
+                    .NaturalDuration()
+                    .map_or(0, |v| v.Duration.max(0) as u64 / 10000);
+                if let Some((prime, position)) = seek.retry(Instant::now(), duration) {
+                    self.set_position(position)?;
+                    self.awaiting.set(Some(prime));
+                }
                 return Ok(None);
             };
             let position = self.session.Position()?.Duration.max(0) as u64 / 10000;
-            if position.abs_diff(target) > 100 {
+            if position.abs_diff(seek.target) > 100 {
                 return Ok(None);
             }
             self.awaiting.set(None);
