@@ -956,6 +956,7 @@ impl Desk {
             "Controls" => self.controls_panel(main, cx),
             "Playlists" => self.playlists_panel(main, cx),
             "API" => self.api_panel(main, cx),
+            "Services" => self.services_panel(main, cx),
             "S3" => self.s3_panel(main, cx),
             "Chat" => self.chat_panel(main, cx),
             "OBS" => self.obs_panel(main, cx),
@@ -1215,6 +1216,12 @@ impl Desk {
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(button(cx, "text", "Text and RSS feeds", Page("Feeds")))
             .child(button(cx, "text", "Interactions", Page("Interaction")))
+            .child(button(
+                cx,
+                "calendar",
+                "Planning Center Services",
+                Page("Services"),
+            ))
             .child(self.profile_settings(cx))
             .child(button(cx, "paint", "Themes", Page("Themes")))
             .child(button(cx, "text", tr("Language"), Page("Language")))
@@ -1337,7 +1344,7 @@ impl Desk {
                 body = body.child(content);
             }
             "Player" => {
-                let (head, content) = self.player_tray(cx);
+                let (head, content) = self.slide_video_tray(cx);
                 controls = controls.child(head);
                 body = body.child(content);
             }
@@ -1615,6 +1622,7 @@ impl Render for Desk {
         self.presented.update(self.screen.program_frame(), w);
         self.live.retire(w);
         self.preview.retire(w);
+        self.slide_videos.presented.update(&self.screen, w);
         self.screen.animate(w);
         self.animate_effect_preview(w);
         let view = w.viewport_size();

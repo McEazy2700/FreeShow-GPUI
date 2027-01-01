@@ -62,6 +62,7 @@ mod screen;
 mod scripture;
 mod search;
 mod sections;
+mod services;
 mod session;
 mod shapes;
 mod shortcuts;
@@ -80,6 +81,7 @@ mod transition;
 mod ui;
 mod variables;
 mod video;
+mod video_item;
 mod views;
 mod visualizer;
 mod weather;
@@ -362,6 +364,7 @@ enum Cmd {
     Audio(usize),
     Effect(effects::Action),
     CueVideo(cue_player::Action),
+    SlideVideo(video_item::Action),
     Motion(Option<usize>),
     Playback(bool, freeshow_media::Control),
     Overlay(usize),
@@ -671,6 +674,7 @@ struct Desk {
     macros: macros::Deck,
     api: api::Panel,
     s3: Option<s3::Panel>,
+    services: Option<services::Panel>,
     probe_frame: bool,
     routing: routing::Panel,
     shortcuts: shortcuts::Preferences,
@@ -738,6 +742,7 @@ struct Desk {
     player: Player,
     writer: session::Writer,
     presented: video::Presented,
+    slide_videos: video_item::Deck,
     effects: effects::Panel,
     preview: cue_player::Preview,
     decoder: Option<video::Decoder>,
@@ -776,6 +781,7 @@ impl Desk {
             themes: theme::Manager::load(w),
             api: api::Panel::new(w, cx),
             s3: None,
+            services: None,
             probe_frame: std::env::var_os("FREESHOW_FRAME_PROBE").is_some_and(|v| v == "1"),
             routing: routing::Panel::new(),
             shortcuts: shortcuts::Preferences::new(w, cx),
@@ -843,6 +849,7 @@ impl Desk {
             player: Player::default(),
             writer,
             presented: Default::default(),
+            slide_videos: Default::default(),
             effects: Default::default(),
             preview: Default::default(),
             decoder: None,
@@ -870,9 +877,11 @@ impl Desk {
                         let visual_motion = visual_motion | d.metronome_motion(cx);
                         d.tick_preview(cx);
                         let mut frame_ready = d.poll_live(cx);
+                        frame_ready |= d.tick_slide_videos();
                         interval = if d.preview.active()
                             || d.interaction.sharing()
                             || d.designer.chat_connected()
+                            || d.slide_videos.running()
                             || d.variables.drawing()
                             || d.decoder.is_some()
                             || d.live.running()
@@ -1091,6 +1100,7 @@ impl Desk {
             .guard(self.page == "Interaction", self.locked);
         self.weather_guard();
         self.guard_boxes();
+        self.guard_slide_videos();
         self.guard_stage_chat();
         self.sync_marks();
         self.tick_captions(cx);
@@ -1122,6 +1132,9 @@ impl Desk {
             self.end_gesture();
         }
         self.obs.permission(self.page == "OBS" && !self.locked);
+        if self.page != "Services" || self.locked {
+            self.services = None;
+        }
         if self.page != "S3" || self.locked {
             self.s3 = None;
         }
@@ -1133,6 +1146,7 @@ impl Desk {
         cx.notify();
     }
     fn clear_program(&mut self, cx: &mut Context<Self>) {
+        self.stop_slide_videos();
         self.stop_motion(cx);
         self.captions.stop();
         self.feeds.stop();
@@ -1414,6 +1428,9 @@ impl Desk {
             Profile(action) => self.profile_action(action, w, cx)?,
             Performance(action) => self.performance.command(action),
             Page(p) => {
+                if p == "Services" && self.services.is_none() && !self.locked {
+                    self.services = Some(services::Panel::new(w, cx));
+                }
                 if p == "S3" && self.s3.is_none() && !self.locked {
                     self.s3 = Some(s3::Panel::new(w, cx));
                 }
@@ -1474,6 +1491,7 @@ impl Desk {
             }
             NewProject => {
                 self.archive_session()?;
+                self.stop_slide_videos();
                 self.checkpoint();
                 self.selection = Selection {
                     project: Project::empty(),
@@ -1552,7 +1570,10 @@ impl Desk {
             }
             Clear(layer) => match layer {
                 "Text" => self.screen.toggle_text(),
-                "Media" if self.live.on_air() => self.stop_motion(cx),
+                "Media" if self.live.on_air() => {
+                    self.stop_slide_videos();
+                    self.stop_motion(cx);
+                }
                 "Media" => {
                     self.stop_boxes();
                     self.screen.hide_bg = !self.screen.hide_bg;
@@ -1642,6 +1663,7 @@ impl Desk {
             }
             Effect(a) => self.effect_action(a)?,
             CueVideo(a) => self.preview_action(a, cx)?,
+            SlideVideo(a) => self.video_item_action(a)?,
             Motion(i) => {
                 if self.wait_for_video {
                     self.advance_on_end = false;

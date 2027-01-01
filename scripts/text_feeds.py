@@ -51,7 +51,7 @@ dialog.destroy()
 
 
 @contextmanager
-def picker(files):
+def picker(files, label="Review local text file"):
     with subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
                           stdout=subprocess.PIPE, text=True) as daemon:
         try:
@@ -76,7 +76,7 @@ def picker(files):
             def choose(conn, sender, path, iface, method, args, reply):
                 _, title, opts = args.unpack()
                 assert method == "OpenFile" and title == "Open File"
-                assert opts["accept_label"] == "Review local text file"
+                assert opts["accept_label"] == label
                 assert not opts.get("directory") and not opts.get("multiple")
                 key = sender[1:].replace(".", "_")
                 token = opts["handle_token"]
