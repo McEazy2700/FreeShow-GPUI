@@ -12,7 +12,7 @@ from visual import OUT, grab, send, wait_for, window
 
 def run(binary, data, repeat):
     profile = data / "FreeShow-GPUI"
-    env = dict(os.environ, XDG_DATA_HOME=str(data), FREESHOW_FRAME_PROBE="1", LANG="en_US.UTF-8")
+    env = dict(os.environ, XDG_DATA_HOME=str(data), FREESHOW_FRAME_PROBE="1", LANG="C.UTF-8", LC_ALL="C.UTF-8")
     with (OUT / "welcome.log").open("ab") as log:
         app = subprocess.Popen([binary], env=env, stdout=log, stderr=log)
         try:
@@ -39,7 +39,8 @@ def run(binary, data, repeat):
                 send("Escape")
                 send("Return")
                 wait_for(lambda: marker.exists())
-            assert marker.read_text().strip() in {"12", "24"}
+            assert marker.read_text().strip() == "24"
+            assert (profile / "language.txt").read_text().strip() == "en"
 
             def operator():
                 shot = read("welcome-reopen" if repeat else "welcome-finished")
