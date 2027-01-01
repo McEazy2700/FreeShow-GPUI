@@ -1,6 +1,7 @@
 use super::{Operation, Project, Show, V, json};
 use anyhow::{Context as _, Result, ensure};
 use std::collections::HashSet;
+mod advance;
 
 fn unlocked(value: &V) -> Result<()> {
     ensure!(
@@ -160,6 +161,16 @@ pub(super) fn prepare(old: &Show, op: &Operation) -> Result<Option<Show>> {
     validate(old, active)?;
     let order = rows(old, active)?;
     let mut next = match op {
+        Operation::Advance {
+            seconds,
+            expected_layout,
+        } => {
+            ensure!(
+                expected_layout.as_deref().is_none_or(|id| id == active),
+                "Active layout changed"
+            );
+            return advance::apply(old, order, *seconds);
+        }
         Operation::Layout(id) => {
             if id == active {
                 return Ok(None);

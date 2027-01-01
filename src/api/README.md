@@ -28,7 +28,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | [Show content](content/README.md) | `get_templates`, `set_plain_text`, `set_show`, `set_template`, `create_show` |
 | [Show transposition](../transpose/README.md) | `transpose_show_up`, `transpose_show_down` |
 | [Project Home and active project edits](projects/README.md) | `get_projects` with `scope: "shelf"`, `id_select_project`, `index_select_project`, `name_select_project`, `create_project`, `rename_project`, `add_to_project`, `remove_project_item` |
-| [Arrangement edits](arrangement/README.md) | `change_layout`, `disable_slide`, `add_group`, `rearrange_groups` |
+| [Arrangement edits](arrangement/README.md) | `change_layout`, `disable_slide`, `add_group`, `rearrange_groups`, [`set_next_slide_timer`](arrangement/README.md#automatic-slide-advance) |
 | [Local scripture](../scripture/API.md) | `start_scripture`, `scripture_next`, `scripture_previous` |
 | [Transitions and slide animation](../timeline/API.md) | `change_transition`, `change_slide_timeline_speed` |
 | Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout`, [`id_select_stage_layout`](../stage/README.md#switch-the-guests-layout-from-a-controller) |
@@ -82,6 +82,10 @@ The three output lists are local extensions. Query `get_outputs` for each window
 ```json
 {"action":"change_stage_output_layout","outputId":"stage","stageLayoutId":"follow"}
 ```
+
+### Automatic slide advance
+
+**Change for previous GPUI controllers.** `{"action":"set_next_slide_timer","value":7}` now saves a seven-second delay across the selected arrangement and marks the last occurrence to return to the start. This follows FreeShow's layout behavior. It takes effect on the next take. For the previous one-shot countdown use `{"action":"set_next_slide_timer","scope":"live","value":7}`. Use authenticated WebSocket or REST POST for either form. GET now returns 405. OSC keeps its one-shot behavior. See [timing, loop markers and Undo](arrangement/README.md#automatic-slide-advance).
 
 ### Saved changes
 

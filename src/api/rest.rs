@@ -95,6 +95,7 @@ fn parse_query(query: &str) -> Checked<V> {
             | "delete_show"
             | "restore_show"
             | "remove_project_item"
+            | "set_next_slide_timer"
             | "change_layout"
             | "disable_slide"
             | "add_group"

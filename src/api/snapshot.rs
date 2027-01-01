@@ -14,9 +14,14 @@ fn slide_projection(show: &Show, c: &Cue) -> V {
     let global = label(string(&show.data["slides"][&c.id]["globalGroup"]));
     json!({"group":label(&c.group),"globalGroup":global,"items":[{"type":"text","lines":[{"text":[{"value":clipped(&c.text,8192)}]}]}]})
 }
-fn reference(c: &Cue, index: usize) -> V {
+fn reference(show: &Show, c: &Cue, index: usize) -> V {
     json!({"id":label(&c.id),"layoutIndex":c.index,"index":index,
-        "type":if c.child{"child"}else{"parent"},"data":{"disabled":c.disabled}})
+        "type":if c.child{"child"}else{"parent"},"data":timing(show,c)})
+}
+// Expose only compiled timing and flags, never the raw layout entry. It can
+// contain local file names, notes, action arguments and private device IDs.
+fn timing(show: &Show, c: &Cue) -> V {
+    json!({"disabled":c.disabled,"nextTimer":c.delay,"end":show.options(c)["end"]==true})
 }
 pub(super) fn library(action: &str, data: &V, p: &Project, selected: usize) -> Result<V> {
     if matches!(action, "get_projects" | "get_project" | "get_shows") {
@@ -85,7 +90,7 @@ pub(super) fn library(action: &str, data: &V, p: &Project, selected: usize) -> R
             show.cues
                 .iter()
                 .enumerate()
-                .map(|(i, c)| reference(c, i))
+                .map(|(i, c)| reference(show, c, i))
                 .collect(),
         ));
     }
@@ -115,14 +120,16 @@ pub(super) fn library(action: &str, data: &V, p: &Project, selected: usize) -> R
         if c.child {
             children.push(label(&c.id));
             if let Some(parent) = order.last_mut() {
-                parent["children"][label(&c.id)] = json!({"disabled":c.disabled});
+                parent["children"][label(&c.id)] = timing(show, c);
             }
         } else {
             if let Some(previous) = order.last() {
                 slides[string(&previous["id"])]["children"] = json!(children);
             }
             children.clear();
-            order.push(json!({"id":label(&c.id),"disabled":c.disabled}));
+            let mut row = timing(show, c);
+            row["id"] = json!(label(&c.id));
+            order.push(row);
         }
     }
     if let Some(parent) = order.last() {

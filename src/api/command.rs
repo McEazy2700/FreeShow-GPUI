@@ -573,12 +573,16 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
                 id()?.into()
             },
         },
-        "set_next_slide_timer" => A::Countdown(
-            data["value"]
-                .as_u64()
-                .filter(|n| *n <= 86400)
-                .ok_or_else(|| anyhow::anyhow!("Invalid delay"))?,
-        ),
+        "set_next_slide_timer" if data["scope"] == "live" => {
+            ensure!(
+                data.as_object().is_some_and(|o| o
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "action" | "scope" | "value"))),
+                "Unexpected live countdown option"
+            );
+            A::Countdown(arrangement::advance_seconds(data)?)
+        }
+        "set_next_slide_timer" => return Ok(Command::Arrangement(arrangement::parse(data)?)),
         "toggle_playing_media" => A::VideoToggle,
         "pause_video" | "resume_video" => {
             return Ok(Command::Video(Media::Pause(action == "pause_video")));

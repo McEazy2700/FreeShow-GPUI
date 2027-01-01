@@ -19,6 +19,10 @@ pub(super) struct Edit {
 #[derive(Debug, PartialEq)]
 enum Operation {
     Layout(String),
+    Advance {
+        seconds: u64,
+        expected_layout: Option<String>,
+    },
     Disable {
         layout: Option<String>,
         index: usize,
@@ -31,10 +35,18 @@ enum Operation {
     },
 }
 
+pub(super) fn advance_seconds(data: &V) -> Result<u64> {
+    data["value"]
+        .as_u64()
+        .filter(|n| *n <= 86400)
+        .context("Use whole seconds between 0 and 86400")
+}
+
 pub(super) fn parse(data: &V) -> Result<Edit> {
     let action = text(data, "action")?;
     let allowed: &[&str] = match action {
         "change_layout" => &["layoutId"],
+        "set_next_slide_timer" => &["scope", "layoutId", "value"],
         "disable_slide" => &["layoutId", "index", "value"],
         "add_group" => &["groupId"],
         "rearrange_groups" => &["from", "to"],
@@ -48,7 +60,9 @@ pub(super) fn parse(data: &V) -> Result<Edit> {
             .all(|k| matches!(k.as_str(), "action" | "showId") || allowed.contains(&k.as_str())),
         "Unexpected arrangement field"
     );
-    let show = if action == "disable_slide" && data.get("showId").is_none() {
+    let show = if matches!(action, "disable_slide" | "set_next_slide_timer")
+        && data.get("showId").is_none()
+    {
         "active"
     } else {
         text(data, "showId")?
@@ -62,6 +76,19 @@ pub(super) fn parse(data: &V) -> Result<Edit> {
     };
     let op = match action {
         "change_layout" => Operation::Layout(text(data, "layoutId")?.into()),
+        "set_next_slide_timer" => {
+            ensure!(
+                data.get("scope").is_none_or(|v| v == "layout"),
+                "Use layout or live timer scope"
+            );
+            Operation::Advance {
+                seconds: advance_seconds(data)?,
+                expected_layout: data
+                    .get("layoutId")
+                    .map(|_| text(data, "layoutId").map(str::to_owned))
+                    .transpose()?,
+            }
+        }
         "add_group" => Operation::Add(text(data, "groupId")?.into()),
         "rearrange_groups" => Operation::Move {
             from: position("from")?,
@@ -109,6 +136,21 @@ impl Desk {
         let index = model::locate(self.project(), self.selection.show, &edit.show)?;
         let old = self.project().shows[index].clone();
         let selected = index == self.selection.show;
+        if matches!(edit.op, Operation::Advance { .. }) {
+            ensure!(selected, "The selected show changed");
+            ensure!(
+                self.timeline.project_api_idle(),
+                "Stop timeline playback, recording and timecode before setting slide timers"
+            );
+            ensure!(
+                self.menu.is_empty()
+                    && !self.order.has_marks()
+                    && self.overlay_editor.is_none()
+                    && self.organization.project_api_ready(),
+                "Finish the current task before editing the layout"
+            );
+            self.project_switch_guard(cx)?;
+        }
         let live = self
             .screen
             .position
@@ -158,6 +200,13 @@ impl Desk {
         }
         if self.finder.active {
             self.find(w, cx);
+        }
+        if let Operation::Advance { seconds, .. } = edit.op {
+            self.status = if seconds == 0 {
+                "API • Removed automatic slide timers".into()
+            } else {
+                format!("API • Automatic slide advance set to {seconds} s on the selected layout")
+            };
         }
         self.writer.enqueue(self.project());
         cx.notify();

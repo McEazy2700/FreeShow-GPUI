@@ -1,3 +1,5 @@
+mod advance;
+
 use super::{
     Operation,
     model::{locate, prepare, remap},
@@ -199,6 +201,7 @@ fn mutations_require_authenticated_post_on_the_rest_listener() {
     let auth = format!("Authorization: Bearer {PASSWORD}\r\n");
     for cmd in [
         json!({"action":"disable_slide","index":0}),
+        json!({"action":"set_next_slide_timer","value":7}),
         json!({"action":"change_layout","showId":"active","layoutId":"short"}),
         json!({"action":"add_group","showId":"active","groupId":"a"}),
         json!({"action":"rearrange_groups","showId":"active","from":1,"to":0}),
@@ -288,6 +291,7 @@ impl Desk {
         assert_eq!(self.show().cues.len(), 5);
         assert_eq!(self.undo.len(), 4);
         assert!(Arc::ptr_eq(&live, self.screen.current.as_ref().unwrap()));
+        self.check_layout_advance(w, cx);
         (
             self.selection,
             self.screen,
