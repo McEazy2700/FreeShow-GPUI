@@ -7,7 +7,21 @@ use std::collections::HashSet;
 fn every_pack_loads_and_falls_back() {
     let keys: HashMap<String, String> =
         serde_json::from_slice(include_bytes!("../../assets/locales/en.json")).unwrap();
-    assert!(keys.len() > 300);
+    for required in [
+        "Import from clipboard",
+        "Cut slide in half",
+        "Organize shows and projects…",
+        "Text with chords (.txt)…",
+        "Search shows…",
+        "+ Stage output",
+        "‹  File",
+        "Export song text  ›",
+    ] {
+        assert!(
+            keys.contains_key(required),
+            "Missing operator caption {required}"
+        );
+    }
     let mut seen = HashSet::new();
     for (code, name) in choices() {
         assert!(seen.insert(code));
@@ -17,8 +31,30 @@ fn every_pack_loads_and_falls_back() {
             assert!(keys.contains_key(key), "{code} has unknown label {key}");
             assert!(!word.is_empty() && !word.contains(['{', '}', '<', '>']));
             assert!(!word.chars().any(char::is_control));
+            assert!(!word.contains(['\u{202e}', '\u{202d}', '\u{2066}', '\u{2067}']));
+            for prefix in ["+ ", "+  ", "‹ ", "‹  "] {
+                if key.starts_with(prefix) {
+                    assert!(word.starts_with(prefix), "{code} {key}: {word}");
+                }
+            }
+            if key.ends_with("  ›") {
+                assert!(word.ends_with("  ›"), "{code} {key}: {word}");
+            }
+            for token in ["(PDF)", "(.txt)", "PowerPoint", "OpenLyrics", "SongBeamer"] {
+                if key.contains(token) {
+                    assert!(word.contains(token), "{code} {key}: {word}");
+                }
+            }
         }
         CURRENT.set(catalog);
+        // Every known operator caption is also a valid user-provided title.
+        for key in keys.keys() {
+            assert_eq!(key.localized().as_ref(), key.as_str());
+            assert_eq!(
+                SharedString::new(key.clone()).localized().as_ref(),
+                key.as_str()
+            );
+        }
         assert_eq!(
             tr("Untranslated operator label"),
             "Untranslated operator label"
@@ -46,6 +82,14 @@ fn only_static_labels_are_translated() {
         "Search…",
         "Delete",
         "Current",
+        "Import from clipboard",
+        "Search shows…",
+        "Add video",
+        "Cut slide in half",
+        "‹ Settings",
+        "Calendar > Show",
+        "file:///tmp/Calendar",
+        "a\nNew show\tb",
     ] {
         let title = label.to_owned();
         assert_eq!((&title).localized(), label);
@@ -55,6 +99,23 @@ fn only_static_labels_are_translated() {
     }
     let pretranslated = tr("Show");
     assert_eq!((&pretranslated).localized(), pretranslated);
+    CURRENT.set(load("en").unwrap());
+}
+
+#[test]
+fn menus_hints_and_file_names_keep_their_roles() {
+    CURRENT.set(load("es").unwrap());
+    assert_eq!(tr("Import from clipboard"), "Importar · Portapapeles");
+    assert_eq!(tr("Cut slide in half"), "Dividir en dos");
+    assert_eq!(tr("Search shows…"), "Buscar · Presentaciones…");
+    assert_eq!(tr("Theme name"), "Tema · Nombre");
+    assert_eq!(tr("‹ Settings"), "‹ Ajustes");
+    assert_eq!(tr("Export song text  ›"), "Exportar · Letras  ›");
+    assert_eq!(tr("OpenSong (.xml)…"), "OpenSong (.xml)…");
+    assert_eq!(tr("Export PowerPoint…"), "Exportar PowerPoint…");
+    CURRENT.set(load("en_GB").unwrap());
+    assert_eq!(tr("Color"), "Colour");
+    assert_eq!(tr("Import from clipboard"), "Import from clipboard");
     CURRENT.set(load("en").unwrap());
 }
 
@@ -73,9 +134,12 @@ impl Desk {
             0 => {
                 self.handle(Page("Language"), w, cx);
                 let sample = crate::field("Calendar", "Calendar", 1, w, cx);
+                let title = crate::field("Search shows…", "Search shows…", 1, w, cx);
                 self.handle(Language(index("es")), w, cx);
                 assert!(selected("es"), "{}", self.status);
                 assert_eq!(crate::value(&sample, cx), "Calendar");
+                assert_eq!(crate::value(&title, cx), "Search shows…");
+                assert_eq!(tr("Search shows…"), "Buscar · Presentaciones…");
                 assert_eq!(tr("Calendar"), "Calendario");
             }
             1 => {
