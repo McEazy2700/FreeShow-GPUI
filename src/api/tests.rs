@@ -216,7 +216,6 @@ fn rejects_file_camera_external_and_destructive_commands() {
         "set_show",
         "delete_show",
         "start_webrtc_stream",
-        "start_rtmp_stream",
     ] {
         assert!(parse(&json!({"action":action}), &p, 0).is_err(), "{action}");
     }
@@ -836,6 +835,9 @@ mod obs_transport;
 
 #[path = "playback/transport.rs"]
 mod playback_transport;
+
+#[path = "../rtmp/transport.rs"]
+mod stream_transport;
 
 #[path = "../transpose/transport.rs"]
 mod transpose_transport;
