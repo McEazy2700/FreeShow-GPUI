@@ -32,17 +32,29 @@ jobs:
         with:
           cache-on-failure: true
       - name: Compile native Windows x64 application
-        run: cargo build --locked --release
+        shell: pwsh
+        run: |
+          cargo build --locked --release --color never 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE) {
+            Get-Content build.log | Select-String -Pattern '^error|^ *-->|fatal error|CMake Error' -Context 0,2 | Select-Object -Last 15 | ForEach-Object {
+              Write-Host "::error::$($_.Line)"
+              foreach ($line in $_.Context.PostContext) { Write-Host "::error::$line" }
+            }
+            exit 1
+          }
       - name: Check for web runtimes and external playback helpers
         run: python scripts/check_native.py target/release/freeshow-gpui.exe
       - name: Run unit tests and executable smoke test
         shell: pwsh
         run: |
-          cargo test --locked --release --workspace 2>&1 | Tee-Object -FilePath tests.log
+          cargo test --locked --release --workspace --color never 2>&1 | Tee-Object -FilePath tests.log
           if ($LASTEXITCODE) {
             Get-Content tests.log | Select-String -Pattern 'FAILED|panicked|error:|assertion|left:|right:|timed out|called .+unwrap' | Select-Object -Last 10 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
+          $totals = @(Select-String -Path tests.log -Pattern 'test result: ok. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+          if ($totals.Count -lt 3) { throw 'Missing workspace test reports' }
+          Write-Host "::notice::Windows standard tests passed $((($totals | Measure-Object -Sum).Sum))"
           Copy-Item target/release/freeshow-gpui.exe FreeShow-GPUI.exe
           $test = Start-Process .\FreeShow-GPUI.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode) { throw "Smoke test failed" }
@@ -207,6 +219,20 @@ jobs:
           if ($audio.Count -ne 2) { throw 'Both AAC decode checks are required' }
           foreach ($result in $audio) { Write-Host "::notice::$($result.Line)" }
           Write-Host "::notice::Windows Media Foundation encoded H.264 MP4 and verified dimensions, sample count and video track"
+      - name: Verify live H.264 frames, stereo AAC packets and interleaving
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-media --lib -- --nocapture --test-threads=1 synthetic_avc_ synthetic_live_av_mux synthetic_stereo_aac 2>&1 | Tee-Object -FilePath live.log
+          if ($LASTEXITCODE -or !(Select-String -Path live.log -Pattern 'test result: ok. 4 passed')) {
+            Get-Content live.log | Select-Object -Last 25 | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object {
+              Write-Host "::error::$($_.Substring(0, [Math]::Min(240,$_.Length)))"
+            }
+            exit 1
+          }
+          $proof = @(Select-String -Path live.log -Pattern 'FREESHOW_AVC_(DECODE|ANNEX_B)=PASS')
+          if ($proof.Count -ne 2) { throw 'Both AVC packet and decode evidence are required' }
+          foreach ($result in $proof) { Write-Host "::notice::$($result.Line)" }
+          Write-Host "::notice::Live stereo AAC and audio/video interleaving passed with synthetic inputs"
       - name: Benchmark recording color conversion
         shell: pwsh
         run: |
