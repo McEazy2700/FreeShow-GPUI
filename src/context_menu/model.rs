@@ -95,9 +95,7 @@ fn entry<'a>(project: &'a Project, show: &Show) -> &'a V {
     &metadata(project)["entries"][&show.key]["entry"]
 }
 pub(super) fn locked(p: &Project, s: &Show) -> bool {
-    metadata(p)["manifest"]["project"]["locked"] == true
-        || entry(p, s)["locked"] == true
-        || s.data["locked"] == true
+    crate::sections::locked(p, s)
 }
 pub(crate) fn played(p: &Project, s: &Show) -> bool {
     entry(p, s)["played"] == true
@@ -153,6 +151,7 @@ pub(super) fn project_choices(p: &Project, i: usize) -> Choices {
         "Move later",
         unlocked && p.shows.get(i + 1).is_some_and(|t| !locked(p, t)),
     );
+    out.add(Duplicate, "duplicate", "Duplicate project item", unlocked);
     out.add(
         Remove,
         "delete",

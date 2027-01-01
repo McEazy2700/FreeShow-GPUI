@@ -225,54 +225,30 @@ impl Desk {
         if action == Open {
             return self.execute(Cmd::Select(i), w, cx);
         }
-        let mut changed = self.project().clone();
-        let current = self.selection.show;
-        let mut next = current;
-        match action {
-            Confirm => {
-                changed.detach_show(i)?;
-                next = if current > i {
-                    current - 1
-                } else {
-                    current.min(changed.shows.len() - 1)
-                };
-            }
-            Earlier | Later => {
-                let j = if action == Earlier { i - 1 } else { i + 1 };
-                changed.shows.swap(i, j);
-                next = if current == i {
-                    j
-                } else if current == j {
-                    i
-                } else {
-                    current
-                };
-            }
+        use crate::sections::Change;
+        let change = match action {
+            Confirm => Change::Remove,
+            Earlier | Later => Change::Step(action == Earlier),
+            Duplicate => Change::Duplicate,
             Apply | Favorite | Private | Played => {
+                let mut changed = self.project().clone();
                 let name = rename.map(|f| value(f, cx)).unwrap_or_default();
                 model::update_metadata(&mut changed, i, requested, &name)?;
+                self.checkpoint();
+                self.selection.project = changed;
+                // A metadata flag should not reset a running cue or advance timer.
+                if self.selection.show == i && action == Apply {
+                    self.reset_editor(w, cx);
+                }
+                if self.finder.active {
+                    self.find(w, cx);
+                }
+                self.writer.enqueue(self.project());
+                return Ok(());
             }
             _ => anyhow::bail!("Unsupported project command"),
-        }
-        self.checkpoint();
-        self.selection.project = changed;
-        self.selection.show = next;
-        if matches!(action, Earlier | Later | Confirm) {
-            if action == Confirm && current == i {
-                self.selection.cue = 0;
-            }
-            self.changed(w, cx);
-        } else {
-            // A metadata flag should not reset a running cue or advance timer.
-            if current == i && action == Apply {
-                self.reset_editor(w, cx);
-            }
-            if self.finder.active {
-                self.find(w, cx);
-            }
-            self.writer.enqueue(self.project());
-        }
-        Ok(())
+        };
+        self.edit_rows(&[i], change, false, w, cx)
     }
 
     fn context_slide(

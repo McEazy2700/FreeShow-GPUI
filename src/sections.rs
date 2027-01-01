@@ -1,9 +1,17 @@
-//! The position of a section is attached to its first show, so dragging a
-//! service item can move the heading without changing any output cue IDs.
+//! Project navigation and safe row editing. Document references move, while
+//! section headings and opaque service entries remain in their original gaps.
 use crate::{
     Arc, Context, Desk, Field, Project, Result, V, Window, color, ensure, field, id, json, string,
 };
-use std::collections::HashSet;
+use gpui::{ScrollStrategy, UniformListScrollHandle};
+use std::collections::{BTreeSet, HashSet};
+#[cfg(test)]
+mod checks;
+mod model;
+mod operator;
+mod panel;
+pub(crate) use model::{Change, locked, writable};
+pub(crate) use operator::{Action, Token};
 
 pub enum Row {
     Section {
@@ -19,6 +27,11 @@ pub struct List {
     pub rows: Vec<Row>,
     closed: HashSet<String>,
     pub name: Field,
+    pub scroll: UniformListScrollHandle,
+    generation: u64,
+    marks: BTreeSet<usize>,
+    anchor: Option<usize>,
+    confirm: bool,
 }
 impl List {
     pub fn new(project: &Project, w: &mut Window, cx: &mut Context<Desk>) -> Self {
@@ -26,11 +39,17 @@ impl List {
             rows: vec![],
             closed: HashSet::new(),
             name: field("", "Section title", 1, w, cx),
+            scroll: UniformListScrollHandle::new(),
+            generation: 0,
+            marks: Default::default(),
+            anchor: None,
+            confirm: false,
         };
         list.refresh(project);
         list
     }
     pub fn refresh(&mut self, p: &Project) {
+        self.clear_marks();
         self.rows.clear();
         let mut closed = false;
         for (i, show) in p.shows.iter().enumerate() {
@@ -38,7 +57,7 @@ impl List {
                 if section["type"] != "section" {
                     continue;
                 }
-                closed = self.closed.contains(&show.key);
+                closed = self.closed.contains(&section_key(section, i));
                 self.rows.push(Row::Section {
                     index: i,
                     name: string(&section["name"]).into(),
@@ -52,13 +71,45 @@ impl List {
         }
     }
     pub fn toggle(&mut self, p: &Project, i: usize) {
-        if let Some(show) = p.shows.get(i) {
-            if !self.closed.remove(&show.key) {
-                self.closed.insert(show.key.clone());
+        if let Some(key) = heading(p, i) {
+            if !self.closed.remove(&key) {
+                self.closed.insert(key);
             }
             self.refresh(p);
         }
     }
+    // Selecting by search, controls, project open or Undo can put a show
+    // inside a folded section. Open only that section and scroll its row.
+    pub fn reveal(&mut self, p: &Project, i: usize) {
+        let locate = |row: &Row| matches!(row,Row::Show(n) if *n==i);
+        if i >= p.shows.len() {
+            return;
+        }
+        let mut pos = self.rows.iter().position(locate);
+        if pos.is_none() {
+            if let Some(key) = (0..=i).rev().find_map(|j| heading(p, j)) {
+                self.closed.remove(&key);
+            }
+            self.refresh(p);
+            pos = self.rows.iter().position(locate);
+        }
+        if let Some(r) = pos {
+            self.scroll.scroll_to_item(r, ScrollStrategy::Center);
+        }
+    }
+}
+fn section_key(section: &V, i: usize) -> String {
+    section["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map_or_else(|| format!("index:{i}"), |id| format!("id:{id}"))
+}
+fn heading(p: &Project, i: usize) -> Option<String> {
+    p.prefix(&p.shows.get(i)?.key)
+        .iter()
+        .rev()
+        .find(|v| v["type"] == "section")
+        .map(|v| section_key(v, i))
 }
 impl Project {
     fn prefix(&self, key: &str) -> &[V] {
@@ -75,6 +126,7 @@ impl Project {
             .as_str()
     }
     pub fn set_section(&mut self, i: usize, name: Option<&str>) -> Result<()> {
+        model::editable(self, i)?;
         let Some(show) = self.shows.get(i) else {
             anyhow::bail!("Select a show first")
         };
@@ -83,7 +135,9 @@ impl Project {
                 .get_or_insert_with(|| Arc::new(json!({}))),
         );
         ensure!(
-            store["manifest"]["project"]["sectionsLocked"] != true,
+            store["manifest"]["project"]
+                .get("sectionsLocked")
+                .is_none_or(|v| v == false),
             "Sections are locked"
         );
         ensure!(
@@ -100,6 +154,12 @@ impl Project {
             anyhow::bail!("Invalid section metadata")
         };
         let pos = prefix.iter().rposition(|v| v["type"] == "section");
+        if let Some(i) = pos {
+            ensure!(
+                prefix[i].get("locked").is_none_or(|v| v == false),
+                "Section is locked"
+            );
+        }
         if let Some(name) = name {
             let name = name.trim();
             ensure!(
@@ -119,32 +179,6 @@ impl Project {
         }
         Ok(())
     }
-    // Preserve headers and unsupported items in place when deleting their
-    // following show. Move these references to the next visible entry.
-    pub fn detach_show(&mut self, i: usize) -> Result<()> {
-        ensure!(
-            i < self.shows.len() && self.shows.len() > 1,
-            "Keep at least one show"
-        );
-        let key = &self.shows[i].key;
-        if !self.prefix(key).is_empty() {
-            let store = Arc::make_mut(self.interchange_data.as_mut().unwrap());
-            let mut before = store["entries"][key]["before"].take();
-            let target = if let Some(next) = self.shows.get(i + 1) {
-                let slot = &mut store["entries"][&next.key];
-                ensure!(slot.is_null() || slot.is_object(), "Invalid project item");
-                &mut slot["before"]
-            } else {
-                &mut store["after"]
-            };
-            if let Some(extra) = target.as_array_mut() {
-                before.as_array_mut().unwrap().append(extra);
-            }
-            *target = before;
-        }
-        self.shows.remove(i);
-        Ok(())
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -155,7 +189,10 @@ mod tests {
         p.set_section(0, Some("Opening")).unwrap();
         let saved = p.clone();
         p.set_section(0, Some("Welcome")).unwrap();
-        p.detach_show(0).unwrap();
+        p = model::prepare(&p, 0, &[0], Change::Remove)
+            .unwrap()
+            .unwrap()
+            .project;
         assert_eq!(saved.section(0), Some("Opening"));
         assert_eq!(p.section(0), Some("Welcome"));
         let file = tempfile::NamedTempFile::new().unwrap();
