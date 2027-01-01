@@ -6,8 +6,8 @@ use freeshow_media::Control;
 mod api_playlist;
 #[path = "../api/playback/mod.rs"]
 mod playback;
-pub(crate) use playback::{Access as PlaybackAccess, Start as PlaybackStart};
 pub(crate) use playback::Stamp as LocalMedia;
+pub(crate) use playback::{Access as PlaybackAccess, Start as PlaybackStart};
 mod browse;
 mod deck;
 mod effects;
