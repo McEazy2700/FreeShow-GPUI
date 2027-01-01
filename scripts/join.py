@@ -56,6 +56,10 @@ class Host:
         self.polls = 0
         self.failure = None
         self.stop = threading.Event()
+        self.delay_poll = threading.Event()
+        self.poll_held = threading.Event()
+        self.poll_released = threading.Event()
+        self.deferred = None
 
     def handle(self, conn):
         length = int.from_bytes(receive(conn, 4), "big")
@@ -94,7 +98,26 @@ class Host:
                                                           allAtOnce=False, maxTime=0))
         payload = json.dumps({"Data": data}).encode()
         assert len(payload) <= 256 * 1024
-        conn.sendall(len(payload).to_bytes(4, "big") + payload)
+        frame = len(payload).to_bytes(4, "big") + payload
+        if req == "Poll" and self.delay_poll.is_set() and not self.poll_held.is_set():
+            # Preserve the exact pre-submit snapshot and its TCP connection.
+            # Listen for a second connection rather than completing the poll.
+            assert index == 0 and not self.answers
+            self.deferred = (conn.dup(), frame, time.monotonic())
+            self.poll_held.set()
+            return
+        conn.sendall(frame)
+        if self.deferred is not None:
+            assert self.answers == [0], "Expected Submit during the pending poll"
+            old, stale, began = self.deferred
+            self.deferred = None
+            with old:
+                # Deliver the old, still-answerable question after the receipt
+                # and before the client's three-second transport timeout.
+                time.sleep(.25)
+                assert time.monotonic() - began < 2.9, "Late poll missed its deadline"
+                old.sendall(stale)
+            self.poll_released.set()
 
     def serve(self, listener):
         try:
@@ -110,6 +133,9 @@ class Host:
                     self.handle(conn)
         except Exception as exc:
             self.failure = exc
+        finally:
+            if self.deferred is not None:
+                self.deferred[0].close()
 
     def check(self):
         if self.failure:
@@ -309,23 +335,23 @@ def run(binary, root):
                     pictures.append(panel(f"answer-{i}"))
                 else:
                     panel(f"answer-{i}")
-                # Submit can coincide with a pending Poll. Only retry if no
-                # Answer arrived after two more successful polls. A duplicate
-                # or incorrect transmission fails immediately in Host.handle.
                 assert len(host.answers) == i, "Sent input before Submit"
-                for attempt in range(3):
-                    hit(submit)
-                    previous = host.polls
+                if i == 0:
+                    host.delay_poll.set()
+                    assert host.poll_held.wait(8), "Client did not poll before Submit"
+                hit(submit)  # Exactly one click, including during the held poll.
+                if i == 0:
+                    assert host.poll_released.wait(3), "Submit was blocked by a poll"
+                    host.check()
+                    time.sleep(.3)
+                previous = host.polls
 
-                    def settled():
-                        host.check()
-                        return len(host.answers) > i or host.polls >= previous + 2
+                def settled():
+                    host.check()
+                    return len(host.answers) > i or host.polls >= previous + 2
 
-                    wait_for(settled)
-                    if len(host.answers) > i:
-                        break
-                    print("Two more polls without an answer, retrying Submit", attempt + 1)
-                assert len(host.answers) > i, "Submit failed to transmit"
+                wait_for(settled)
+                assert len(host.answers) == i + 1, "Single Submit failed to transmit"
                 receipt, remaining = evidence(f"receipt-{i}", [1])
                 assert host.answers == list(range(i + 1)), "Missing answer"
                 text = recognize(receipt)
@@ -345,7 +371,8 @@ def run(binary, root):
                 assert host.session not in session and host.participant not in session
                 assert "Community workshops" not in session
             montage(pictures)
-            print("Verified consent, join, polling, submit, receipt and disconnection", flush=True)
+            print("Verified consent, join, one-click answers, late poll, receipts and disconnect",
+                  flush=True)
         finally:
             if app.poll() is None:
                 app.terminate()

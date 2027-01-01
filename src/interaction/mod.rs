@@ -80,12 +80,54 @@ struct Response {
     value: Field,
     selection: BTreeSet<usize>,
 }
+#[derive(PartialEq)]
+enum Exchange {
+    Join,
+    Poll,
+    Answer,
+}
+#[derive(Default)]
+struct Pending(Option<Arc<Exchange>>);
+impl Pending {
+    fn idle(&self) -> bool {
+        self.0.is_none()
+    }
+    fn begin(&mut self, request: &Request) -> Result<Arc<Exchange>> {
+        let kind = match request {
+            Request::Join(_) => Exchange::Join,
+            Request::Poll => Exchange::Poll,
+            Request::Answer(..) => Exchange::Answer,
+        };
+        // Each request uses a separate bounded TCP connection. A user reply
+        // supersedes a read-only poll, never a join or another user reply.
+        ensure!(
+            self.idle() || (self.0.as_deref() == Some(&Exchange::Poll) && kind == Exchange::Answer),
+            "Waiting for host"
+        );
+        let stamp = Arc::new(kind);
+        self.0 = Some(stamp.clone());
+        Ok(stamp)
+    }
+    fn finish(&mut self, stamp: &Arc<Exchange>) -> bool {
+        // Check identity even when the next request is another poll. An
+        // obsolete success or timeout must not touch the newer request.
+        if !self
+            .0
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, stamp))
+        {
+            return false;
+        }
+        self.0 = None;
+        true
+    }
+}
 struct Client {
     identity: Arc<()>,
     peer: Peer,
     snapshot: V,
     inputs: Vec<Response>,
-    request: Option<Arc<()>>,
+    request: Pending,
     due: Instant,
     error: String,
 }
@@ -264,12 +306,8 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let c = self.interaction.client.as_mut().context("No session")?;
-        ensure!(c.request.is_none(), "Waiting for host");
-        let stamp = Arc::new(());
-        c.request = Some(stamp.clone());
+        let stamp = c.request.begin(&req)?;
         let peer = c.peer.clone();
-        let poll = matches!(&req, Request::Poll);
-        let submit = matches!(&req, Request::Answer(..));
         let work = cx
             .background_executor()
             .spawn(async move { peer.send(req) });
@@ -279,13 +317,12 @@ impl Desk {
                 let Some(c) = d.interaction.client.as_mut() else {
                     return;
                 };
-                if !c.request.as_ref().is_some_and(|v| Arc::ptr_eq(v, &stamp)) {
+                if !c.request.finish(&stamp) {
                     return;
                 }
-                c.request = None;
                 match result.and_then(|v| c.accept(v, w, cx)) {
                     Ok(()) => {
-                        if !poll || c.error == "Unable to reach host" {
+                        if *stamp != Exchange::Poll || c.error == "Unable to reach host" {
                             c.error.clear();
                         }
                         c.due = Instant::now() + Duration::from_millis(950);
@@ -295,7 +332,7 @@ impl Desk {
                             d.interaction.client = None;
                             d.status = "Could not join. Check the invitation and name.".into();
                         } else {
-                            c.error = if submit {
+                            c.error = if *stamp == Exchange::Answer {
                                 "Response was not accepted. Check the question and try again."
                             } else {
                                 "Unable to reach host"
@@ -346,7 +383,7 @@ impl Desk {
             identity: identity.clone(),
             snapshot: V::Null,
             inputs: vec![],
-            request: None,
+            request: Pending::default(),
             due: Instant::now(),
             error: String::new(),
         });
@@ -362,7 +399,7 @@ impl Desk {
                         if !Arc::ptr_eq(&identity, &c.identity) {
                             return false;
                         }
-                        if c.request.is_none() && c.due <= Instant::now() {
+                        if c.request.idle() && c.due <= Instant::now() {
                             let _ = d.exchange_answer(Request::Poll, w, cx);
                         }
                         true
@@ -586,6 +623,51 @@ mod tests {
     fn sample() -> V {
         json!({"name":"Meeting poll","inputs":[{"type":"multi_choice","inputType":"buttons","question":"Where next?","options":[{"value":"Hall","isAnswer":true},{"value":"Garden"}]}]})
     }
+    fn answer() -> Request {
+        Request::Answer(7, json!({"index": 2, "value": "Garden"}))
+    }
+
+    #[test]
+    fn submit_preempts_a_poll_without_permitting_duplicate_writes() {
+        let mut pending = Pending::default();
+        let poll = pending.begin(&Request::Poll).unwrap();
+        assert!(pending.begin(&Request::Poll).is_err());
+        let submitted = pending.begin(&answer()).unwrap();
+        assert!(!pending.finish(&poll), "Earlier poll cleared the answer");
+        assert!(pending.begin(&answer()).is_err());
+        assert!(pending.begin(&Request::Poll).is_err());
+        assert!(pending.finish(&submitted));
+        assert!(pending.idle());
+    }
+
+    #[test]
+    fn stale_poll_cannot_overwrite_a_receipt_or_finish_a_later_poll() {
+        let mut pending = Pending::default();
+        let stale = pending.begin(&Request::Poll).unwrap();
+        let submitted = pending.begin(&answer()).unwrap();
+        assert!(pending.finish(&submitted));
+        assert!(!pending.finish(&stale));
+        let current = pending.begin(&Request::Poll).unwrap();
+        assert!(!pending.finish(&stale));
+        assert!(!pending.finish(&submitted));
+        assert!(!pending.idle());
+        assert!(pending.finish(&current));
+    }
+
+    #[test]
+    fn joining_is_exclusive_and_old_session_replies_are_ignored() {
+        let mut prior = Pending::default();
+        let old = prior.begin(&Request::Join("Alex".into())).unwrap();
+        let mut pending = Pending::default();
+        let joined = pending.begin(&Request::Join("Alex".into())).unwrap();
+        assert!(!pending.finish(&old));
+        assert!(pending.begin(&Request::Poll).is_err());
+        assert!(pending.begin(&answer()).is_err());
+        assert!(pending.begin(&Request::Join("Alex".into())).is_err());
+        assert!(pending.finish(&joined));
+        assert!(pending.begin(&Request::Poll).is_ok());
+    }
+
     #[test]
     fn project_changes_preserve_unknown_metadata_without_persisting_participants() {
         let original = Project::empty();
