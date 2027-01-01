@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 pub(super) struct Panel {
     chat: chat::Chat,
+    pub(crate) obs_session: std::sync::Arc<()>,
     pub(crate) playback: crate::audio::PlaybackAccess,
     projects: projects::Queue,
     port: Field,
@@ -34,6 +35,7 @@ impl Panel {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
             chat: chat::Chat::new(w, cx),
+            obs_session: Default::default(),
             playback: Default::default(),
             projects: projects::Queue::default(),
             port: field("5505", "WebSocket port", 1, w, cx),
@@ -48,6 +50,7 @@ impl Panel {
     }
     fn stop(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.chat = chat::Chat::new(w, cx);
+        self.obs_session = Default::default();
         self.playback = Default::default();
         self.server = None;
         self.generation = self.generation.wrapping_add(1);

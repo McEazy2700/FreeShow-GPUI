@@ -1193,7 +1193,7 @@ impl Desk {
         if self.page != "Draw" || self.locked {
             self.end_gesture();
         }
-        self.obs.permission(self.page == "OBS" && !self.locked);
+        self.guard_obs_permissions();
         if self.page != "Services" || self.locked {
             self.services = None;
         }

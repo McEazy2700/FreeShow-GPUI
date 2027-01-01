@@ -799,6 +799,9 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     response(socket, 204);
 }
 
+#[path = "../obs/transport.rs"]
+mod obs_transport;
+
 #[path = "playback/transport.rs"]
 mod playback_transport;
 

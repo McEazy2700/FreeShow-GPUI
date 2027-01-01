@@ -477,6 +477,7 @@ impl Desk {
                 }
             }
             "get_templates" => self.templates.api_templates()?,
+            "get_obs_permissions" => self.api_obs_permissions(),
             "get_playback_items" => self.api_playback_items(),
             "get_playlists" => self.api_playlists(),
             "get_playlist" => {

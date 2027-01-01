@@ -1,6 +1,6 @@
 //! Translate a deliberately limited transport API into the same commands used
 //! by the MIDI/OSC inputs. No arbitrary paths, URLs, project deletion, new
-//! device connections, recording, program launches, chat or OBS controls.
+//! device connections, program launches or unrestricted external control.
 use super::*;
 use freeshow_controls::Action as A;
 use freeshow_media::Control as Media;
@@ -38,6 +38,7 @@ pub(super) enum Command {
     Scene(String),
     ClearScene(Option<String>),
     Jump(String),
+    Obs(crate::obs::ApiRequest),
     StartPlayback(crate::audio::PlaybackStart),
     Audio(Option<String>, Track),
     Video(Media),
@@ -256,6 +257,10 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         }
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
+        }
+        "obs_set_scene" | "obs_start_livestream" | "obs_stop_livestream"
+        | "obs_start_recording" | "obs_stop_recording" => {
+            return Ok(Command::Obs(crate::obs::ApiRequest::parse(data)?));
         }
         "set_plain_text" | "set_show" | "create_show" | "set_template" => {
             return Ok(Command::Content(content::parse(data)?));
@@ -601,6 +606,7 @@ impl Desk {
                     .api_seek_timer(&mut self.screen, id.as_deref(), seconds, relative)?
             }
             Command::Video(c) => self.execute(Playback(true, c), w, cx)?,
+            Command::Obs(request) => self.api_obs_request(request)?,
             Command::StartPlayback(request) => self.api_start_playback(request, cx)?,
             Command::Audio(channel, track) => {
                 let deck = self.api_audio_channel(channel.as_deref())?;
