@@ -45,8 +45,16 @@ def run(binary,folder):
             drag(desk,(354,126),(354,126))
             send("2")
             time.sleep(1)
-            initial=grab(desk,"position-initial")
-            green,blue=marks(initial)
+            # A delayed compositor can still show the intermediate pointer
+            # position. Require the final geometry within the regular timeout.
+            def settled(name, check):
+                def sample():
+                    pair = marks(grab(desk, "position-" + name))
+                    if all(pair) and check(*pair):
+                        return pair
+                return wait_for(sample)
+
+            green,blue=settled("initial",lambda a,b:True)
             print("Initial",green,blue,flush=True)
             assert green and blue
             ctrl=x.XKeysymToKeycode(display,x.XStringToKeysym(b"Control_L"))
@@ -59,29 +67,31 @@ def run(binary,folder):
             grab(desk,"position-selection")
             point=center(green)
             drag(desk,point,(point[0]+30,point[1]+40))
-            a,b=marks(grab(desk,"position-moved"))
+            a,b=settled("moved",lambda a,b:all(
+                abs(new[0]-old[0]-30)<4 and abs(new[1]-old[1]-40)<4
+                for new,old in zip((a,b),(green,blue))))
             print("Moved",a,b,flush=True)
             for new,old in zip((a,b),(green,blue)):
                 assert abs(new[0]-old[0]-30)<4 and abs(new[1]-old[1]-40)<4
             handle=(b[2]-5,b[3]-5)
             drag(desk,handle,(handle[0]+52,handle[1]+20))
-            c,d=marks(grab(desk,"position-resized"))
+            c,d=settled("resized",lambda c,d:abs(d[2]-b[2]-52)<5)
             print("Resized",c,d,flush=True)
             assert abs(c[0]-a[0])<4 and abs(c[2]-a[2]-20)<5 and abs(d[2]-b[2]-52)<5
             # The canvas owns arrows. At 25% zoom a 10 px nudge is 2.5 screen pixels.
             send("Control_L+Right")
             time.sleep(.45)
-            nudged=marks(grab(desk,"position-nudge"))
+            nudged=settled("nudge",lambda a,b:a[0]>c[0] and b[0]>d[0])
             for new,old in zip(nudged,(c,d)):
                 assert 1<=new[0]-old[0]<=4 and abs(new[1]-old[1])<=1
             send("Control_L+z")
             time.sleep(.45)
-            assert marks(grab(desk,"position-draft-undo"))==(c,d)
+            settled("draft-undo",lambda a,b:(a,b)==(c,d))
             # Align tops within the selection. Only the right-hand picture moves.
             assert d[1]-c[1]>15
             drag(desk,(1043,681),(1043,681))
             time.sleep(1.1)
-            aligned=marks(grab(desk,"position-aligned"))
+            aligned=settled("aligned",lambda a,b:abs(a[1]-b[1])<3)
             print("Aligned",aligned,flush=True)
             assert aligned[0]==c
             assert abs(aligned[1][1]-c[1])<3 and aligned[1][0]==d[0]
@@ -92,7 +102,7 @@ def run(binary,folder):
             assert applied==aligned
             send("Control_L+z")
             time.sleep(.6)
-            assert marks(grab(desk,"position-undo"))==(green,blue)
+            settled("undo",lambda a,b:(a,b)==(green,blue))
             close_window(desk)
             assert proc.wait(timeout=15)==0
         finally:
