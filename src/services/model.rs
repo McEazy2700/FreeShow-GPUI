@@ -131,12 +131,27 @@ pub(super) struct Plan {
     pub plan: Choice,
     pub items: Vec<Item>,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Item {
     pub id: String,
     pub title: String,
     pub kind: String,
     pub seconds: u64,
+}
+impl Item {
+    pub fn section(&self) -> V {
+        json!({"type":"section","id":id(),"name":self.title,"scheduleLength":self.seconds,"gpuiPlanItem":self.id,"providerItemId":self.id})
+    }
+    pub fn entry(&self, show: &Show) -> V {
+        json!({"id":show.key,"type":"show","name":show.name(),"scheduleLength":self.seconds,"gpuiPlanItem":self.id,"providerItemId":self.id})
+    }
+    pub fn placeholder(&self) -> Show {
+        let mut show = Show::new(&self.title, &[("Placeholder", "")]);
+        show.data["gpuiPlaceholder"] = json!(true);
+        show.data["origin"] = json!("planningcenter");
+        show
+    }
 }
 impl Plan {
     pub fn matches(&self, local: &Project) -> Vec<Option<usize>> {
@@ -171,10 +186,10 @@ impl Plan {
         let mut cache = HashMap::new();
         for (row, matched) in self.items.iter().zip(self.matches(local)) {
             if row.kind == "header" {
-                pending.push(json!({"type":"section","id":id(),"name":row.title}));
+                pending.push(row.section());
                 continue;
             }
-            let mut show = if let Some(i) = matched.filter(|_| use_local) {
+            let show = if let Some(i) = matched.filter(|_| use_local) {
                 let source = &local.shows[i];
                 let len = match cache.get(&i) {
                     Some(n) => *n,
@@ -193,21 +208,15 @@ impl Plan {
                 copy.key = id();
                 copy
             } else {
-                let mut blank = Show::new(&row.title, &[("Placeholder", "")]);
-                blank.data["gpuiPlaceholder"] = json!(true);
-                blank
+                row.placeholder()
             };
-            if !use_local || matched.is_none() {
-                show.data["origin"] = json!("planningcenter");
-            }
-            entries[&show.key] = json!({"before":std::mem::take(&mut pending),"entry":{
-                "id":show.key,"type":"show","name":show.name(),"scheduleLength":row.seconds,
-                "gpuiPlanItem":row.id}});
+            entries[&show.key] =
+                json!({"before":std::mem::take(&mut pending),"entry":row.entry(&show)});
             p.shows.push(Arc::new(show));
         }
         ensure!(!p.shows.is_empty(), "Choose a plan containing items");
         p.interchange_data = Some(Arc::new(json!({
-            "manifest":{"project":{"id":id(),"created":chrono::Utc::now().timestamp_millis(),"parent":"/","gpuiServices":{"type":self.service.id,"plan":self.plan.id}},"parentFolder":""},
+            "manifest":{"project":{"id":id(),"created":chrono::Utc::now().timestamp_millis(),"parent":"/","gpuiServices":{"type":self.service.id,"plan":self.plan.id,"snapshot":self.snapshot()}},"parentFolder":""},
             "entries":entries,"after":pending
         })));
         Ok(p)
@@ -244,7 +253,24 @@ pub(super) fn offline(bytes: &[u8]) -> Result<Sheet> {
     let Some(V::Array(rows)) = v.get_mut("data").map(V::take) else {
         anyhow::bail!("Expected plan item data")
     };
-    Query::Items(choice("Services"), plan).parse(rows)
+    let mut service = choice("Services");
+    if let Some(id) = v["plan"].get("id") {
+        plan.id = number(string(id))?.to_owned();
+    }
+    let relationship = &v["plan"]["relationships"]["service_type"]["data"];
+    let top = &v["service_type"];
+    if let Some(id) = top.get("id").or_else(|| relationship.get("id")) {
+        service.id = number(string(id))?.to_owned();
+        ensure!(
+            relationship.get("id").is_none_or(|other| other == id),
+            "Conflicting service IDs"
+        );
+    }
+    let name = label(string(&top["attributes"]["name"]));
+    if !name.is_empty() {
+        service.name = name;
+    }
+    Query::Items(service, plan).parse(rows)
 }
 
 #[cfg(test)]

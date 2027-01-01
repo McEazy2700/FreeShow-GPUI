@@ -765,6 +765,7 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
         "name_run_action",
         "run_action",
         "toggle_action",
+        "sync_content_provider",
         "id_select_stage_layout",
         "change_stage_output_layout",
         "change_variable",
@@ -803,11 +804,26 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     response(socket, 204);
 }
 
+#[test]
+fn speech_accepts_no_device_or_live_mode_from_the_caller() {
+    let p = sample();
+    let mut cmd = json!({"action":"smart_toggle_stt","value":"true"});
+    assert!(matches!(parse(&cmd, &p, 0), Ok(Command::Speech(_))));
+    cmd["live"] = json!(true);
+    assert!(parse(&cmd, &p, 0).is_err());
+    cmd.as_object_mut().unwrap().remove("live");
+    cmd["device"] = json!(2);
+    assert!(parse(&cmd, &p, 0).is_err());
+}
+
 #[path = "../audio/streams/transport.rs"]
 mod stream_transport;
 
 #[path = "../live/transport.rs"]
 mod source_transport;
+
+#[path = "../spotify/transport.rs"]
+mod spotify_transport;
 
 #[path = "../controls/transport.rs"]
 mod midi_transport;
@@ -890,5 +906,17 @@ fn output_api_rejects_ambiguous_targets_and_legacy_payloads() {
         json!({"action":"change_output_style","styleId":""}),
     ] {
         assert!(matches!(parse(&r,&p,0).unwrap(),Command::OutputStyle(None,s) if s=="original"));
+    }
+}
+
+#[test]
+fn icecast_toggle_cannot_take_parameters_or_change_the_mount() {
+    let p = sample();
+    assert!(matches!(
+        parse(&json!({"action":"toggle_icecast"}), &p, 0),
+        Ok(Command::Icecast)
+    ));
+    for field in ["url", "value", "mount", "password", "id"] {
+        assert!(parse(&json!({"action":"toggle_icecast",field:"other"}), &p, 0).is_err());
     }
 }

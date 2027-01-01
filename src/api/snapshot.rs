@@ -429,6 +429,7 @@ impl Desk {
             "get_actions" => {
                 self.api_action_flags(library(action, data, self.project(), self.selection.show)?)
             }
+            "get_content_provider_sync" => self.provider_status(),
             "get_stage_layouts" => self.peer_layout_flags(self.api_stage_layouts()),
             "get_live_cue" => self.cue_feedback(false),
             "get_next_cue" => self.cue_feedback(true),

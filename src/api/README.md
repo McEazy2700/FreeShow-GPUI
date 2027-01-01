@@ -24,6 +24,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | --- | --- |
 | Project and shows | `get_projects`, `get_project`, `get_shows`, `get_show`, `get_show_layout`, `get_groups`, `get_slide`, `get_plain_text`, `get_categories`, `get_actions` |
 | [Reviewed project actions](../macros/README.md#run-actions-from-a-local-controller) | `get_actions`, `run_action`, `name_run_action`, `toggle_action` |
+| [Planning Center updates](../services/README.md#refresh-a-linked-service) | `sync_content_provider`, `get_content_provider_sync` |
 | [Show content](content/README.md) | `get_templates`, `set_plain_text`, `set_show`, `set_template`, `create_show` |
 | [Show transposition](../transpose/README.md) | `transpose_show_up`, `transpose_show_down` |
 | [Project Home and active project edits](projects/README.md) | `get_projects` with `scope: "shelf"`, `id_select_project`, `index_select_project`, `name_select_project`, `create_project`, `rename_project`, `add_to_project`, `remove_project_item` |
@@ -51,8 +52,11 @@ Send one JSON object per request. Successful control commands are silent over We
 | Timers | `edit_timer`, `get_timers`, `id_start_timer`, `name_start_timer`, `id_pause_timer`, `name_pause_timer`, `id_stop_timer`, `name_stop_timer`, `pause_timers`, `stop_timers`, `timer_seekto`, `timer_seek_add`, `set_next_slide_timer` |
 | Video | `toggle_playing_media`, `pause_video`, `resume_video`, `toggle_media_loop`, `toggle_media_mute`, `video_seekto`, `get_media_loop_state`, `get_playing_video_state` |
 | Audio | `pause_audio`, `resume_audio`, `stop_audio`, `audio_seekto`, `mute`, `change_volume`, `get_playing_audio_data`, `get_playing_audio_state` |
+| [Private Windows speech](../captions/README.md#offline-speech-on-windows) | `smart_toggle_stt` |
 | [Audio streams](../audio/streams/README.md) | `get_audio_streams`, `start_audio_stream` |
 | [Reviewed live video](../live/API.md) | `get_live_source_permissions`, `start_camera`, `start_screen`, `show_live_source` |
+| [Local Spotify desktop](../spotify/README.md) | `spotify_play`, `spotify_pause`, `spotify_next`, `spotify_previous`, `spotify_fade_out` after local one-shot review on Windows |
+| [Icecast](../icecast/README.md) | `toggle_icecast` for one start or stop approved on the desk |
 | [Reviewed MIDI](../controls/README.md) | `send_midi` once to an operator-approved output with an exact message |
 | [Reviewed recording](../recording/README.md) | `start_output_recording`, `stop_output_recording`, `start_microphone`, `stop_microphone`, `toggle_audio_recording` |
 | [OBS Studio permissions](../obs/README.md#local-api) | `get_obs_permissions`, `obs_set_scene`, `obs_start_livestream`, `obs_stop_livestream`, `obs_start_recording`, `obs_stop_recording` |

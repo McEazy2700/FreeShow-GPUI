@@ -1,13 +1,18 @@
-//! Planning Center Services. A read-only list import, scoped to this panel.
+//! Planning Center Services. Read-only imports and operator-reviewed plan refreshes.
 mod client;
 mod model;
+mod reconcile;
+mod sync;
+#[cfg(test)]
+mod sync_tests;
 use crate::*;
 use model::{Query, Sheet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
 
 enum Response {
-    Data(Sheet),
+    Data(Sheet, Option<PathBuf>),
+    Review(Box<sync::Review>),
     Project(Project, library::ImportTarget, Vec<Arc<Show>>),
 }
 pub(super) struct Panel {
@@ -15,6 +20,7 @@ pub(super) struct Panel {
     auth: Option<client::Auth>,
     sheet: Option<Sheet>,
     session: Arc<AtomicBool>,
+    sync: sync::State,
     busy: bool,
     local: bool,
     error: String,
@@ -39,6 +45,7 @@ impl Panel {
             auth: None,
             sheet: None,
             session: Arc::new(AtomicBool::new(false)),
+            sync: sync::State::default(),
             busy: false,
             local: false,
             error: String::new(),
@@ -54,6 +61,12 @@ enum Action {
     Refresh,
     Back,
     Match,
+    Allow(bool),
+    Compare,
+    Sync,
+    Dismiss,
+    Apply(u64),
+    ReviewPage(usize),
     Import,
 }
 fn button(
@@ -113,6 +126,19 @@ impl Desk {
         p.error.clear();
         let query = match action {
             Action::Forget => unreachable!(),
+            Action::Allow(allow) => return self.allow_service(allow),
+            Action::Compare | Action::Sync => {
+                return self.compare_service(matches!(action, Action::Sync), None, w, cx);
+            }
+            Action::ReviewPage(n) => {
+                p.sync.page = n;
+                return Ok(());
+            }
+            Action::Dismiss => {
+                p.sync.review = None;
+                return Ok(());
+            }
+            Action::Apply(ticket) => return self.apply_service(ticket, w, cx),
             Action::File => {
                 let id = p.session.clone();
                 let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -135,16 +161,7 @@ impl Desk {
                             && let Some(path) = paths.first().cloned()
                         {
                             d.services_work(w, cx, move |_| {
-                                use std::io::Read;
-                                ensure!(
-                                    crate::show::local_file(&path) && ext(&path) == "json",
-                                    "Choose a local JSON file"
-                                );
-                                let file = std::fs::File::open(path)?;
-                                ensure!(file.metadata()?.is_file(), "Choose a regular file");
-                                let mut bytes = vec![];
-                                file.take(2 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-                                model::offline(&bytes).map(Response::Data)
+                                Ok(Response::Data(sync::read_plan(&path)?, Some(path)))
                             });
                         }
                     });
@@ -212,7 +229,7 @@ impl Desk {
             .ok_or_else(|| anyhow::anyhow!("Connect first"))?;
         let auth = client::Auth(a.0.clone(), a.1.clone());
         self.services_work(w, cx, move |cancel| {
-            auth.load(query, cancel).map(Response::Data)
+            Ok(Response::Data(auth.load(query, cancel)?, None))
         });
         Ok(())
     }
@@ -272,7 +289,13 @@ impl Desk {
                             d.sync(cx);
                         }
                     }
-                    Ok(Response::Data(sheet)) => {
+                    Ok(Response::Review(review)) => {
+                        if let Err(e) = d.finish_service_review(*review) {
+                            d.services.as_mut().unwrap().error = e.to_string();
+                        }
+                    }
+                    Ok(Response::Data(sheet, file)) => {
+                        p.sync.source(file);
                         p.sheet = Some(sheet);
                         p.local = false;
                     }
@@ -315,6 +338,9 @@ impl Desk {
                     .child(btn("Cancel and clear", Action::Forget)),
             );
         }
+        if let Some(review) = &p.sync.review {
+            return main.child(view.child(self.service_review(p, review, cx)));
+        }
         let mut nav = row()
             .flex_none()
             .gap_2()
@@ -350,8 +376,14 @@ impl Desk {
                 let matches = plan.matches(self.project());
                 let n = matches.iter().flatten().count();
                 let count = plan.items.iter().filter(|v| v.kind != "header").count();
-                view=view.child(nav).child(format!("{} • {}   {}",plan.service.name,plan.plan.name,plan.plan.date))
-                    .child(format!("{count} items • {n} unique title matches in the current project"))
+                view = view.child(nav).child(format!(
+                    "{} • {}   {}",
+                    plan.service.name, plan.plan.name, plan.plan.date
+                ));
+                if plan.linked(self.project()) {
+                    view = view.child(self.service_controls(p, cx));
+                }
+                view=view.child(format!("{count} items • {n} unique title matches in the current project"))
                     .child("A new project copy opens after archiving the current session. Unmatched items are blank shows. Check local actions before presenting. No arrangements, attachments or lyrics are downloaded.")
                     .child(row().flex_none().flex_wrap().gap_2()
                         .child(btn(if p.local{"Use blanks only"}else{"Match current shows"},Action::Match))

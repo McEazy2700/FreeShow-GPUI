@@ -3,6 +3,7 @@
 pub mod broadcast;
 pub mod camera;
 mod output;
+pub mod speech;
 mod stream;
 pub use stream::AudioStream;
 #[cfg(any(windows, test))]

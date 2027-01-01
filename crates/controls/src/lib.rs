@@ -2,6 +2,7 @@
 //! by the operator. The presentation application owns all action dispatch.
 mod midi;
 mod request;
+pub mod spotify;
 pub use request::MidiRequest;
 // Dedicated timecode ports use the same MIDI backend.
 pub use midir;

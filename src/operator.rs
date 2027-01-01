@@ -148,6 +148,9 @@ fn operator_windows() {
                         if step == 19 && desk.read(cx).selection.cue != 4 {
                             return false;
                         }
+                        if (310..=311).contains(&step) && !desk.read(cx).service_test_ready() {
+                            return false;
+                        }
                         eprintln!("Operator step {step}");
                         let key = match step {
                             1 => Some("ctrl-o"),
@@ -500,7 +503,8 @@ fn operator_windows() {
                                     280..=288 => d.exercise_usage(step-280,w,cx),
                                     289..=300 => d.exercise_archive(step-289,w,cx),
                                     301..=308 => d.exercise_thumbnails(step-301,w,cx),
-                                    309 => {
+                                    309..=311 => d.exercise_services(step-309,w,cx),
+                                    312 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -510,7 +514,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 309 {
+                if step == 312 {
                     break;
                 }
                 if advance {

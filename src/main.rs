@@ -27,6 +27,7 @@ mod formats;
 mod formatting;
 mod handout;
 mod history;
+mod icecast;
 mod indicators;
 mod inline;
 mod interaction;
@@ -70,6 +71,7 @@ mod shortcuts;
 mod show;
 mod slide_image;
 mod song_export;
+mod spotify;
 mod stage;
 mod styles;
 mod symbols;
@@ -155,6 +157,13 @@ fn main() {
         .skip(1)
         .map(PathBuf::from)
         .collect::<Vec<_>>();
+    if args
+        .first()
+        .is_some_and(|p| p.as_os_str() == "--opus-license")
+    {
+        println!("{}", include_str!("icecast/COPYING"));
+        return;
+    }
     if args.first().is_some_and(|p| p.as_os_str() == "--self-test") {
         let p = Project::example();
         assert_eq!(
@@ -266,11 +275,14 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 cx.notify();
                                 return false;
                             }
+                            d.icecast.stop();
+                            d.captions.close_speech();
                             if let Err(e) = d.recording.close().and_then(|_| d.microphone.close()) {
                                 d.status = e.to_string();
                                 cx.notify();
                                 return false;
                             }
+                            d.spotify.disconnect();
                             d.broadcast.stop();
                             if let Err(e) =
                                 d.writer
@@ -710,6 +722,7 @@ struct Desk {
     broadcast: broadcast::Panel,
     recording: recording::Panel,
     microphone: microphone::Panel,
+    icecast: icecast::Panel,
     captions: captions::Panel,
     macros: macros::Deck,
     api: api::Panel,
@@ -728,6 +741,7 @@ struct Desk {
     interaction: interaction::Panel,
     variables: variables::Panel,
     controls: controls::Panel,
+    spotify: spotify::Panel,
     fonts: Arc<WindowTextSystem>,
     selection: Selection,
     import_target: library::ImportTarget,
@@ -826,6 +840,7 @@ impl Desk {
             broadcast: broadcast::Panel::new(w, cx),
             recording: Default::default(),
             microphone: Default::default(),
+            icecast: icecast::Panel::new(w, cx),
             captions: captions::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
@@ -842,6 +857,7 @@ impl Desk {
             designer: stage::Designer::new(w, cx),
             planner: planning::Planner::new(w, cx),
             controls: controls::Panel::new(w, cx),
+            spotify: spotify::Panel::default(),
             prefs,
             copied: None,
             pane_drag: None,
@@ -928,11 +944,13 @@ impl Desk {
                         let mut repaint = d.screen.pulse();
                         repaint |= d.screen.expire_overlays(Instant::now());
                         d.tick_audio(cx);
+                        repaint |= d.tick_spotify();
                         d.tick_obs(cx);
                         d.tick_broadcast(cx);
                         repaint |= d.guard_midi(cx);
                         d.tick_recording(cx);
                         d.tick_microphone(cx);
+                        repaint |= d.tick_icecast();
                         let visual_motion = d.tick_visualizers(cx);
                         let visual_motion = visual_motion | d.metronome_motion(cx);
                         d.tick_preview(cx);
@@ -1167,6 +1185,8 @@ impl Desk {
             .guard(self.page == "Interaction", self.locked);
         self.weather_guard();
         self.guard_midi(cx);
+        self.tick_icecast();
+        self.tick_spotify();
         self.stream_guard();
         self.guard_source();
         self.guard_boxes();
@@ -1724,6 +1744,8 @@ impl Desk {
                 self.check_scene_draft(cx)?;
                 self.usage.flush()?;
                 self.writer.flush()?;
+                self.icecast.stop();
+                self.captions.close_speech();
                 self.recording.close()?;
                 self.microphone.close()?;
                 self.broadcast.stop();

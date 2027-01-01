@@ -30,11 +30,76 @@ to the panel while the feed is active.
   the session. The show saves item styling only. Output capture or broadcast
   includes visible captions just like any other projected text.
 
-This implementation uses operator-provided text only. Imported room IDs,
-translation settings and speech credentials are ignored. There is no
-microphone activation, recording, machine translation or browser connection.
-Other FreeShow item properties are preserved when editing a show, so review
-source files before sharing them with others.
+Imported room IDs, translation settings and speech credentials cannot
+start recognition. Other FreeShow item properties are preserved when
+editing a show, so review source files before sharing them with others.
+
+## Offline speech on Windows
+
+1. Get consent from everyone in microphone range. Keep the operator display
+   private. Stop any current caption feed. Open **Live → Captions → Offline
+   speech…** and choose **Scan devices**. This lists local speech languages
+   and input names without opening the microphone.
+2. Check both the language and input. Use **Next language** and **Next
+   microphone** if more than one is available. Select **Review private
+   preview** and **Start private microphone** to check recognition locally.
+   Only the latest completed phrase appears on the desk. Screen capture of
+   the desk itself can show this text.
+3. Choose **Stop speech microphone**. Wait for the red indicator to clear.
+   Stopping discards the preview. To publish new speech, choose **Review live
+   captions** and **Start LIVE microphone**. This starts a fresh session.
+   New phrases automatically replace the current caption on every visible
+   captions item. Their normal display timeouts apply. Recognition errors
+   are possible and live captions may be recorded or broadcast.
+4. Use **Speech mic · Stop** in the header at any time. **Stop captions**,
+   **Clear all**, locking, leaving Captions and exiting also stop this input.
+   Stopping discards pending speech and clears the speech caption. The
+   indicator remains until the worker exits. After four hours a session
+   ends automatically. Review the devices again to restart.
+
+This uses the Windows in-process SAPI recognizer with installed Microsoft
+desktop speech tokens (`MS-<locale number>-80-DESK`). It requires a Windows
+desktop speech language supporting dictation and desktop microphone access.
+A Windows voice for reading text aloud alone is insufficient. Inputs need a
+stable Windows endpoint ID and a distinct WinMM name. If two devices have
+the same name, rename one in Windows and scan again. Changed or missing
+endpoints require a fresh review. There is no shared, default or online
+recognition fallback. On other platforms use a draft or subtitle track.
+
+FreeShow saves no speech recording or transcript. It sends no speech to a
+server and disables audio retention in SAPI results. Windows manages the
+installed language and recognition profile. These settings are independent
+of Live → Microphone, recordings and other apps using the same input.
+Recognition returns final phrases only. The latest result replaces an
+unread one. The normal caption limits apply, including 512 characters
+and six lines. Speech has no automatic translation or speaker separation.
+
+### Local controller
+
+Enable the [local API](../api/README.md), open **Review private preview**
+and choose **Allow one API mic start · 30 s**. An authenticated POST or
+WebSocket request can now start the selected microphone for private
+preview only.
+
+```json
+{"action":"smart_toggle_stt","value":true}
+```
+
+For a stop, choose **Allow one API stop · 30 s** during the current
+session and use `false`. Both boolean values and the strings `"true"` and
+`"false"` work. Omitting `value` toggles the current state subject to the
+same approval. Each approval lasts 30 seconds, covers one operation,
+and applies only to a new request in the same API session. **Revoke**
+cancels it. The caller cannot select hardware, read phrases, enable live
+publication or reuse a previous approval.
+
+### Verification limits
+
+The speech tests run on synthetic inputs. They exercise permissions,
+device identity, bounded result handling, private preview, live caption
+delivery and late results after locking without starting a recognizer or
+opening any microphone. Cross-compilation checks the Windows bindings.
+It does not measure recognition quality, latency or hardware compatibility.
 
 ## File support and verification
 

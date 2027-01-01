@@ -2,6 +2,8 @@
 //! bound to one running decoder. Files are never inferred from media paths.
 mod edit;
 mod item;
+mod speech;
+pub(crate) use speech::SpeechRequest;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -98,6 +100,7 @@ impl Feed {
     }
 }
 pub(crate) struct Panel {
+    speech: speech::Console,
     draft: Field,
     _updates: Subscription,
     hold: bool,
@@ -119,6 +122,7 @@ impl Panel {
             }
         });
         Self {
+            speech: speech::Console::default(),
             draft,
             _updates: events,
             hold: false,
@@ -133,6 +137,7 @@ impl Panel {
         }
     }
     pub(crate) fn stop(&mut self) {
+        self.stop_speech(true);
         self.feed = None;
     }
     fn timed(&self) -> bool {
@@ -141,6 +146,7 @@ impl Panel {
 }
 impl Desk {
     pub(crate) fn tick_captions(&mut self, cx: &mut App) -> bool {
+        let changed = self.tick_speech();
         let panel = &mut self.captions;
         if (self.locked || self.page != "Captions") && panel.picking {
             panel.serial = panel.serial.wrapping_add(1);
@@ -150,7 +156,7 @@ impl Desk {
             decoder.0.caption_clock(panel.timed());
         }
         if panel.feed.is_none() && panel.display.text.is_none() {
-            return false;
+            return changed;
         }
         let was_timed = panel.timed();
         let clock = if was_timed {
@@ -166,7 +172,7 @@ impl Desk {
             .and_then(|f| f.frame(Instant::now(), panel.track.as_ref(), clock, panel.delay));
         let ended = next.is_none() && panel.feed.is_some();
         if ended {
-            panel.stop();
+            panel.feed = None;
             if was_timed {
                 panel.note =
                     "Video ended or changed. Start subtitles again for another video.".into();
@@ -174,7 +180,7 @@ impl Desk {
         }
         let next = next.unwrap_or_default();
         if panel.display == next {
-            return ended;
+            return changed || ended;
         }
         panel.display = next.clone();
         cx.set_global(next);

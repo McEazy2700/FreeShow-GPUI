@@ -1,11 +1,12 @@
-use super::{Feed, Track, track::validate};
+use super::{Feed, Track, speech, track::validate};
 use crate::*;
 use anyhow::Context as _;
 use gpui::PathPromptOptions;
 use gpui_component::input::Input;
 
 #[derive(Clone, Copy, Debug)]
-enum Action {
+pub(super) enum Action {
+    Speech(speech::Action),
     Send,
     Hold,
     StopFeed,
@@ -17,7 +18,7 @@ enum Action {
     Select(usize),
     Copy,
 }
-fn button(cx: &Context<Desk>, a: Action, label: &'static str) -> Stateful<Div> {
+pub(super) fn button(cx: &Context<Desk>, a: Action, label: &'static str) -> Stateful<Div> {
     row()
         .id(SharedString::from(format!("caption-{a:?}-{label}")))
         .flex_none()
@@ -25,7 +26,7 @@ fn button(cx: &Context<Desk>, a: Action, label: &'static str) -> Stateful<Div> {
         .h(px(30.))
         .rounded_sm()
         .bg(theme::chrome(match a {
-            Action::StopFeed => 0x9c284e,
+            Action::StopFeed | Action::Speech(speech::Action::Stop) => 0x9c284e,
             Action::Send | Action::Start => 0x22604c,
             _ => 0x343c4d,
         }))
@@ -41,7 +42,7 @@ fn button(cx: &Context<Desk>, a: Action, label: &'static str) -> Stateful<Div> {
             d.sync(cx);
         }))
 }
-fn line() -> Div {
+pub(super) fn line() -> Div {
     row().gap_2().flex_wrap().flex_none()
 }
 fn clock(ms: u64) -> String {
@@ -53,7 +54,7 @@ fn clock(ms: u64) -> String {
         ms % 1000
     )
 }
-fn preview(text: &str) -> Div {
+pub(super) fn preview(text: &str) -> Div {
     div()
         .flex_none()
         .w_full()
@@ -68,6 +69,9 @@ fn preview(text: &str) -> Div {
 impl Desk {
     fn caption_action(&mut self, a: Action, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         use self::Action::*;
+        if let Action::Speech(action) = a {
+            return self.speech_action(action);
+        }
         if matches!(a, StopFeed) {
             self.captions.stop();
             return Ok(());
@@ -75,6 +79,10 @@ impl Desk {
         ensure!(
             self.page == "Captions" && !self.locked,
             "Open Captions and unlock first"
+        );
+        ensure!(
+            !self.captions.speech.open && !self.captions.speech.active(),
+            "Stop speech input first"
         );
         let timeout = self.caption_timeout();
         let panel = &mut self.captions;
@@ -182,11 +190,19 @@ impl Desk {
                     .draft
                     .update(cx, |f, cx| f.set_value(c.text.to_string(), w, cx));
             }
-            StopFeed => {}
+            StopFeed | Speech(_) => {}
         }
         Ok(())
     }
     pub(crate) fn caption_badge(&self, head: Div, cx: &Context<Desk>) -> Div {
+        if self.captions.speech.active() {
+            let label = if self.captions.speech.stopping() {
+                "Speech stopping…"
+            } else {
+                "Speech mic · Stop"
+            };
+            return head.child(button(cx, Action::Speech(speech::Action::Stop), label));
+        }
         if self.captions.feed.is_none() {
             return head;
         }
@@ -210,7 +226,9 @@ impl Desk {
             .flat_map(|c| c.layers.iter())
             .filter(|l| matches!(l.widget.as_deref(), Some(widget::Widget::Captions(_))))
             .count();
-        let status = if p.timed() {
+        let status = if p.speech.active() {
+            "Speech"
+        } else if p.timed() {
             "Following video"
         } else if p.feed.is_some() {
             "Manual feed"
@@ -225,9 +243,16 @@ impl Desk {
                     .child("Captions"),
             )
             .child(div().flex_1())
+            .when(cfg!(windows) && !p.speech.open && !self.locked, |row| {
+                row.child(btn(Speech(speech::Action::Open), "Offline speech…"))
+            })
             .child(btn(StopFeed, "Stop captions"))
             .child(ui::button(cx, "back", "Show", Page("Show")));
-        let help = "All visible captions items follow this local feed. Add one in Edit. No microphone, speech service or translation is used.";
+        let help = if cfg!(windows) {
+            "All visible captions items follow this local feed. Add one in Edit."
+        } else {
+            "All visible captions items follow this local feed. Add one in Edit. No microphone, speech service or translation is used."
+        };
         let mut body = col()
             .id("caption-console")
             .size_full()
@@ -252,6 +277,12 @@ impl Desk {
         }
         if self.locked {
             return main.child(body.child("Unlock to edit captions."));
+        }
+        if p.speech.open {
+            return main.child(p.speech.render(body, self.api_running(), cx));
+        }
+        if p.speech.active() {
+            return main.child(body.child("Stopping speech microphone…"));
         }
         let draft = value(&p.draft, cx);
         let demo = if draft.is_empty() {
@@ -386,6 +417,7 @@ impl Desk {
         self.caption_action(Unload, w, cx).unwrap();
         self.caption_action(Action::Reset, w, cx).unwrap();
         self.caption_action(Hold, w, cx).unwrap();
+        self.synthetic_speech_check(cx);
         self.handle(Page("Show"), w, cx);
     }
 }

@@ -4,10 +4,8 @@ use super::{
     Panel,
     signal::{Control, MUTE, PAUSE},
 };
-#[cfg(any(windows, test))]
 use anyhow::{Context, Result, ensure};
 use freeshow_media::broadcast::record::audio::Tap;
-#[cfg(any(windows, test))]
 use freeshow_media::broadcast::record::audio::{self, Audio};
 use std::{
     sync::{
@@ -43,18 +41,24 @@ impl Permission {
     }
     #[cfg(any(windows, test))]
     pub(crate) fn attach(&self) -> Result<Audio> {
+        self.bind(false)
+    }
+    pub(crate) fn attach_stream(&self) -> Result<Audio> {
+        self.bind(true)
+    }
+    fn bind(&self, stream: bool) -> Result<Audio> {
         let source = self.input.upgrade().context("Microphone closed")?;
         ensure!(
             self.active() && source.state.load(Acquire) & (MUTE | PAUSE) == 0,
             "Microphone unavailable. Check the input and review again."
         );
         let (tap, audio) = audio::channel(self.rate)?;
-        *source
-            .mp4
+        let bridge = if stream { &source.icecast } else { &source.mp4 };
+        *bridge
             .tap
             .lock()
             .map_err(|_| anyhow::anyhow!("Audio tap unavailable"))? = Some(tap);
-        source.mp4.enabled.store(true, Release);
+        bridge.enabled.store(true, Release);
         Ok(audio)
     }
 }

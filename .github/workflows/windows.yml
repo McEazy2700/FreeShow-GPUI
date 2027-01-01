@@ -268,7 +268,7 @@ jobs:
       - name: Install headless display, media codecs and text recognition
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 python3-gi gir1.2-gtk-3.0 ffmpeg x11-utils libxtst6 \
+          sudo apt-get install -y --no-install-recommends cmake xvfb xauth xfwm4 dbus-x11 python3-gi gir1.2-gtk-3.0 ffmpeg x11-utils libxtst6 \
             imagemagick zbar-tools python3-pil python3-venv poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
             mesa-vulkan-drivers libvulkan-dev libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libfontconfig1-dev libwayland-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
