@@ -194,7 +194,7 @@ fn silent_connection_accepts_commands_after_multiple_idle_periods() {
     client.permit(true);
     client
         .tx
-        .try_send((stale, Command::Program("House".into())))
+        .try_send(Queued::Local(stale, Command::Program("House".into())))
         .unwrap();
     client.send(Command::Program("Front".into())).unwrap();
     let result = wait(&client, |s| {
@@ -204,5 +204,134 @@ fn silent_connection_accepts_commands_after_multiple_idle_periods() {
     .unwrap();
     assert_eq!(result.items[0].title, "Synthetic Source");
     drop(client);
+    server.join().unwrap();
+}
+
+fn mock_permitted(listener: TcpListener) {
+    let mut ws = authenticate(listener);
+    ws.send(packet(json!({"op":2,"d":{"negotiatedRpcVersion":1}})))
+        .unwrap();
+    let mut current = "House";
+    let mut live = false;
+    let mut record = false;
+    let mut received = Vec::new();
+    while let Ok(Message::Text(line)) = ws.read() {
+        let request: V = serde_json::from_str(&line).unwrap();
+        let d = &request["d"];
+        let kind = d["requestType"].as_str().unwrap();
+        let reply = match kind {
+            "GetSceneList" => {
+                json!({"currentProgramSceneName":current,"scenes":[{"sceneName":"House"},{"sceneName":"Front"}]})
+            }
+            "GetSceneItemList" => json!({"sceneItems":[]}),
+            "GetInputList" => json!({"inputs":[]}),
+            "GetStreamStatus" => json!({"outputActive":live}),
+            "GetRecordStatus" => json!({"outputActive":record}),
+            "GetStats" | "GetStudioModeEnabled" | "GetSceneTransitionList" => json!({}),
+            "SetCurrentProgramScene" => {
+                assert_eq!(d["requestData"], json!({"sceneName":"Front"}));
+                current = "Front";
+                received.push(kind.to_owned());
+                json!({})
+            }
+            "StartRecord" | "StopRecord" | "StartStream" | "StopStream" => {
+                assert_eq!(current, "Front");
+                assert_eq!(d["requestData"], json!({}));
+                let on = kind.starts_with("Start");
+                if kind.ends_with("Record") {
+                    record = on
+                } else {
+                    live = on
+                }
+                received.push(kind.to_owned());
+                json!({})
+            }
+            _ => panic!("Unexpected OBS message"),
+        };
+        if ws.send(packet(json!({"op":7,"d":{"requestType":kind,"requestId":d["requestId"],"requestStatus":{"result":true,"code":100},"responseData":reply}}))).is_err(){break;}
+    }
+    assert_eq!(
+        received,
+        [
+            "SetCurrentProgramScene",
+            "StartRecord",
+            "StopRecord",
+            "StartStream",
+            "StopStream"
+        ]
+    );
+}
+
+#[test]
+fn approved_api_actions_reach_only_the_disposable_authenticated_obs_peer() {
+    use crate::obs::{
+        ApiRequest,
+        access::{Access, Decision},
+        protocol::OutputChange,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || mock_permitted(listener));
+    let c = Client::connect(&address.to_string(), Zeroizing::new("mock password".into())).unwrap();
+    let key = Arc::new(());
+    let mut state = wait(&c, |v| {
+        v.as_ref().is_ok_and(|s| {
+            s.scene == "House"
+                && s.stream.active == Some(false)
+                && s.recording.active == Some(false)
+        })
+    })
+    .unwrap();
+    // The operator page is hidden, so local commands cannot get through.
+    c.permit(false);
+    assert!(c.send(Command::Program("House".into())).is_err());
+    let command = |id: &str| ApiRequest::parse(&json!({"action":"obs_set_scene","id":id})).unwrap();
+    let mut access = Access::default();
+    let at = Instant::now();
+    access
+        .decide(Decision::Scene("House".into(), true), &key, &state, at)
+        .unwrap();
+    let stale = access
+        .authorize(command("House"), &key, &state, at)
+        .unwrap();
+    access.decide(Decision::Revoke, &key, &state, at).unwrap();
+    c.send_api(stale).unwrap();
+    access
+        .decide(Decision::Scene("Front".into(), true), &key, &state, at)
+        .unwrap();
+    c.send_api(
+        access
+            .authorize(command("Front"), &key, &state, at)
+            .unwrap(),
+    )
+    .unwrap();
+    state = wait(&c, |v| v.as_ref().is_ok_and(|s| s.scene == "Front")).unwrap();
+    for (action, change) in [
+        ("obs_start_recording", OutputChange::Record(true)),
+        ("obs_stop_recording", OutputChange::Record(false)),
+        ("obs_start_livestream", OutputChange::Stream(true)),
+        ("obs_stop_livestream", OutputChange::Stream(false)),
+    ] {
+        let at = Instant::now();
+        let mut once = Access::default();
+        let request = || ApiRequest::parse(&json!({"action":action})).unwrap();
+        once.decide(Decision::Arm(change), &key, &state, at)
+            .unwrap();
+        assert!(once.authorize(request(), &key, &state, at).is_err());
+        once.decide(Decision::Confirm(change), &key, &state, at)
+            .unwrap();
+        c.send_api(once.authorize(request(), &key, &state, at).unwrap())
+            .unwrap();
+        assert!(once.authorize(request(), &key, &state, at).is_err());
+        state = wait(&c, |v| {
+            v.as_ref().is_ok_and(|s| match change {
+                OutputChange::Record(on) => !s.recording.changing && s.recording.active == Some(on),
+                OutputChange::Stream(on) => !s.stream.changing && s.stream.active == Some(on),
+                _ => false,
+            })
+        })
+        .unwrap();
+    }
+    drop(c);
     server.join().unwrap();
 }

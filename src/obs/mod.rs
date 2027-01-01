@@ -1,9 +1,12 @@
-//! Operator-only controls for OBS Studio. Neither a show document nor another
-//! control protocol can open a socket, change scenes or start a broadcast.
+//! Only the operator can connect to OBS. External API control requires
+//! additional, explicit permission in the connected OBS panel.
 use super::*;
 use protocol::{Command, OutputChange, State};
 use wire::Client;
 use zeroize::Zeroizing;
+#[path = "api.rs"]
+mod access;
+pub(crate) use access::ApiRequest;
 mod panel;
 mod protocol;
 #[cfg(test)]
@@ -16,6 +19,7 @@ enum Tab {
     Sources,
     Audio,
     Transitions,
+    Access,
 }
 #[derive(Clone, Debug)]
 enum Button {
@@ -47,6 +51,7 @@ pub(super) struct Panel {
     password: Field,
     client: Option<Client>,
     state: Option<State>,
+    remote: access::Access,
     confirmation: Confirmation,
     message: String,
     tab: Tab,
@@ -65,12 +70,14 @@ impl Panel {
             password: password_field(w, cx),
             client: None,
             state: None,
+            remote: Default::default(),
             confirmation: Confirmation::default(),
             message: String::new(),
             tab: Tab::Scenes,
         }
     }
     fn reset(&mut self) {
+        self.remote = Default::default();
         self.client = None;
         self.state = None;
         self.confirmation.0 = None;
@@ -94,6 +101,18 @@ impl Panel {
         self.permission(enabled);
         if !matches!(btn, Button::Arm(_) | Button::Confirm(_)) {
             self.confirmation.0 = None;
+        }
+        // A local output decision takes precedence over pending external control.
+        if matches!(
+            &btn,
+            Button::Arm(_)
+                | Button::Confirm(_)
+                | Button::Request(Command::Program(_) | Command::Cut(_))
+        ) {
+            self.remote = Default::default();
+        }
+        if !matches!(&btn, Button::Tab(Tab::Access)) {
+            self.remote.pending = None;
         }
         let cmd = match btn {
             Button::Connect => {
@@ -186,7 +205,6 @@ impl Desk {
         }
         let before = obs.indicator();
         let mut dirty = false;
-        obs.permission(visible && !self.locked);
         if let Some(snapshot) = obs.client.as_ref().and_then(Client::poll) {
             match snapshot {
                 Ok(state) => obs.state = Some(state),
@@ -207,6 +225,7 @@ impl Desk {
             obs.confirmation.0 = None;
             dirty = true;
         }
+        dirty |= self.guard_obs_permissions();
         if dirty {
             cx.notify();
         }

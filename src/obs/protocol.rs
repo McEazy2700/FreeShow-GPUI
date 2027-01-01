@@ -19,8 +19,8 @@ pub(super) fn identify(hello: &V, password: &str) -> Result<V> {
         hello["op"] == 0 && hello["d"]["rpcVersion"].as_u64().is_some_and(|n| n >= 1),
         "Expected an OBS WebSocket 5 greeting"
     );
-    // General, scenes, inputs, transitions, outputs, scene items, UI, audio meters.
-    let subscriptions = 1 | 4 | 8 | 16 | 64 | 128 | 1024 | 65536;
+    // General, config, scenes, inputs, transitions, outputs, scene items, UI, audio meters.
+    let subscriptions = 1 | 2 | 4 | 8 | 16 | 64 | 128 | 1024 | 65536;
     let mut data = json!({"rpcVersion":1,"eventSubscriptions":subscriptions});
     let auth = &hello["d"]["authentication"];
     if !auth.is_null() {
@@ -99,6 +99,10 @@ pub(super) struct Input {
 }
 #[derive(Default, Clone, Debug)]
 pub(super) struct State {
+    pub catalog: u64,
+    // A one-use permission must not survive a temporary change and return
+    // to the same scene before the desk has polled the latest snapshot.
+    pub air_revision: u64,
     pub scene: String,
     pub preview: String,
     pub studio: Option<bool>,
@@ -371,6 +375,7 @@ impl Engine {
     }
     fn current(&mut self, scene: &str) {
         if self.state.scene != scene {
+            self.state.air_revision = self.state.air_revision.wrapping_add(1);
             self.state.items.clear();
         }
         self.state.scene = scene.into();
@@ -460,10 +465,12 @@ impl Engine {
                 self.get("GetSceneList")
             }
             "StartStream" | "StopStream" => {
+                self.state.air_revision = self.state.air_revision.wrapping_add(1);
                 self.state.stream.changing = true;
                 self.fresh_status("GetStreamStatus");
             }
             "StartRecord" | "StopRecord" | "PauseRecord" | "ResumeRecord" => {
+                self.state.air_revision = self.state.air_revision.wrapping_add(1);
                 self.state.recording.changing = true;
                 self.fresh_status("GetRecordStatus");
             }
@@ -483,9 +490,24 @@ impl Engine {
                 }
             }
             "SceneCreated" | "SceneRemoved" | "SceneNameChanged" | "SceneListChanged" => {
-                self.get("GetSceneList")
+                self.state.catalog = self.state.catalog.wrapping_add(1);
+                self.state.scenes.clear();
+                self.fresh_status("GetSceneList")
             }
-            "CurrentSceneCollectionChanged" => self.refresh(),
+            "CurrentSceneCollectionChanging"
+            | "CurrentSceneCollectionChanged"
+            | "CurrentProfileChanging"
+            | "CurrentProfileChanged" => {
+                self.state = State {
+                    catalog: self.state.catalog.wrapping_add(1),
+                    ..Default::default()
+                };
+                self.queue.clear();
+                self.pending.clear();
+                if event.ends_with("Changed") {
+                    self.refresh();
+                }
+            }
             "StudioModeStateChanged" => {
                 self.state.studio = d["studioModeEnabled"].as_bool();
                 self.get("GetSceneList");
@@ -538,10 +560,12 @@ impl Engine {
                 }
             }
             "StreamStateChanged" => {
+                self.state.air_revision = self.state.air_revision.wrapping_add(1);
                 self.state.stream.changing = true;
                 self.fresh_status("GetStreamStatus");
             }
             "RecordStateChanged" => {
+                self.state.air_revision = self.state.air_revision.wrapping_add(1);
                 self.state.recording.changing = true;
                 self.fresh_status("GetRecordStatus");
             }

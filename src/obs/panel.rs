@@ -1,3 +1,5 @@
+#[path = "access_panel.rs"]
+mod access_panel;
 use super::*;
 use protocol::Output;
 const HIGHLIGHT: u32 = 0xba0b75;
@@ -99,7 +101,7 @@ impl Desk {
             (false, true) => "OBS • REC",
             _ => "OBS connected",
         };
-        head.child(
+        self.obs_remote_badge(head, cx).child(
             row()
                 .id("obs-badge")
                 .h_full()
@@ -228,6 +230,7 @@ impl Desk {
             (Tab::Sources, "Sources"),
             (Tab::Audio, "Audio mixer"),
             (Tab::Transitions, "Transitions"),
+            (Tab::Access, "Local API"),
         ] {
             tabs = tabs.child(btn(cx, label, Button::Tab(tab)).when(tab == obs.tab, |d| {
                 d.bg(crate::theme::chrome(HIGHLIGHT))
@@ -236,6 +239,7 @@ impl Desk {
         }
         body = body.child(tabs);
         match obs.tab {
+            Tab::Access => body = self.obs_remote_panel(body, s, cx),
             Tab::Scenes => {
                 for (i, scene) in s.scenes.iter().enumerate() {
                     body = body.child(

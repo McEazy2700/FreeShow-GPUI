@@ -76,9 +76,29 @@ impl Shared {
         }
     }
 }
+enum Queued {
+    Local(u64, Command),
+    Api(super::access::Ticket),
+}
+impl Queued {
+    fn allows(&self, shared: &Shared, s: &State) -> bool {
+        match self {
+            Self::Local(token, _) => shared.allows(*token),
+            Self::Api(ticket) => {
+                !shared.stopped.load(Ordering::Acquire) && ticket.valid(s, Instant::now())
+            }
+        }
+    }
+    fn command(&self) -> Command {
+        match self {
+            Self::Local(_, cmd) => cmd.clone(),
+            Self::Api(ticket) => ticket.command(),
+        }
+    }
+}
 pub(super) struct Client {
     shared: Arc<Shared>,
-    tx: SyncSender<(u64, Command)>,
+    tx: SyncSender<Queued>,
 }
 impl Client {
     pub fn connect(endpoint_text: &str, password: Zeroizing<String>) -> Result<Self> {
@@ -107,7 +127,16 @@ impl Client {
         let token = self.shared.permission.load(Ordering::Acquire);
         ensure!(self.shared.allows(token), "OBS controls are locked");
         self.tx
-            .try_send((token, command))
+            .try_send(Queued::Local(token, command))
+            .map_err(|_| anyhow::anyhow!("OBS is busy or disconnected"))
+    }
+    pub fn send_api(&self, ticket: super::access::Ticket) -> Result<()> {
+        ensure!(
+            !self.shared.stopped.load(Ordering::Acquire),
+            "OBS disconnected"
+        );
+        self.tx
+            .try_send(Queued::Api(ticket))
             .map_err(|_| anyhow::anyhow!("OBS is busy or disconnected"))
     }
     pub fn poll(&self) -> Option<Snapshot> {
@@ -192,7 +221,7 @@ fn run(
     addr: SocketAddr,
     url: String,
     password: Zeroizing<String>,
-    rx: Receiver<(u64, Command)>,
+    rx: Receiver<Queued>,
 ) -> Result<()> {
     if shared.stopped.load(Ordering::Acquire) {
         return Ok(());
@@ -237,10 +266,11 @@ fn run(
         // Match permission to the command just dequeued. A previous read of
         // the generation may predate the operator opening the OBS page.
         let mut generation = None;
-        if let Some((token, cmd)) = wake.take().or_else(|| rx.try_recv().ok())
-            && shared.allows(token)
+        if let Some(job) = wake.take().or_else(|| rx.try_recv().ok())
+            && job.allows(shared, &engine.state)
         {
-            generation = Some(token);
+            let cmd = job.command();
+            generation = Some(job);
             engine.state.note.clear();
             if let Err(e) = engine.command(cmd) {
                 engine.state.note = e.to_string();
@@ -251,9 +281,13 @@ fn run(
             engine.metrics();
             metrics = Instant::now();
         }
-        while let Some(packet) =
-            engine.next(generation.is_some_and(|token| shared.allows(token)))?
-        {
+        loop {
+            let allowed = generation
+                .as_ref()
+                .is_some_and(|job| job.allows(shared, &engine.state));
+            let Some(packet) = engine.next(allowed)? else {
+                break;
+            };
             send(&mut ws, packet)?;
         }
         let packet = read(&mut ws)?;
