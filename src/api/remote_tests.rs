@@ -1,6 +1,6 @@
 //! Both native ends use real loopback WebSockets. Only the window is
 //! replaced, with the public query projection and command parser still active.
-use super::{Action, Command, PASSWORD, Server, V, json, library, parse, sample};
+use super::{Action, Command, PASSWORD, Server, json, library, parse, sample};
 use crate::{controller::upstream_test_client, remote::Action as Remote};
 use std::{
     sync::Arc,

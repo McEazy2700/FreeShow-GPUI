@@ -1,6 +1,7 @@
 //! GPUI reports selection boundaries in UTF-16. FreeShow runs hold UTF-8
 //! strings and line metadata. Split only intersecting runs and preserve
 //! speaker, chord and line metadata outside the style property being edited.
+pub(crate) mod tools;
 use super::*;
 use anyhow::Context as _;
 use std::ops::Range;
@@ -155,7 +156,7 @@ fn style_ranges(item: &mut V, base: &Layer, selected: Range<usize>, style: Chang
     let k = key.context("Select some text first")?;
     // The first run is also the fallback for unstyled runs on import.
     // When it changes, freeze the old inherited value everywhere else.
-    if selected.start == 0 && !matches!(k, "text-decoration") {
+    if selected.start == 0 && !matches!(k, "text-decoration" | "background-color") {
         let prior = fallback(k, base);
         for line in lines {
             for run in line["text"]
@@ -222,6 +223,23 @@ impl Desk {
         }
         let e = &self.editor;
         let change = match cmd {
+            Cmd::InlinePaint(highlight, paint) => {
+                ensure!(
+                    (*highlight && paint == "transparent")
+                        || (paint.starts_with('#')
+                            && matches!(paint.len(), 7 | 9)
+                            && crate::decoration::paint(paint).is_some()),
+                    "Invalid text color"
+                );
+                Change::Set(
+                    if *highlight {
+                        "background-color"
+                    } else {
+                        "color"
+                    },
+                    paint.clone(),
+                )
+            }
             Cmd::Color(c) => Change::Set("color", format!("#{c:06x}")),
             Cmd::Format("bold") => Change::Weight,
             Cmd::Format("italic") => Change::Italic,
@@ -232,14 +250,7 @@ impl Desk {
             Cmd::Format("family") => {
                 let text = value(&e.family, cx);
                 let font = text.trim();
-                ensure!(
-                    !font.is_empty()
-                        && font.len() <= 128
-                        && !font
-                            .chars()
-                            .any(|c| c.is_control() || ";:{}\"'\\".contains(c)),
-                    "Enter a font family name"
-                );
+                ensure!(tools::valid(font), "Enter a font family name");
                 Change::Set("font-family", font.into())
             }
             Cmd::Format("points") => {
@@ -365,6 +376,33 @@ mod tests {
             css(string(&run["style"]), "color"),
             Some(format!("#{:06x}", base.fg).as_str())
         );
+    }
+    #[test]
+    fn highlight_can_be_cleared_without_affecting_other_runs_or_chords() {
+        let mut item = make_item("🙂空 café");
+        item["lines"][0]["chords"] = json!([{"key":"C","pos":1}]);
+        let base = Layer::read(0, &item);
+        for paint in ["#0cd821cc", "transparent"] {
+            style_ranges(
+                &mut item,
+                &base,
+                bytes(&base.text, 0..3).unwrap(),
+                Change::Set("background-color", paint.into()),
+            )
+            .unwrap();
+            let line = &item["lines"][0];
+            assert_eq!(line["chords"][0]["pos"], 1);
+            assert_eq!(line["text"][0]["value"], "🙂空");
+            assert_eq!(
+                css(string(&line["text"][0]["style"]), "background-color"),
+                Some(paint)
+            );
+            assert_eq!(
+                css(string(&line["text"][1]["style"]), "background-color"),
+                None
+            );
+            assert_eq!(Layer::read(0, &item).text, base.text);
+        }
     }
     #[test]
     fn decoration_toggles_independently() {

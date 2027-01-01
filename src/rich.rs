@@ -47,8 +47,9 @@ fn run(l: &Layer, style: &str, len: usize) -> TextRun {
         font: f,
         color: ink(css(style, "color").unwrap_or(""), l.fg),
         background_color: css(style, "background-color")
-            .filter(|s| s.starts_with('#') || s.starts_with("rgb("))
-            .map(|s| ink(s, 0)),
+            .and_then(crate::decoration::paint)
+            .filter(|paint| paint.a > 0.)
+            .map(Into::into),
         underline: decoration.contains("underline").then_some(UnderlineStyle {
             thickness: px(1.),
             color: None,

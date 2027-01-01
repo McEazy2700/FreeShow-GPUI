@@ -57,6 +57,8 @@ FREESHOW_PLAYBACK_TEST=1 /usr/bin/python3 scripts/live_api.py "$1" target/debug/
 /usr/bin/python3 src/stage/paired.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/stage/follow.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/weather.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/slide_flags.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/focus_mode/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/timed.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/song_export/desktop.py "$1" target/debug/freeshow-gpui
