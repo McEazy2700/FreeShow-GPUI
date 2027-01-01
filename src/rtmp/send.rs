@@ -16,6 +16,8 @@ use std::{
 use crate::whip::State;
 pub(super) struct Worker {
     state: Arc<State>,
+    // Keeps the handoff open until capture attaches or the desk cancels.
+    #[cfg_attr(not(windows), allow(dead_code))]
     tx: SyncSender<Receiver<Packet>>,
     handle: Option<JoinHandle<Result<()>>>,
 }
@@ -62,6 +64,7 @@ impl Worker {
     pub fn sent(&self) -> u64 {
         self.state.sent.load(Acquire)
     }
+    #[cfg(windows)]
     pub fn attach(&self, rx: Receiver<Packet>) -> Result<()> {
         self.tx
             .try_send(rx)

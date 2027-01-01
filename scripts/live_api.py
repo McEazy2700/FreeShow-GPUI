@@ -50,22 +50,26 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
     try:
         desk=wait_for(lambda:window("FreeShow GPUI"))
         wait_for(lambda:(profile/"session.json").exists())
-        time.sleep(1.7)
+        time.sleep(2.5)
         def hit(a,b,label=None):
             click(desk,(a,b))
             if label:
                 time.sleep(.45)
                 grab(desk,"api-"+label)
         hit(1185,52)
-        time.sleep(.45)
+        time.sleep(1)
         hit(630,221)
-        time.sleep(.45)
+        time.sleep(1)
         hit(481,343)
         clip=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-        token=clip.wait_for_text()
+        token=wait_for(clip.wait_for_text)
         assert token and len(token)==32 and all(c in "0123456789abcdef" for c in token)
         hit(780,343)
-        time.sleep(.6)
+        def ready():
+            with socket.socket() as sock:
+                sock.settimeout(.35)
+                return sock.connect_ex(("127.0.0.1",5506))==0
+        wait_for(ready)
         def send_cmd(action,code=204,**kwargs):
             connection=http.client.HTTPConnection("127.0.0.1",5506,timeout=6)
             try:
