@@ -76,6 +76,7 @@ pub fn load(path: &Path) -> Result<Show> {
             crate::project::media_show(&serde_json::json!({"type":"audio","id":path}))
         }
         "sng" => crate::catalog::importers::songbeamer::read(path),
+        "ssc" | "qsp" => crate::catalog::importers::single(path),
         "pdf" => pdf::read(path),
         "pptx" | "ppsx" => pptx::read(path),
         "show" => Show::parse(&read(path, 64)?),
@@ -462,6 +463,9 @@ pub fn xml_show(name: &str, content: &str) -> Result<Show> {
         },
     )?;
     let root = doc.root_element();
+    if let Some(show) = crate::catalog::importers::single_xml(root, name)? {
+        return Ok(show);
+    }
     ensure!(
         root.has_tag_name("song"),
         "Expected OpenLyrics or OpenSong XML"

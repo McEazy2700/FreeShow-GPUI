@@ -62,7 +62,7 @@ impl Desk {
             return main.child(header).child(area
             .child("Choose the FreeShow data folder containing Shows and Config, or the Shows folder itself.")
             .child("Shows and related settings are copied into a separate library. Local media stays linked to its current files.")
-            .child("Songbooks • EasyWorship (SongWords.db with Songs.db), OpenLP, SoftProjector, VideoPsalm, SongBeamer or labeled lyric text."));
+            .child("Songbooks • EasyWorship (SongWords.db with Songs.db), OpenLP, SoftProjector, VideoPsalm, SongBeamer, EasySlides, Quelea, MediaShout, VerseView or labeled lyric text."));
         };
         area = area.child(
             div()
