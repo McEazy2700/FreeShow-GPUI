@@ -303,3 +303,39 @@ impl Desk {
         assert_eq!(root, &home());
     }
 }
+
+#[test]
+fn first_run_requires_an_unused_profile_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("later");
+    assert!(super::pristine(&dir));
+    std::fs::create_dir(&dir).unwrap();
+    assert!(super::pristine(&dir));
+    std::fs::write(dir.join("session.lock"), []).unwrap();
+    assert!(super::pristine(&dir));
+    for name in [
+        "clock.txt",
+        "language.txt",
+        "session.json",
+        "old.file",
+        "profiles.json",
+    ] {
+        std::fs::write(dir.join(name), b"preserve").unwrap();
+        assert!(!super::pristine(&dir));
+        std::fs::remove_file(dir.join(name)).unwrap();
+    }
+    std::fs::create_dir(dir.join("library")).unwrap();
+    assert!(!super::pristine(&dir));
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_profile_does_not_look_like_a_first_run() {
+    let root = tempfile::tempdir().unwrap();
+    let real = root.path().join("real");
+    let link = root.path().join("link");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(super::pristine(&real));
+    assert!(!super::pristine(&link));
+}

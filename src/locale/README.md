@@ -2,6 +2,8 @@
 
 Choose **Settings → Language** to change operator labels. The selection is saved in the active profile. Buttons and registered input hints update immediately. Existing text, selections, slide content, metadata, show and timer names, media paths and exported files remain unchanged. Labels without an upstream equivalent stay in English. Long help text, runtime messages and some specialized controls still use English.
 
+See [First launch and clock preferences](../welcome/README.md) for the startup dialog and per-profile clock settings.
+
 ## Adding labels
 
 - Use a static English caption for a standard operator button. The `ButtonLabel` implementation translates only `&'static str`. Owned `String`, `&String` and `SharedString` values pass through unchanged. Keep user data in an owned string or shared string, including when it matches an English label. Convert a borrowed show name with `.to_owned()`.

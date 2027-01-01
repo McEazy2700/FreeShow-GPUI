@@ -241,7 +241,10 @@ impl Forecast {
                 if long {
                     format!("{:02}/{:02}", local.month(), local.day())
                 } else {
-                    format!("{:02}:{:02}", local.hour(), local.minute())
+                    local
+                        .time()
+                        .format(crate::welcome::clock::pattern(false))
+                        .to_string()
                 }
             } else if long {
                 tr(match i {
@@ -261,7 +264,10 @@ impl Forecast {
             } else if i == 0 {
                 tr("Now").to_string()
             } else {
-                format!("{:02}:{:02}", local.hour(), local.minute())
+                local
+                    .time()
+                    .format(crate::welcome::clock::pattern(false))
+                    .to_string()
             };
             slots.push((label, p));
         }
@@ -271,7 +277,10 @@ impl Forecast {
         let d = DateTime::<Utc>::from_timestamp(self.updated, 0)
             .unwrap()
             .with_timezone(&Local);
-        format!("Data from MET Norway   ·   {}", d.format("%Y-%m-%d %H:%M"))
+        format!(
+            "Data from MET Norway   ·   {}",
+            d.format(crate::welcome::clock::date_pattern())
+        )
     }
 }
 pub(super) fn number(x: f64) -> String {

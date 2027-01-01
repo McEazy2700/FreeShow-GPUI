@@ -459,7 +459,7 @@ impl Screen {
             .text_color(rgb(0xfefefe));
         let header = format!(
             "{}      {}",
-            chrono::Local::now().format("%H:%M:%S"),
+            chrono::Local::now().format(crate::welcome::clock::pattern(true)),
             self.clock()
         );
         d = d.child(

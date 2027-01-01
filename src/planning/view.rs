@@ -495,13 +495,18 @@ impl Desk {
             let range = if e.all_day {
                 "All day".into()
             } else if end.date() == start.date() {
-                format!("{} – {}", start.format("%H:%M"), end.format("%H:%M"))
-            } else {
                 format!(
                     "{} – {}",
-                    start.format("%d %b %H:%M"),
-                    end.format("%d %b %H:%M")
+                    start.format(crate::welcome::clock::pattern(false)),
+                    end.format(crate::welcome::clock::pattern(false))
                 )
+            } else {
+                let pattern = if crate::welcome::clock::current() {
+                    "%d %b %H:%M"
+                } else {
+                    "%d %b %-I:%M %p"
+                };
+                format!("{} – {}", start.format(pattern), end.format(pattern))
             };
             let card = col()
                 .bg(crate::theme::chrome(PANEL))

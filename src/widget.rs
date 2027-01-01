@@ -27,7 +27,7 @@ pub enum Widget {
         bg: Rgba,
     },
     Hands(bool),
-    Clock(String, i64),
+    Clock(String, i64, Option<bool>),
 }
 impl Widget {
     pub fn read(v: &Value) -> Option<Arc<Self>> {
@@ -84,6 +84,7 @@ impl Widget {
             "clock" => {
                 let clock = &v["clock"];
                 let seconds = clock["seconds"] == true;
+                let mut automatic = None;
                 let fmt = match string(&clock["type"]) {
                     "analog" => return Some(Arc::new(Self::Hands(seconds))),
                     "custom" => format_tokens(string(&clock["customFormat"])),
@@ -96,7 +97,16 @@ impl Widget {
                             if !fmt.is_empty() {
                                 fmt.push(' ');
                             }
-                            fmt.push_str(if seconds { "%H:%M:%S" } else { "%H:%M" });
+                            let time = &clock["timeFormat"];
+                            match time.as_u64().or_else(|| string(time).parse().ok()) {
+                                Some(12) => {
+                                    fmt.push_str(if seconds { "%-I:%M:%S %p" } else { "%-I:%M %p" })
+                                }
+                                Some(24) => {
+                                    fmt.push_str(if seconds { "%H:%M:%S" } else { "%H:%M" })
+                                }
+                                _ => automatic = Some(seconds),
+                            }
                         }
                         fmt
                     }
@@ -107,6 +117,7 @@ impl Widget {
                         .as_i64()
                         .unwrap_or(0)
                         .clamp(-10000, 10000),
+                    automatic,
                 )))
             }
             _ => None,
@@ -154,8 +165,14 @@ impl Widget {
             return table.render(layer, box_view, width);
         }
         let now = Local::now();
-        if let Self::Clock(fmt, days) = self.as_ref() {
-            let text = label(fmt, *days, now);
+        if let Self::Clock(fmt, days, automatic) = self.as_ref() {
+            let mut text = label(fmt, *days, now);
+            if let Some(seconds) = automatic {
+                text.push_str(
+                    &now.format(crate::welcome::clock::pattern(*seconds))
+                        .to_string(),
+                );
+            }
             let length = text.chars().count().max(1) as f32;
             let font = layer
                 .size

@@ -107,7 +107,7 @@ fn card(entry: &Entry, locked: bool, cx: &Context<Desk>) -> Div {
     let time = chrono::DateTime::from_timestamp_millis(entry.timestamp)
         .map(|v| {
             v.with_timezone(&chrono::Local)
-                .format("%H:%M:%S")
+                .format(crate::welcome::clock::pattern(true))
                 .to_string()
         })
         .unwrap_or_default();

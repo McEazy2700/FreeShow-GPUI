@@ -50,10 +50,14 @@ fn line(e: &Entry, count: Option<usize>) -> Div {
                     .child(format!("{n}×")),
             )
         })
-        .child(div().w(px(104.)).child(pair(
-            stamp.format("%Y-%m-%d").to_string(),
-            stamp.format("%H:%M:%S").to_string(),
-        )))
+        .child(
+            div().w(px(104.)).child(pair(
+                stamp.format("%Y-%m-%d").to_string(),
+                stamp
+                    .format(crate::welcome::clock::pattern(true))
+                    .to_string(),
+            )),
+        )
         .child(pair(&e.name, artist))
         .child(pair(
             e.field("title"),

@@ -86,7 +86,7 @@ fn linked(meta: &Metadata) -> bool {
     }
 }
 
-fn directory(path: &Path) -> Result<()> {
+pub(super) fn directory(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path).context("Profile folder unavailable")?;
     ensure!(
         meta.is_dir() && !linked(&meta),
@@ -97,7 +97,7 @@ fn directory(path: &Path) -> Result<()> {
 
 // Reject special files before opening. Also use no-follow flags and recheck
 // the open handle so a link cannot be substituted between stat and open.
-fn open_file(path: &Path, for_lock: bool) -> Result<Option<File>> {
+pub(super) fn open_file(path: &Path, for_lock: bool) -> Result<Option<File>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => ensure!(
             meta.is_file() && !linked(&meta),

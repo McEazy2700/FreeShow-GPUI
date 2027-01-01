@@ -35,8 +35,8 @@ fn show_event(e: &Event) -> Div {
     } else {
         format!(
             "{} – {}",
-            e.from.format("%Y-%m-%d %H:%M"),
-            e.to.format("%Y-%m-%d %H:%M")
+            e.from.format(crate::welcome::clock::date_pattern()),
+            e.to.format(crate::welcome::clock::date_pattern())
         )
     };
     let mut card = col()

@@ -36,6 +36,32 @@ pub(super) fn home() -> PathBuf {
     current().home.clone()
 }
 
+// Inspect before the session writer and GPUI preferences initialize.
+// A stale lock is not evidence of a completed first launch.
+fn pristine(path: &std::path::Path) -> bool {
+    if let Err(err) = std::fs::symlink_metadata(path) {
+        return err.kind() == std::io::ErrorKind::NotFound;
+    }
+    if store::directory(path).is_err() {
+        return false;
+    }
+    std::fs::read_dir(path).is_ok_and(|mut entries| {
+        entries.all(|e| {
+            e.is_ok_and(|item| {
+                item.file_name() == "session.lock" && item.file_type().is_ok_and(|m| m.is_file())
+            })
+        })
+    })
+}
+
+pub(crate) fn empty_home() -> bool {
+    current().warning.is_none() && pristine(&current().home)
+}
+
+pub(crate) fn read_preference(path: &std::path::Path) -> Result<Option<std::fs::File>> {
+    store::open_file(path, false)
+}
+
 pub(super) fn initial_status(status: String) -> String {
     match &current().warning {
         Some(issue) if status.is_empty() => issue.clone(),

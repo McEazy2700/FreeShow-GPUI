@@ -119,7 +119,13 @@ impl Snapshot {
             Chat => &self.chat,
             Title => &self.title,
             Label => &item.label,
-            Clock => return Cow::Owned(chrono::Local::now().format("%H:%M:%S").to_string()),
+            Clock => {
+                return Cow::Owned(
+                    chrono::Local::now()
+                        .format(crate::welcome::clock::pattern(true))
+                        .to_string(),
+                );
+            }
             Timer => {
                 if let Some(clock) = self.clocks.get(&item.timer) {
                     return Cow::Borrowed(&clock.label);

@@ -16,7 +16,7 @@ impl EventRow {
         Self {
             at,
             time: if timed {
-                at.format("%H:%M").to_string()
+                at.format(crate::welcome::clock::pattern(false)).to_string()
             } else {
                 String::new()
             },

@@ -42,7 +42,9 @@ fn load(code: &str) -> Result<Catalog> {
 }
 pub fn select(code: &str, w: &mut gpui::Window, cx: &mut gpui::App) -> Result<()> {
     let next = load(code)?;
-    save(&home().join("language.txt"), code.as_bytes())?;
+    let path = home().join("language.txt");
+    crate::profiles::read_preference(&path)?;
+    save(&path, code.as_bytes())?;
     CURRENT.set(next);
     hints::refresh(w, cx);
     Ok(())
@@ -51,8 +53,10 @@ pub fn init() {
     // A language code is a short, validated entry from names.json.
     use std::io::Read;
     let mut code = String::new();
-    if let Ok(file) = std::fs::File::open(home().join("language.txt")) {
-        let _ = file.take(64).read_to_string(&mut code);
+    if let Ok(Some(file)) = crate::profiles::read_preference(&home().join("language.txt")) {
+        if !matches!(file.take(65).read_to_string(&mut code), Ok(0..=64)) {
+            code.clear();
+        }
     }
     CURRENT.set(load(code.trim()).unwrap_or_else(|_| Catalog {
         code: "en".to_string(),
