@@ -1,6 +1,7 @@
 //! Build the same project envelope as FreeShow's project exporter. Pull in only
 //! the referenced definitions, never an entire settings file or access store.
 use super::store::Book;
+mod transfer;
 use crate::{
     Project, Show,
     show::{id, string},
@@ -12,6 +13,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
+pub(crate) use transfer::insert_project_shows;
 
 #[derive(Default)]
 struct Dependencies {
