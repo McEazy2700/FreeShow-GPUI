@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from controller_edits import exercise as edit_service
 import time
 from visual import OUT, ROOT, display, grab, wait_for, window, x
 from startup import close_window
@@ -30,7 +31,8 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
     show["slides"]["response1"]["items"][0]["lines"][0]["chords"]=[{"id":"one","pos":1,"key":"C"}]
     variables={"n":{"name":"Count","type":"number","number":4,"step":2}}
     path.write_text(json.dumps(dict(name="Local lab",cols=4,shows=[dict(key="demo",data=show)],
-        interchange_data=dict(manifest=dict(project=dict(id="main"),variables=variables)))))
+        interchange_data=dict(manifest=dict(project=dict(id="main"),variables=variables,
+            interactions={"survey":{"name":"Short survey","inputs":[{"question":"Ready?","type":"text"},{"question":"Why?","type":"text"}]}})))))
     raw=path.read_bytes()
     edition=profile/"scripture"/"edition-Study.json"
     edition.parent.mkdir(parents=True)
@@ -77,6 +79,19 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
         assert state["showId"]=="demo",state
         print("Connected",flush=True)
         hit(449,52,"show")
+        edit_service(query,send_cmd)
+        send_cmd("interaction_start",id="survey")
+        send_cmd("interaction_next",id="survey")
+        send_cmd("interaction_next",id="survey")
+        send_cmd("interaction_previous",id="survey")
+        send_cmd("interaction_stop",400,id="wrong")
+        send_cmd("interaction_stop",id="survey")
+        send_cmd("start_metronome",400,tempo=800)
+        send_cmd("start_metronome",tempo=96,beats=3)
+        send_cmd("id_start_effect",400,id="unknown")
+        send_cmd("id_start_effect",id="ocean")
+        send_cmd("clear_all")
+        print("Question navigation, metronome and effects passed",flush=True)
         send_cmd("toggle_output",id="audience",value=True)
         audience=wait_for(lambda:window("FreeShow • Output"))
         wait_for(lambda:"IsViewable" in subprocess.check_output(["xwininfo","-id",audience],text=True))
