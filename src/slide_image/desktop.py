@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "song_export"))
 from desktop import picker
@@ -19,7 +19,24 @@ def run(folder, binary):
     show = folder / "Artwork.show"
     title = item("TEST", size=96, box=(460, 380, 700, 300))
     title["style"] += ";background-color:#ff0000;transform:rotate(90deg);"
-    slide = dict(group="Opening", notes="PRIVATE", items=[title])
+    # Only the outside quarters of this image are safe to export. One
+    # item trims the left 75% and turns around its original corner. The
+    # other keeps the full box and zooms into the leftmost quarter.
+    source_image = folder / "palette.png"
+    tile = Image.new("RGB", (256, 128), "#ff00ff")
+    tile.paste("#00ff00", (192, 0, 256, 64))
+    tile.paste("#ffff00", (192, 64, 256, 128))
+    tile.paste("#00ffff", (0, 0, 64, 128))
+    tile.save(source_image)
+    original_image = source_image.read_bytes()
+    clip = dict(type="media", src=str(source_image), fit="fill",
+                cropping=dict(type="clip", left=75),
+                style="left:420px;top:100px;width:640px;height:220px;"
+                      "transform-origin:top left;transform:rotate(90deg);")
+    zoom = dict(type="media", src=str(source_image), fit="fill",
+                cropping=dict(type="ppt", right=75),
+                style="left:1160px;top:340px;width:540px;height:400px;")
+    slide = dict(group="Opening", notes="PRIVATE", items=[title, clip, zoom])
     layout = dict(name="Main", slides=[dict(id="one")])
     data = dict(name="Artwork", slides=dict(one=slide), settings=dict(activeLayout="main"),
                 layouts=dict(main=layout))
@@ -53,12 +70,23 @@ def run(folder, binary):
             png = Image.open(output).convert("RGB")
             assert png.size == (1920,1080) and png.getpixel((800,220)) == (255,0,0)
             assert png.getpixel((500,530)) != (255,0,0)
-            assert sum(p == (255,255,255) for p in png.crop((700,330,920,730)).getdata()) > 200
+            assert png.crop((700,330,920,730)).convert("L").histogram()[255] > 200
+            for point, color in [
+                ((260, 500), (0, 0, 0)), ((370, 655), (0, 255, 0)),
+                ((260, 655), (255, 255, 0)), ((1170, 500), (0, 255, 255)),
+                ((1690, 500), (0, 255, 255))
+            ]:
+                assert png.getpixel(point) == color, (point, png.getpixel(point), color)
+            r, g, b = png.split()
+            magenta = ImageChops.darker(r, b).point(lambda value: 255 if value > 5 else 0)
+            low = g.point(lambda value: 255 if value < 3 else 0)
+            assert not ImageChops.darker(magenta, low).getbbox(), "Hidden pixels escaped the crop"
             assert show.read_bytes() == source and chosen == [output]
+            assert source_image.read_bytes() == original_image
             (OUT / "still-export.png").write_bytes(output.read_bytes())
             close_window(desk)
             assert app.wait(timeout=15) == 0
-            print("PNG save, rotated design bounds, white lettering and original show verified")
+            print("PNG save, rotated design, crop masks, zoom and original files verified")
         finally:
             if app.poll() is None:
                 app.terminate()

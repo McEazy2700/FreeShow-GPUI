@@ -79,7 +79,6 @@ impl Raster {
         self.grid().map_or(0, |(w, h)| w as usize * h as usize * 4)
     }
     pub(crate) fn render(&self, source: &RenderImage) -> Option<(Arc<RenderImage>, usize)> {
-        let (width, height) = self.grid()?;
         // Only single-frame PNGs and JPEGs use this path.
         if source.frame_count() != 1 {
             return None;
@@ -88,6 +87,29 @@ impl Raster {
         let dim = source.size(0);
         let iw = usize::try_from(dim.width.0).ok()?;
         let ih = usize::try_from(dim.height.0).ok()?;
+        let out = self.rasterize(bytes, iw, ih)?;
+        let size = out.as_raw().len();
+        Some((Arc::new(RenderImage::new([Frame::new(out)])), size))
+    }
+
+    /// The static exporter and GPUI use different color orders. Sampling
+    /// is symmetric in the three color channels, so keep either one intact.
+    pub(crate) fn print_crop(layer: &Layer, source: &RgbaImage) -> Option<(RgbaImage, [f32; 4])> {
+        layer.crop.as_ref()?.inner()?;
+        let rotation = layer
+            .rotation
+            .or_else(|| super::Rotation::editable("", layer))?;
+        let raster = Self::new(layer, rotation);
+        let image = raster.rasterize(
+            source.as_raw(),
+            source.width() as usize,
+            source.height() as usize,
+        )?;
+        Some((image, rotation.bounds(layer.bounds, 1.)))
+    }
+
+    fn rasterize(&self, bytes: &[u8], iw: usize, ih: usize) -> Option<RgbaImage> {
+        let (width, height) = self.grid()?;
         if iw == 0 || ih == 0 || iw.checked_mul(ih)?.checked_mul(4)? != bytes.len() {
             return None;
         }
@@ -139,8 +161,7 @@ impl Raster {
             };
             pixel.0 = sample(bytes, iw, ih, x, y);
         }
-        let size = out.as_raw().len();
-        Some((Arc::new(RenderImage::new([Frame::new(out)])), size))
+        Some(out)
     }
 }
 

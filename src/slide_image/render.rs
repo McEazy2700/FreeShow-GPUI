@@ -25,7 +25,7 @@ fn picture(
     fit: Fit,
     alpha: f32,
     transform: Transform,
-    clip: Option<&Path>,
+    clip: Option<(&Path, Transform)>,
 ) -> Result<()> {
     let (iw, ih) = rgba.dimensions();
     let [w, h] = size;
@@ -49,9 +49,9 @@ fn picture(
     )
     .context("Invalid image")?;
     let mut mask = None;
-    if let Some(path) = clip {
+    if let Some((path, clip_transform)) = clip {
         let mut stencil = Mask::new(dst.width(), dst.height()).context("Invalid mask")?;
-        stencil.fill_path(path, FillRule::Winding, true, transform);
+        stencil.fill_path(path, FillRule::Winding, true, clip_transform);
         mask = Some(stencil);
     }
     let frame = transform
@@ -88,7 +88,12 @@ fn panel(layer: &Layer, size: [f32; 2]) -> Result<Path> {
     path.close();
     path.finish().context("Unsupported outline")
 }
-fn layer(dst: &mut Pixmap, l: &Layer, fonts: &mut Option<FontSystem>) -> Result<()> {
+fn layer(
+    dst: &mut Pixmap,
+    l: &Layer,
+    fonts: &mut Option<FontSystem>,
+    crops: &mut super::crop::Source,
+) -> Result<()> {
     let [x, y, w, h] = l.bounds;
     let p = l.panel.as_deref();
     let alpha = p.map_or(1., |a| a.opacity);
@@ -110,14 +115,23 @@ fn layer(dst: &mut Pixmap, l: &Layer, fonts: &mut Option<FontSystem>) -> Result<
         "Select a static slide without video, widgets, motion or reveals"
     );
     ensure!(
-        l.crop.is_none() && l.adjustment.is_none(),
-        "Crops and media effects are unavailable in PNG export"
+        l.adjustment.is_none(),
+        "Media effects are unavailable in PNG export"
     );
     let mut tx = Transform::from_translate(x, y);
     if let Some(rotation) = l.rotation {
         let [cx, cy] = rotation.origin(w, h);
         tx = tx.pre_rotate_at(rotation.degrees(), cx, cy);
     }
+    let [w, h] = if let Some(crop) = &l.crop {
+        let [left, top, width, height] = crop.bounds([0., 0., w, h]).context("Invalid crop")?;
+        // The clip moves in item space. Its pivot remains that of the
+        // original box, including when the crop trims just one edge.
+        tx = tx.pre_translate(left, top);
+        [width, height]
+    } else {
+        [w, h]
+    };
     let size = [w, h];
     let outline = panel(l, size)?;
     let mut paint = Paint::default();
@@ -131,7 +145,33 @@ fn layer(dst: &mut Pixmap, l: &Layer, fonts: &mut Option<FontSystem>) -> Result<
         }
     }
     if let Some(path) = &l.image {
-        picture(dst, file(path)?, size, l.fit, alpha, tx, Some(&outline))?;
+        if l.crop.is_some() {
+            let (image, [left, top, width, height]) = crops.picture(l, path)?;
+            // The crop raster already contains the turn and the fitted
+            // pixels. Use its axis-aligned bounds for placement, preserving
+            // the independently transformed panel outline for the mask.
+            picture(
+                dst,
+                image,
+                [width, height],
+                Fit::Fill,
+                alpha,
+                Transform::from_translate(left, top),
+                Some((&outline, tx)),
+            )?;
+        } else {
+            // Avoid overlapping the full crop source with the next decode.
+            *crops = super::crop::Source::default();
+            picture(
+                dst,
+                file(path)?,
+                size,
+                l.fit,
+                alpha,
+                tx,
+                Some((&outline, tx)),
+            )?;
+        }
     }
     if let Some((width, color)) = p.and_then(|p| p.stroke) {
         paint.set_color(ink(color, alpha));
@@ -214,8 +254,9 @@ pub(super) fn draw(cue: &Cue) -> Result<RgbaImage> {
         )?;
     }
     let mut fonts = None;
+    let mut crops = super::crop::Source::default();
     for l in cue.layers.iter() {
-        layer(&mut dst, l, &mut fonts)?;
+        layer(&mut dst, l, &mut fonts, &mut crops)?;
     }
     RgbaImage::from_raw(1920, 1080, dst.take()).context("Invalid frame")
 }

@@ -1,5 +1,6 @@
 //! One locally reviewed image. Remote requests can only copy JPEG bytes.
 //! They never render a new cue, read a file or choose an output path.
+mod crop;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -78,7 +79,7 @@ fn validate(show: &Show, index: usize) -> Result<()> {
                 .all(|l| slide["items"][l.item]["private"] != true),
         "Private or disabled slides cannot be exported"
     );
-    Ok(())
+    crop::validate(cue, &slide["items"])
 }
 fn prepare(show: Arc<Show>, index: usize) -> Result<Still> {
     validate(&show, index)?;
