@@ -168,32 +168,15 @@ pub(super) fn update_metadata(
     action: Action,
     title: &str,
 ) -> Result<()> {
-    let s = p.shows.get(i).context("Missing show")?;
+    p.shows.get(i).context("Missing show")?;
     ensure!(
         project_choices(p, i).find(action),
         "This show cannot be changed"
     );
     if action == Action::Played {
-        let next = !played(p, s);
-        let store = Arc::make_mut(
-            p.interchange_data
-                .get_or_insert_with(|| Arc::new(json!({}))),
-        );
-        ensure!(
-            store.is_object() && (store["entries"].is_null() || store["entries"].is_object()),
-            "Invalid project metadata"
-        );
-        let slot = &mut store["entries"][&s.key];
-        ensure!(
-            slot.is_null() || slot.is_object(),
-            "Invalid project reference"
-        );
-        let e = &mut slot["entry"];
-        if e.is_null() {
-            *e = json!({"id":s.key,"type":"show","name":s.name(),"layout":s.layout()});
+        if let Some(updated) = marks::prepare(p, marks::Change::Row(i, None))? {
+            p.interchange_data = Some(updated);
         }
-        ensure!(e.is_object(), "Invalid project entry");
-        e["played"] = json!(next);
         return Ok(());
     }
     let s = Arc::make_mut(&mut p.shows[i]);

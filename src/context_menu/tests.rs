@@ -183,6 +183,7 @@ impl Desk {
                     "{}",
                     self.status
                 );
+                self.exercise_played_marks(other, &click, w, cx);
                 self.open_context(Target::Show(other), &click, w, cx);
                 self.context_action(Rename, w, cx);
                 assert!(self.popup.as_ref().unwrap().rename.is_some());
@@ -245,5 +246,193 @@ impl Desk {
         assert_eq!(self.screen.current.as_ref().unwrap().text, "C");
         assert_eq!(self.screen.position.as_ref().unwrap().1, 2);
         assert_eq!(self.selection.show, self.project().shows.len() - 1);
+    }
+}
+
+#[test]
+fn played_requests_are_idempotent_and_do_not_touch_show_documents() {
+    use marks::Change::{Clear, Row};
+    let mut p = Project::empty();
+    assert!(marks::prepare(&p, Row(0, Some(false))).unwrap().is_none());
+    assert!(marks::prepare(&p, Clear).unwrap().is_none());
+    assert!(marks::prepare(&p, Row(1, None)).is_err());
+    assert!(p.interchange_data.is_none());
+
+    let original = p.shows[0].clone();
+    p.set_section(0, Some("Welcome")).unwrap();
+    p.interchange_data = marks::prepare(&p, Row(0, Some(true))).unwrap();
+    let saved = p.interchange_data.clone().unwrap();
+    assert!(played(&p, &original));
+    assert!(marks::prepare(&p, Row(0, Some(true))).unwrap().is_none());
+    assert_eq!(p.section(0), Some("Welcome"));
+    p.interchange_data = marks::prepare(&p, Row(0, None)).unwrap();
+    assert!(!played(&p, &original));
+    assert_eq!(saved["entries"][&original.key]["entry"]["played"], true);
+    p.interchange_data = marks::prepare(&p, Row(0, None)).unwrap();
+    p.interchange_data = marks::prepare(&p, Row(0, Some(false))).unwrap();
+    assert!(!played(&p, &original));
+    assert_eq!(p.section(0), Some("Welcome"));
+    assert!(Arc::ptr_eq(&original, &p.shows[0]));
+}
+
+#[test]
+fn clear_includes_hidden_references_and_keeps_repeated_show_occurrences_separate() {
+    use marks::Change::{Clear, Row};
+    let mut p = Project::from_data(json!({
+        "project":{"id":"event","name":"Service","shows":[
+            {"id":"header","type":"section","name":"Opening","played":true},
+            {"id":"repeat","type":"show","played":true,"custom":{"played":true}},
+            {"id":"kept","type":"other","played":true},
+            {"id":"repeat","type":"show","providerItemId":"abc"},
+            {"id":"outro","type":"DIVIDER","played":true}
+        ]},
+        "shows":{"repeat":fixture().data}
+    }))
+    .unwrap();
+    assert_eq!(p.shows.len(), 2);
+    assert!(played(&p, &p.shows[0]));
+    assert!(!played(&p, &p.shows[1]));
+    p.interchange_data = marks::prepare(&p, Row(1, None)).unwrap();
+    assert!(p.shows.iter().all(|s| played(&p, s)));
+    let before = p.clone();
+    p.interchange_data = marks::prepare(&p, Clear).unwrap();
+    let store = p.interchange_data.as_deref().unwrap();
+    for row in &p.shows {
+        assert!(!played(&p, row));
+        assert!(played(&before, row));
+        assert_eq!(store["entries"][&row.key]["before"][0]["played"], false);
+        assert_eq!(store["entries"][&row.key]["entry"]["id"], "repeat");
+    }
+    assert_eq!(
+        store["entries"][&p.shows[0].key]["entry"]["custom"]["played"],
+        true
+    );
+    assert_eq!(
+        store["entries"][&p.shows[1].key]["entry"]["providerItemId"],
+        "abc"
+    );
+    assert_eq!(store["after"][0]["played"], false);
+    assert!(marks::prepare(&p, Clear).unwrap().is_none());
+    assert_eq!(p.section(0), Some("Opening"));
+}
+
+#[test]
+fn clearing_a_mixed_project_never_partially_clears_locked_rows() {
+    use marks::Change::{Clear, Row};
+    let mut p = Project::example();
+    let first = p.shows[0].key.clone();
+    let second = p.shows[1].key.clone();
+    p.interchange_data = Some(Arc::new(json!({"entries":{
+        (&first):{"entry":{"played":true}},
+        (&second):{"entry":{"played":false,"locked":true}}
+    }})));
+    let cleared = marks::prepare(&p, Clear).unwrap().unwrap();
+    assert_eq!(cleared["entries"][&first]["entry"]["played"], false);
+    assert_eq!(cleared["entries"][&second]["entry"]["locked"], true);
+    assert!(cleared["entries"].get(&p.shows[2].key).is_none());
+    assert!(marks::prepare(&p, Row(1, Some(true))).is_err());
+
+    Arc::make_mut(p.interchange_data.as_mut().unwrap())["entries"][&second]["entry"]["played"] =
+        json!(true);
+    let before = p.interchange_data.clone().unwrap();
+    assert!(marks::prepare(&p, Clear).is_err());
+    assert!(Arc::ptr_eq(&before, p.interchange_data.as_ref().unwrap()));
+    assert!(played(&p, &p.shows[0]));
+    assert!(played(&p, &p.shows[1]));
+    Arc::make_mut(&mut p.shows[0]).data["locked"] = json!(true);
+    assert!(marks::prepare(&p, Row(0, None)).is_err());
+}
+
+#[test]
+fn invalid_metadata_and_ambiguous_keys_fail_without_replacing_original_values() {
+    use marks::Change::{Clear, Row};
+    let mut p = Project::empty();
+    let key = p.shows[0].key.clone();
+    for data in [
+        json!(false),
+        json!({"manifest":[]}),
+        json!({"manifest":{"project":{"locked":true}}}),
+        json!({"manifest":{"project":{"locked":"false"}}}),
+        json!({"entries":123}),
+        json!({"entries":{(&key):false}}),
+        json!({"entries":{(&key):{"entry":"legacy"}}}),
+        json!({"entries":{(&key):{"entry":{"played":1}}}}),
+        json!({"entries":{(&key):{"entry":{"locked":[]}}}}),
+    ] {
+        p.interchange_data = Some(Arc::new(data.clone()));
+        assert!(marks::prepare(&p, Row(0, None)).is_err(), "{data}");
+        assert!(marks::prepare(&p, Clear).is_err(), "{data}");
+        assert!(update_metadata(&mut p, 0, Played, "").is_err());
+        assert_eq!(p.interchange_data.as_deref(), Some(&data));
+    }
+    for data in [
+        json!({"after":true}),
+        json!({"after":[{"played":true,"locked":true}]}),
+        json!({"manifest":{"project":{"sectionsLocked":true}},"after":[{"type":"section","played":true}]}),
+        json!({"entries":{(&key):{"before":[{"played":"yes"}]}}}),
+    ] {
+        p.interchange_data = Some(Arc::new(data.clone()));
+        assert!(marks::prepare(&p, Clear).is_err(), "{data}");
+        assert_eq!(p.interchange_data.as_deref(), Some(&data));
+    }
+    p.interchange_data = None;
+    p.shows.push(p.shows[0].clone());
+    assert!(marks::prepare(&p, Row(0, None)).is_err());
+    assert!(marks::prepare(&p, Clear).is_err());
+}
+
+impl Desk {
+    fn exercise_played_marks(
+        &mut self,
+        other: usize,
+        click: &MouseDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.selection.show;
+        let live = self.screen.current.clone().unwrap();
+        let state = |d: &Self| {
+            [
+                played(d.project(), &d.project().shows[current]),
+                played(d.project(), &d.project().shows[other]),
+            ]
+        };
+        assert_eq!(state(self), [false, true]);
+        self.handle(Cmd::Lock, w, cx);
+        assert!(self.mark_active_as_played(None, w, cx).is_err());
+        assert!(self.unmark_all_as_played(w, cx).is_err());
+        self.handle(Cmd::Lock, w, cx);
+        assert_eq!(state(self), [false, true]);
+
+        self.open_context(Target::Show(current), click, w, cx);
+        let timer = self.screen.advance;
+        let pending = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        self.screen.advance = pending;
+        self.mark_active_as_played(None, w, cx).unwrap();
+        assert_eq!(state(self), [true, true]);
+        assert!(
+            self.popup
+                .as_ref()
+                .unwrap()
+                .choices
+                .0
+                .iter()
+                .any(|item| item.action == Played && item.text == "Mark unplayed")
+        );
+        self.unmark_all_as_played(w, cx).unwrap();
+        assert_eq!(state(self), [false, false]);
+        assert_eq!(self.screen.advance, pending);
+        self.screen.advance = timer;
+        self.context_action(Cancel, w, cx);
+        self.unmark_all_as_played(w, cx).unwrap();
+        self.handle(Cmd::Undo(false), w, cx);
+        assert_eq!(state(self), [true, true]);
+        self.mark_active_as_played(Some(true), w, cx).unwrap();
+        self.handle(Cmd::Undo(true), w, cx);
+        assert_eq!(state(self), [false, false]);
+        self.handle(Cmd::Undo(false), w, cx);
+        self.mark_active_as_played(Some(false), w, cx).unwrap();
+        assert_eq!(state(self), [false, true]);
+        assert!(Arc::ptr_eq(&live, self.screen.current.as_ref().unwrap()));
     }
 }

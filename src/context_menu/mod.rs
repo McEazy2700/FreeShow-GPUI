@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, KeyDownEvent, MouseDownEvent, Pixels, Point, ScrollHandle, Window};
 use model::{Action, Choices};
 use std::sync::{Arc, Weak};
+mod marks;
 mod model;
 mod panel;
 #[cfg(test)]
