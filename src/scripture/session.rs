@@ -8,7 +8,7 @@ struct Session {
 }
 pub(crate) struct Imported(Box<Session>);
 
-fn named(paths: &[PathBuf], name: &str) -> Result<edition::Edition> {
+pub(super) fn named(paths: &[PathBuf], name: &str) -> Result<edition::Edition> {
     let path = paths
         .iter()
         .find(|p| edition::title(p) == name)
@@ -119,6 +119,7 @@ impl Desk {
         } = *imported.0;
         self.scripture.loading = false;
         self.scripture.generation += 1;
+        self.scripture.transport = Default::default();
         self.scripture.browser = browser;
         self.scripture.shelf = shelf;
         self.scripture.tab = Tab::Browse;

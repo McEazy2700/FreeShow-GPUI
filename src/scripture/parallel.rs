@@ -104,13 +104,20 @@ fn reference(reading: &Reading, versions: &str) -> V {
 
 impl Browser {
     pub(super) fn show(&self, reading: &Reading) -> Result<Show> {
+        self.show_for(reading, &self.selected)
+    }
+    pub(super) fn show_for(
+        &self,
+        reading: &Reading,
+        selected: &std::collections::BTreeSet<usize>,
+    ) -> Result<Show> {
         let a = self
             .catalog
             .active
             .as_ref()
             .context("Import a Bible first")?;
         let Some(b) = &self.secondary else {
-            let mut show = a.passage(&self.selected)?;
+            let mut show = a.passage(selected)?;
             show.data["reference"] = reference(reading, &a.name);
             return Ok(show);
         };
@@ -118,7 +125,7 @@ impl Browser {
         let title2 = title(&reading.parallel);
         let versions = format!("{} + {}", a.name, b.name);
         let mut rows = vec![];
-        for (&i, other) in self.selected.iter().zip(&reading.parallel) {
+        for (&i, other) in selected.iter().zip(&reading.parallel) {
             let (r1, t1) = &a.verses[i];
             let (r2, t2) = &b.verses[b
                 .locate(other, None)

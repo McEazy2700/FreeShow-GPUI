@@ -107,6 +107,71 @@ impl Edition {
     // A bare book or chapter returns every verse. Match exact references,
     // not substrings, so "3:1" never accidentally presents "3:10".
     pub fn find(&self, input: &str) -> Result<(Vec<usize>, bool)> {
+        self.search(input, false)
+    }
+    /// API references must resolve exactly. Never scan verse bodies on the
+    /// operator thread or interpret an unknown reference as a phrase search.
+    pub fn passage_indices(&self, raw: &str) -> Result<BTreeSet<usize>> {
+        let input = self.expand_numbered(raw)?;
+        let (rows, exact) = self.search(&input, true)?;
+        ensure!(
+            exact && (1..=LIMIT).contains(&rows.len()),
+            "Choose an exact passage"
+        );
+        Ok(rows.into_iter().collect())
+    }
+    fn expand_numbered(&self, raw: &str) -> Result<String> {
+        ensure!(
+            !raw.trim().is_empty()
+                && raw.len() <= 512
+                && !raw.chars().any(char::is_control)
+                && !raw.contains(['/', '\\', '{', '}']),
+            "Invalid scripture reference"
+        );
+        let raw = raw.trim();
+        let mut fields = raw.split('.');
+        let first = fields.next().unwrap_or_default().trim();
+        if !first.bytes().all(|b| b.is_ascii_digit()) || !raw.contains('.') {
+            // Abbreviations such as "Joh." are valid. Never collapse a
+            // malformed verse label like "1.0" into a different verse.
+            ensure!(
+                raw.split_once(':').is_none_or(|(_, v)| !v.contains('.')),
+                "Invalid verse number"
+            );
+            return Ok(raw.into());
+        }
+        let number = first
+            .parse::<usize>()?
+            .checked_sub(1)
+            .context("Unknown book number")?;
+        let (code, title) = crate::library::BIBLE_BOOKS
+            .get(number)
+            .context("Unknown book number")?;
+        let chapter = fields.next().unwrap_or_default().trim();
+        let verses = fields.next().map(str::trim);
+        ensure!(
+            fields.next().is_none()
+                && chapter.parse::<u32>().is_ok_and(|n| n > 0)
+                && verses
+                    .is_none_or(|v| !v.is_empty() && v.split(',').all(|n| !n.trim().is_empty())),
+            "Invalid numeric passage"
+        );
+        let (code, title) = (compact(code), compact(title));
+        let mut names = self
+            .books
+            .iter()
+            .filter(|b| b.key == code || b.key == title);
+        let name = &names
+            .next()
+            .context("Book not identified in this edition. Use its local name.")?
+            .name;
+        ensure!(names.next().is_none(), "Ambiguous book number");
+        Ok(match verses {
+            Some(list) => format!("{name} {chapter}:{list}"),
+            None => format!("{name} {chapter}"),
+        })
+    }
+    fn search(&self, input: &str, strict: bool) -> Result<(Vec<usize>, bool)> {
         ensure!(input.len() <= 512, "Use a shorter search");
         let query = compact(input).replace(['–', '—'], "-");
         if query.is_empty() {
@@ -144,6 +209,7 @@ impl Edition {
             None
         };
         let Some((book, tail)) = full.or(abbreviation) else {
+            ensure!(!strict, "Unknown book");
             let phrase = input
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -158,6 +224,12 @@ impl Edition {
                 false,
             ));
         };
+        if strict {
+            ensure!(
+                !tail.is_empty() && self.books.iter().filter(|b| b.key == book.key).count() == 1,
+                "Choose a unique book and chapter"
+            );
+        }
         if tail.is_empty() {
             return Ok((
                 book.chapters
@@ -174,9 +246,22 @@ impl Edition {
                 .iter()
                 .find(|ch| ch.label == chapter)
                 .context("Unknown chapter")?;
+            if strict {
+                ensure!(
+                    book.chapters.iter().filter(|c| c.label == chapter).count() == 1,
+                    "Ambiguous chapter"
+                );
+            }
             let Some(v) = verse else {
                 return Ok(ch.verses.clone());
             };
+            if strict {
+                let index = self
+                    .locate(&format!("{} {chapter}:{v}", book.name), None)
+                    .context("Unknown or ambiguous verse")?;
+                ensure!(ch.verses.contains(&index), "Unknown verse");
+                return Ok(index..index + 1);
+            }
             let i = ch
                 .verses
                 .clone()
@@ -219,7 +304,9 @@ impl Edition {
                 first.end
             };
             ensure!(first.start < end, "Reversed verse range");
+            ensure!(!strict || end - first.start <= LIMIT, "Passage too long");
             selected.extend(first.start..end);
+            ensure!(!strict || selected.len() <= LIMIT, "Passage too long");
             if part.ends_with(';') {
                 chapter_hint = None;
             }

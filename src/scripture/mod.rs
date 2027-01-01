@@ -7,6 +7,7 @@ use gpui_component::input::InputEvent;
 use std::{collections::BTreeSet, path::Path};
 mod edition;
 mod parallel;
+mod remote;
 mod saved;
 mod session;
 mod tray;
@@ -155,6 +156,7 @@ impl Browser {
 #[derive(Default)]
 pub(super) struct Library {
     browser: Browser,
+    transport: remote::Transport,
     shelf: saved::Shelf,
     tab: Tab,
     loading: bool,
@@ -338,25 +340,39 @@ impl Desk {
                 if self.page == "Edit" && self.editor.changed(self.show(), cx) {
                     self.execute(Apply, w, cx)?;
                 }
-                self.checkpoint();
-                self.selection.show = self.selection.project.shows.len();
-                self.selection.cue = 0;
-                self.status = format!("Added {}", show.name());
-                self.selection.project.shows.push(Arc::new(show));
-                self.page = "Show";
-                self.changed(w, cx);
-                if present {
-                    self.take(0, cx);
-                }
-                if let Err(e) = self.scripture.shelf.edit(&folder, |s| {
-                    s.record(reading);
-                    Ok(())
-                }) {
-                    self.status = format!("Added passage • History unavailable • {e}");
-                }
+                self.add_passage(show, reading, present.then_some(0), w, cx);
             }
         }
         Ok(())
+    }
+    fn add_passage(
+        &mut self,
+        show: Show,
+        reading: saved::Reading,
+        play: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = home().join("scripture");
+        self.checkpoint();
+        self.selection.show = self.selection.project.shows.len();
+        self.selection.cue = 0;
+        self.status = format!("Added {}", show.name());
+        self.selection.project.shows.push(Arc::new(show));
+        self.page = "Show";
+        self.changed(w, cx);
+        if let Some(index) = play {
+            self.scripture
+                .transport
+                .remember(&reading, &self.selection.project.shows[self.selection.show]);
+            self.take(index, cx);
+        }
+        if let Err(e) = self.scripture.shelf.edit(&folder, |s| {
+            s.record(reading);
+            Ok(())
+        }) {
+            self.status = format!("Added passage • History unavailable • {e}");
+        }
     }
 }
 
@@ -742,6 +758,7 @@ impl Desk {
                     self.screen.current.as_ref().unwrap().text,
                     "Second reading.\nField 2:3"
                 );
+                self.scripture_api_check(w, cx);
                 self.handle(Drawer("Scripture"), w, cx);
             }
             _ => unreachable!(),
