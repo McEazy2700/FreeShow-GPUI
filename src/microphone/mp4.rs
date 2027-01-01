@@ -46,14 +46,14 @@ impl Permission {
     pub(crate) fn attach_stream(&self) -> Result<Audio> {
         self.bind(true)
     }
-    fn bind(&self,stream:bool)->Result<Audio>{
+    fn bind(&self, stream: bool) -> Result<Audio> {
         let source = self.input.upgrade().context("Microphone closed")?;
         ensure!(
             self.active() && source.state.load(Acquire) & (MUTE | PAUSE) == 0,
             "Microphone unavailable. Check the input and review again."
         );
         let (tap, audio) = audio::channel(self.rate)?;
-        let bridge=if stream{&source.icecast}else{&source.mp4};
+        let bridge = if stream { &source.icecast } else { &source.mp4 };
         *bridge
             .tap
             .lock()

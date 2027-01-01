@@ -14,7 +14,6 @@ mod clip;
 mod context_menu;
 mod controller;
 mod controls;
-mod spotify;
 mod crop;
 mod cue_player;
 mod decoration;
@@ -28,6 +27,7 @@ mod formats;
 mod formatting;
 mod handout;
 mod history;
+mod icecast;
 mod indicators;
 mod inline;
 mod interaction;
@@ -38,7 +38,6 @@ mod macros;
 mod media_browser;
 mod metronome;
 mod microphone;
-mod icecast;
 mod multiselect;
 mod obs;
 #[cfg(test)]
@@ -72,6 +71,7 @@ mod shortcuts;
 mod show;
 mod slide_image;
 mod song_export;
+mod spotify;
 mod stage;
 mod styles;
 mod symbols;
@@ -157,8 +157,11 @@ fn main() {
         .skip(1)
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    if args.first().is_some_and(|p| p.as_os_str() == "--opus-license") {
-        println!("{}",include_str!("icecast/COPYING"));
+    if args
+        .first()
+        .is_some_and(|p| p.as_os_str() == "--opus-license")
+    {
+        println!("{}", include_str!("icecast/COPYING"));
         return;
     }
     if args.first().is_some_and(|p| p.as_os_str() == "--self-test") {
@@ -719,7 +722,7 @@ struct Desk {
     broadcast: broadcast::Panel,
     recording: recording::Panel,
     microphone: microphone::Panel,
-    icecast:icecast::Panel,
+    icecast: icecast::Panel,
     captions: captions::Panel,
     macros: macros::Deck,
     api: api::Panel,
@@ -837,7 +840,7 @@ impl Desk {
             broadcast: broadcast::Panel::new(w, cx),
             recording: Default::default(),
             microphone: Default::default(),
-            icecast:icecast::Panel::new(w,cx),
+            icecast: icecast::Panel::new(w, cx),
             captions: captions::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),

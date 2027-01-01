@@ -285,7 +285,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
         }
         "smart_toggle_stt" => {
-            return Ok(Command::Speech(crate::captions::SpeechRequest::parse(data)?));
+            return Ok(Command::Speech(crate::captions::SpeechRequest::parse(
+                data,
+            )?));
         }
         "start_audio_stream" => {
             return Ok(Command::AudioStream(crate::audio::StreamRequest::parse(
@@ -300,8 +302,11 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         "spotify_play" | "spotify_pause" | "spotify_previous" | "spotify_next"
         | "spotify_fade_out" => return Ok(Command::Spotify(crate::spotify::Action::parse(data)?)),
         "toggle_icecast" => {
-            ensure!(data.as_object().is_some_and(|o|o.len()==1),"Review Icecast on the desk");
-            return Ok(Command::Icecast)
+            ensure!(
+                data.as_object().is_some_and(|o| o.len() == 1),
+                "Review Icecast on the desk"
+            );
+            return Ok(Command::Icecast);
         }
         "send_midi" => return Ok(Command::Midi(freeshow_controls::MidiRequest::parse(data)?)),
         "start_output_recording"
@@ -351,7 +356,10 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             ));
         }
         "sync_content_provider" => {
-            ensure!(data.as_object().is_some_and(|o|o.len()==1),"Refresh only the locally approved service");
+            ensure!(
+                data.as_object().is_some_and(|o| o.len() == 1),
+                "Refresh only the locally approved service"
+            );
             return Ok(Command::SyncProvider);
         }
         "id_select_stage_layout" => {
@@ -705,7 +713,9 @@ impl Desk {
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
                 cx,
             )?,
-            Command::Icecast=>self.api_icecast(queued.ok_or_else(||anyhow::anyhow!("Use a live local API connection"))?)?,
+            Command::Icecast => self.api_icecast(
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+            )?,
             Command::Spotify(action) => self.api_spotify(
                 action,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,

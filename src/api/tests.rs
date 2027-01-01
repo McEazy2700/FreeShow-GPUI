@@ -910,10 +910,13 @@ fn output_api_rejects_ambiguous_targets_and_legacy_payloads() {
 }
 
 #[test]
-fn icecast_toggle_cannot_take_parameters_or_change_the_mount(){
-    let p=sample();
-    assert!(matches!(parse(&json!({"action":"toggle_icecast"}),&p,0),Ok(Command::Icecast)));
-    for field in ["url","value","mount","password","id"]{
-        assert!(parse(&json!({"action":"toggle_icecast",field:"other"}),&p,0).is_err());
+fn icecast_toggle_cannot_take_parameters_or_change_the_mount() {
+    let p = sample();
+    assert!(matches!(
+        parse(&json!({"action":"toggle_icecast"}), &p, 0),
+        Ok(Command::Icecast)
+    ));
+    for field in ["url", "value", "mount", "password", "id"] {
+        assert!(parse(&json!({"action":"toggle_icecast",field:"other"}), &p, 0).is_err());
     }
 }
