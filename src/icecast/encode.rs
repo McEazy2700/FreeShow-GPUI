@@ -1,7 +1,7 @@
 //! One 20 ms Opus packet per Ogg page. The PCM bridge timestamps frames in
 //! capture time, so a missing or muted block is silence, never repeated audio.
-use anyhow::{Result, ensure};
-use opus::{Application, Bitrate, Channels, Encoder};
+use anyhow::Result;
+use freeshow_media::broadcast::record::opus::Encoder;
 use std::io::Write;
 
 const fn table() -> [u32; 256] {
@@ -30,13 +30,11 @@ pub(super) struct Stream {
     sequence: u32,
     position: u64,
     page: Vec<u8>,
-    pcm: [i16; 1920],
 }
 impl Stream {
     pub(super) fn start(out: &mut impl Write) -> Result<Self> {
-        let mut encoder = Encoder::new(48000, Channels::Stereo, Application::Audio)?;
-        encoder.set_bitrate(Bitrate::Bits(96000))?;
-        let skip = u16::try_from(encoder.get_lookahead()?)?;
+        let mut encoder = Encoder::new()?;
+        let skip = encoder.lookahead()?;
         let serial = uuid::Uuid::new_v4().as_fields().0;
         let mut stream = Self {
             encoder,
@@ -44,7 +42,6 @@ impl Stream {
             sequence: 0,
             position: 0,
             page: Vec::with_capacity(1400),
-            pcm: [0; 1920],
         };
         let mut head = b"OpusHead".to_vec();
         head.extend([1, 2]);
@@ -81,27 +78,6 @@ impl Stream {
         Ok(())
     }
     pub(super) fn audio(&mut self, out: &mut impl Write, pcm: &[i16], end: bool) -> Result<()> {
-        ensure!(
-            matches!(pcm.len(), 1764 | 1920),
-            "Unexpected microphone frame size"
-        );
-        let pcm = if pcm.len() == 1920 {
-            pcm
-        } else {
-            // Each 20ms block at 44.1 kHz contains exactly 882 stereo frames.
-            for (i, pair) in self.pcm.chunks_exact_mut(2).enumerate() {
-                let p = i * 147;
-                let a = p / 160;
-                let b = (a + 1).min(881);
-                let mix = (p % 160) as i32;
-                for ch in 0..2 {
-                    pair[ch] = ((pcm[2 * a + ch] as i32 * (160 - mix)
-                        + pcm[2 * b + ch] as i32 * mix)
-                        / 160) as i16;
-                }
-            }
-            &self.pcm
-        };
         let mut packet = [0; 1276];
         let used = self.encoder.encode(pcm, &mut packet)?;
         self.position += 960;

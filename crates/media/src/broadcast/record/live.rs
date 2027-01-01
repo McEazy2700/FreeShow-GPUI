@@ -11,19 +11,20 @@ use std::{
     },
     thread::JoinHandle,
 };
-#[cfg(windows)]
-use {
-    super::{aac, avc, capture, color, timing},
-    anyhow::Context,
-    std::time::{Duration, Instant},
-};
 #[cfg(any(windows, test))]
 use {
+    super::opus,
     anyhow::ensure,
     std::{
         collections::VecDeque,
         sync::mpsc::{self, SyncSender, TrySendError},
     },
+};
+#[cfg(windows)]
+use {
+    super::{aac, avc, capture, color, timing},
+    anyhow::Context,
+    std::time::{Duration, Instant},
 };
 
 /// Complete access units ordered by nonnegative timestamp in 100 ns units.
@@ -38,6 +39,20 @@ pub enum Packet {
     },
     /// Raw stereo AAC-LC (128 kbit/s), 1024 samples per channel, no ADTS.
     Audio { data: Vec<u8>, time: i64, rate: u32 },
+    /// WHIP only. Raw, 20 ms stereo Opus at a 48 kHz RTP clock.
+    Opus { data: Vec<u8>, time: i64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Format {
+    Aac,
+    Opus,
+}
+
+#[cfg(windows)]
+enum Sound {
+    Aac(Box<aac::Encoder>),
+    Opus(Box<opus::Packetizer>),
 }
 
 pub struct Live {
@@ -55,6 +70,24 @@ impl Live {
         fps: u32,
         bitrate: u32,
         audio: Option<audio::Audio>,
+    ) -> Result<(Self, Receiver<Packet>)> {
+        Self::start_with(hwnd, fps, bitrate, audio.map(|a| (a, Format::Aac)))
+    }
+    /// Same reviewed window and optional microphone as start, with Opus
+    /// packets instead of AAC for the low-latency WHIP publisher.
+    pub fn start_whip(
+        hwnd: isize,
+        fps: u32,
+        bitrate: u32,
+        audio: Option<audio::Audio>,
+    ) -> Result<(Self, Receiver<Packet>)> {
+        Self::start_with(hwnd, fps, bitrate, audio.map(|a| (a, Format::Opus)))
+    }
+    fn start_with(
+        hwnd: isize,
+        fps: u32,
+        bitrate: u32,
+        audio: Option<(audio::Audio, Format)>,
     ) -> Result<(Self, Receiver<Packet>)> {
         #[cfg(not(windows))]
         {
@@ -151,12 +184,14 @@ fn settings(fps: u32, bitrate: u32) -> Result<()> {
 impl Packet {
     fn time(&self) -> i64 {
         match self {
-            Self::Video { time, .. } | Self::Audio { time, .. } => *time,
+            Self::Video { time, .. } | Self::Audio { time, .. } | Self::Opus { time, .. } => *time,
         }
     }
     fn bytes(&self) -> usize {
         match self {
-            Self::Video { data, .. } | Self::Audio { data, .. } => data.len(),
+            Self::Video { data, .. } | Self::Audio { data, .. } | Self::Opus { data, .. } => {
+                data.len()
+            }
         }
     }
 }
@@ -176,9 +211,14 @@ impl Interleave {
     fn push(&mut self, packet: Packet) -> Result<()> {
         let (queue, last, limit) = match packet {
             Packet::Video { .. } => (&mut self.video_queue, &mut self.last_video, 4 * 1024 * 1024),
-            Packet::Audio { .. } => {
+            Packet::Audio { .. } | Packet::Opus { .. } => {
                 ensure!(self.audio, "Unexpected live audio");
-                (&mut self.audio_queue, &mut self.last_audio, 8192)
+                let limit = if matches!(packet, Packet::Opus { .. }) {
+                    opus::MAX_RTP_PAYLOAD
+                } else {
+                    8192
+                };
+                (&mut self.audio_queue, &mut self.last_audio, limit)
             }
         };
         let time = packet.time();
@@ -236,7 +276,7 @@ struct Codecs {
     height: u32,
     nv12: Vec<u8>,
     video: avc::Encoder,
-    sound: Option<(audio::Audio, aac::Encoder)>,
+    sound: Option<(audio::Audio, Sound)>,
     queue: Interleave,
 }
 #[cfg(windows)]
@@ -246,11 +286,14 @@ impl Codecs {
         height: u32,
         fps: u32,
         bitrate: u32,
-        mic: Option<audio::Audio>,
+        mic: Option<(audio::Audio, Format)>,
     ) -> Result<Self> {
         let video = avc::Encoder::new(width, height, fps, bitrate)?;
-        let sound = if let Some(a) = mic {
-            let encoder = aac::Encoder::new(a.rate())?;
+        let sound = if let Some((a, fmt)) = mic {
+            let encoder = match fmt {
+                Format::Aac => Sound::Aac(Box::new(aac::Encoder::new(a.rate())?)),
+                Format::Opus => Sound::Opus(Box::new(opus::Packetizer::new(a.rate())?)),
+            };
             Some((a, encoder))
         } else {
             None
@@ -288,19 +331,28 @@ impl Codecs {
                 height,
             })?;
         }
-        if let Some((mic, aac)) = &mut self.sound {
+        if let Some((mic, encoder)) = &mut self.sound {
             let rate = mic.rate();
             // Absorb the microphone callback's ordinary arrival jitter.
-            mic.write_until(origin, (time - 1_000_000).max(0), |pcm, t, d| {
-                for frame in aac.write(pcm, t, d)? {
-                    self.queue.push(Packet::Audio {
-                        data: frame.data,
-                        time: frame.time,
-                        rate,
-                    })?;
-                }
-                Ok(())
-            })?;
+            mic.write_until(
+                origin,
+                (time - 1_000_000).max(0),
+                |pcm, t, d| match encoder {
+                    Sound::Aac(aac) => {
+                        for frame in aac.write(pcm, t, d)? {
+                            self.queue.push(Packet::Audio {
+                                data: frame.data,
+                                time: frame.time,
+                                rate,
+                            })?;
+                        }
+                        Ok(())
+                    }
+                    Sound::Opus(opus) => opus.write(pcm, t, d, |data, time| {
+                        self.queue.push(Packet::Opus { data, time })
+                    }),
+                },
+            )?;
         }
         ensure!(
             time - self.queue.last_video.unwrap_or(0) < 30_000_000
@@ -316,7 +368,7 @@ fn run(
     target: capture::Target,
     fps: u32,
     bitrate: u32,
-    mic: Option<audio::Audio>,
+    mic: Option<(audio::Audio, Format)>,
     stop: &AtomicBool,
     status: &Mutex<Status>,
     tx: SyncSender<Packet>,
@@ -486,15 +538,69 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn real_opus_bridge_interleaves_at_each_live_frame_rate() -> Result<()> {
+        for (fps, rate) in [(15, 44_100), (25, 48_000), (30, 44_100)] {
+            let (tap, mut mic) = audio::channel(rate)?;
+            let origin = std::time::Instant::now();
+            assert!(tap.feed(origin, 2, &[700, -700, 0, 0]));
+            let mut encoder = opus::Packetizer::new(rate)?;
+            let (tx, rx) = mpsc::sync_channel(24);
+            let stop = AtomicBool::new(false);
+            let mut queue = Interleave {
+                audio: true,
+                ..Default::default()
+            };
+            let mut stats = Status::default();
+            let (mut previous, mut count) = (0, 0);
+            for tick in 0..=u64::from(fps) {
+                let (t, _) = super::super::timing(tick, fps);
+                queue.push(video(t))?;
+                mic.write_until(origin, t, |pcm, start, duration| {
+                    encoder.write(pcm, start, duration, |data, time| {
+                        queue.push(Packet::Opus { data, time })
+                    })
+                })?;
+                assert!(queue.flush(&tx, &stop, &mut stats)?);
+                for p in rx.try_iter() {
+                    assert!(previous <= p.time());
+                    previous = p.time();
+                    match p {
+                        Packet::Opus { time, data } => {
+                            assert_eq!(time, count * 200_000);
+                            assert!((1..=opus::MAX_RTP_PAYLOAD).contains(&data.len()));
+                            count += 1;
+                        }
+                        Packet::Video { .. } => {}
+                        Packet::Audio { .. } => panic!("Unexpected AAC packet"),
+                    }
+                }
+            }
+            assert_eq!((count, stats.sent), (50, u64::from(fps)));
+        }
+        Ok(())
+    }
+
     #[cfg(windows)]
     #[test]
     fn synthetic_live_av_mux() -> Result<()> {
+        check_mux(Format::Aac)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn synthetic_live_whip_mux() -> Result<()> {
+        check_mux(Format::Opus)
+    }
+
+    #[cfg(windows)]
+    fn check_mux(format: Format) -> Result<()> {
         // Use production conversion, both software transforms, common clock
         // and bounded interleave without opening any capture/network device.
         let _apt = capture::Apartment::new()?;
         let (tap, mic) = audio::channel(48_000)?;
         let origin = Instant::now();
-        let mut codecs = Codecs::new(320, 180, 30, 1_000_000, Some(mic))?;
+        let mut codecs = Codecs::new(320, 180, 30, 1_000_000, Some((mic, format)))?;
         let mut pixels = vec![0; 320 * 180 * 4];
         let (tx, rx) = mpsc::sync_channel(24);
         let stop = AtomicBool::new(false);
@@ -526,7 +632,14 @@ mod tests {
                         assert_eq!([width, height], [320, 180]);
                         assert!(data.starts_with(&[0, 0, 0, 1]));
                     }
+                    Packet::Opus { data, time } => {
+                        assert_eq!(format, Format::Opus);
+                        assert_eq!(time, audio_count * 200_000);
+                        assert!(!data.is_empty());
+                        audio_count += 1;
+                    }
                     Packet::Audio { rate, data, .. } => {
+                        assert_eq!(format, Format::Aac);
                         assert_eq!(rate, 48_000);
                         assert!(!data.is_empty());
                         audio_count += 1;

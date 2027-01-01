@@ -22,6 +22,7 @@ mod color;
 #[cfg(windows)]
 mod encoder;
 pub mod live;
+pub mod opus;
 
 pub struct Recording {
     stopped: Arc<AtomicBool>,
