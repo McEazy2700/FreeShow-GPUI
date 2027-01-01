@@ -201,6 +201,18 @@ mod tests {
     use super::Layer;
     use serde_json::json;
     #[test]
+    fn trailing_highlight_uses_local_glyph_coordinates() {
+        let mut item = crate::show::make_item("");
+        item["lines"][0]["text"] = serde_json::json!([{"value":"Plain "},{"value":"MARK","style":"background-color:rgba(50, 98, 216, 0.5);"}]);
+        let layer = crate::show::Layer::read(0, &item);
+        assert!(layer.rich.typography.is_some());
+        assert_eq!(layer.rich.runs[1].background_color.unwrap().a, 0.5);
+        item["lines"][0]["text"][1]["style"] = serde_json::json!("background-color:transparent;");
+        let layer = crate::show::Layer::read(0, &item);
+        assert!(layer.rich.typography.is_none());
+        assert!(layer.rich.runs[1].background_color.is_none());
+    }
+    #[test]
     fn preserves_size_through_prefix_and_dynamic_text() {
         let l = Layer::read(
             0,

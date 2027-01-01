@@ -377,3 +377,19 @@ jobs:
             test -s "screenshots/windows-$view.png"
           done
           gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE Rehearsal-shows.zip screenshots/windows-{operator,audience,stage,recording}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. Rehearsal-shows.zip includes four sample presentations and screenshots. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."
+      - name: Verify the public Windows download against the tested package
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          directory="$(mktemp -d)"
+          tag="$(jq -rn --arg name "$GITHUB_REF_NAME" '$name|@uri')"
+          for name in FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256; do
+            curl --proto '=https' --fail --silent --show-error --location \
+              --retry 5 --retry-all-errors --retry-delay 5 --max-time 90 \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$name" \
+              --output "$directory/$name"
+            cmp "$name" "$directory/$name"
+          done
+          cd "$directory"
+          sha256sum --check FreeShow-GPUI.exe.sha256
+          echo "::notice::Verified public Windows x64 download $(stat -c%s FreeShow-GPUI.exe) bytes, SHA-256 $(sha256sum FreeShow-GPUI.exe | cut -d' ' -f1)"
