@@ -1391,6 +1391,7 @@ impl Desk {
             .as_ref()
             .is_some_and(|(key, n)| key == &self.show().key && *n == self.selection.cue);
         if active && delta.abs() == 1 && self.screen.step_reveal(delta) {
+            self.timeline_capture_reveal(false, cx);
             return;
         }
         let len = self.show().cues.len() as i32;
@@ -1429,8 +1430,8 @@ impl Desk {
             }
             if !self.show().cues[index as usize].disabled {
                 self.take(index as usize, cx);
-                if delta == -1 {
-                    self.screen.step_reveal(i32::MAX);
+                if delta == -1 && self.screen.step_reveal(i32::MAX) {
+                    self.timeline_capture_reveal(true, cx);
                 }
                 break;
             }

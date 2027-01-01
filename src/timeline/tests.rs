@@ -149,6 +149,7 @@ impl crate::Desk {
         assert!(crate::operator::DATA.get().is_some());
         self.handle(Page("Timeline"), w, cx);
         self.timecode_check(w, cx);
+        self.timeline_reveal_check(w, cx);
         self.handle(Take(0), w, cx);
         self.timeline_button(Button::Record, w, cx).unwrap();
         assert!(
@@ -650,4 +651,84 @@ fn authored_slide_reveals_and_clip_lengths_use_upstream_units() {
     super::edit::clip_duration(&mut clip, 0).unwrap();
     assert!(clip.get("duration").is_none());
     assert_eq!(clip["data"]["path"], "local-example.mp4");
+}
+
+#[test]
+fn reverse_take_amends_only_the_recorded_event_at_a_shared_timestamp() {
+    let p = project();
+    let old = slide(&p.shows[0], 0, 500);
+    let current = slide(&p.shows[0], 0, 500);
+    let next = slide(&p.shows[0], 2, 600);
+    let id = current["id"].as_str().unwrap().to_owned();
+    let mut rows = vec![old.clone(), current, next.clone()];
+    super::edit::set_recorded_line(&mut rows, &id, 2).unwrap();
+    assert_eq!(rows[0], old);
+    assert_eq!(rows[1]["data"]["line"], 2);
+    assert_eq!(rows[1]["time"], 500);
+    assert_eq!(rows[2], next);
+    assert!(super::edit::set_recorded_line(&mut rows, "missing", 3).is_err());
+}
+
+impl crate::Desk {
+    fn timeline_reveal_check(&mut self, w: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        use super::Button;
+        use crate::Cmd::*;
+        use std::time::Instant;
+        let saved = self.selection.clone();
+        let undo = std::mem::take(&mut self.undo);
+        let redo = std::mem::take(&mut self.redo);
+        let mut doc = Show::new("Lines", &[("A", "One\nTwo"), ("B", "Next")]);
+        doc.key = self.show().key.clone();
+        let key = doc.cues[0].id.clone();
+        doc.data["slides"][&key]["items"][0]["lineReveal"] = json!(true);
+        doc.compile().unwrap();
+        self.selection.cue = 0;
+        self.selection.project.shows[self.selection.show] = Arc::new(doc);
+        self.changed(w, cx);
+        self.handle(Take(0), w, cx);
+        self.timeline_button(Button::Record, w, cx).unwrap();
+        for (ms, delta) in [
+            (1000, 1),
+            (2000, -1),
+            (3000, 1),
+            (4000, 1),
+            (5000, 1),
+            (6000, -1),
+        ] {
+            self.timeline.origin = Some((Instant::now(), ms));
+            self.timeline_button(Button::Step(delta), w, cx).unwrap();
+        }
+        self.timeline_button(Button::Stop, w, cx).unwrap();
+        let takes: Vec<_> = actions(self.track())
+            .iter()
+            .map(|r| {
+                (
+                    r["data"]["index"].as_u64().unwrap(),
+                    r["data"]["line"].as_u64().unwrap_or(0),
+                )
+            })
+            .collect();
+        assert_eq!(
+            takes,
+            [(0, 0), (0, 1), (0, 0), (0, 1), (0, 2), (1, 0), (0, 2)]
+        );
+        self.timeline_button(Button::Play, w, cx).unwrap();
+        for (ms, text) in [
+            (1500, "One"),
+            (2500, ""),
+            (4500, "One\nTwo"),
+            (5500, "Next"),
+            (6500, "One\nTwo"),
+        ] {
+            self.timeline.origin = Some((Instant::now(), ms));
+            self.timeline_tick(w, cx).unwrap();
+            assert_eq!(self.screen.current.as_ref().unwrap().text, text);
+        }
+        self.handle(Undo(false), w, cx);
+        assert!(actions(self.track()).is_empty());
+        self.selection = saved;
+        self.undo = undo;
+        self.redo = redo;
+        self.changed(w, cx);
+    }
 }
