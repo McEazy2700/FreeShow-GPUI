@@ -24,6 +24,14 @@ pub(super) enum Action {
 use Action::*;
 
 const PAGE: usize = 10;
+
+fn track_count(list: &Playlist) -> String {
+    match list.songs.len() {
+        1 => "1 track".into(),
+        n => format!("{n} tracks"),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
     job: Option<Arc<()>>,
@@ -67,9 +75,9 @@ impl Browser {
                         .child(btn("Import as new", Confirm)),
                 )
                 .child(format!(
-                    "{}  •  {} tracks  •  {}%  •  {}s crossfade",
+                    "{}  •  {}  •  {}%  •  {}s crossfade",
                     list.name,
-                    list.songs.len(),
+                    track_count(list),
                     list.level(),
                     list.crossfade
                 ));
@@ -78,7 +86,7 @@ impl Browser {
             ));
             if preview.rejected > 0 {
                 page = page.child(note(format!(
-                    "{} invalid or non-local playlists excluded",
+                    "Excluded invalid or non-local playlists • {}",
                     preview.rejected
                 )));
             }
@@ -128,7 +136,7 @@ impl Browser {
                             Choose(i),
                         ))
                         .child(div().min_w_0().flex_1().truncate().child(p.name.clone()))
-                        .child(note(format!("{} tracks", p.songs.len()))),
+                        .child(note(track_count(p))),
                 );
             }
             (a.lists.len(), begin)
