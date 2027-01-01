@@ -28,6 +28,8 @@ cargo test --locked --bin freeshow-gpui video_item::tests::native_trim_transport
 /usr/bin/python3 scripts/symbols.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/rotation.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/angle.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/position.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/resize.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/layers.py "$1" target/debug/freeshow-gpui
@@ -39,7 +41,7 @@ xvfb-run -a -s "-screen 0 1920x1280x24 -nolisten tcp" dbus-run-session -- bash s
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/rehearsal.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/arrangement.py "$1" target/debug/freeshow-gpui
-/usr/bin/python3 scripts/live_api.py "$1" target/debug/freeshow-gpui
+FREESHOW_PLAYBACK_TEST=1 /usr/bin/python3 scripts/live_api.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/project_home.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/project_rows.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/show_sources.py "$1" target/debug/freeshow-gpui

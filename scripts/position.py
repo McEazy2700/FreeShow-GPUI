@@ -43,7 +43,7 @@ def run(binary,folder):
             desk=wait_for(lambda:window("FreeShow GPUI - Frame ready"))
             time.sleep(1.1)
             drag(desk,(354,126),(354,126))
-            drag(desk,(565,57),(565,57))
+            send("2")
             time.sleep(1)
             initial=grab(desk,"position-initial")
             green,blue=marks(initial)
