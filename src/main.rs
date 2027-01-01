@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod action_history;
 mod actions;
 mod animation;
 mod api;
@@ -1037,6 +1038,7 @@ impl Desk {
                         if ended && d.advance_on_end && !d.locked && d.page != "Edit" {
                             d.advance_on_end = false;
                             d.step(1, cx);
+                            d.macros.history.automatic();
                             repaint = true;
                         }
                         while let Some(action) =
@@ -1071,11 +1073,13 @@ impl Desk {
                                     d.clear_program(cx);
                                 }
                             }
+                            d.macros.history.remote(action);
                             repaint = true;
                         }
                         if !d.locked && d.screen.advance.is_some_and(|at| Instant::now() >= at) {
                             d.screen.advance = None;
                             d.step(1, cx);
+                            d.macros.history.automatic();
                             repaint = true;
                         }
                         repaint |= d.tick_draws();
@@ -1086,6 +1090,7 @@ impl Desk {
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             d.performance_tick(cx);
+                            repaint |= d.action_history_tick();
                             d.weather_tick(cx);
                             d.feed_tick(cx);
                             repaint |= d.poll_displays(cx);
@@ -1322,6 +1327,7 @@ impl Desk {
                 self.planner.stop(&mut self.screen);
                 self.screen.timer = None;
             }
+            self.macros.history.attached(&a);
             if let Some(p) = a.audio
                 && let Err(e) = self
                     .routing
@@ -1882,7 +1888,7 @@ impl Desk {
                     p.control(cmd)?;
                 }
             }
-            Effect(a) => self.effect_action(a)?,
+            Effect(a) => self.effect_action(a, w, cx)?,
             CueVideo(a) => self.preview_action(a, cx)?,
             SlideVideo(a) => self.video_item_action(a)?,
             Motion(i) => {

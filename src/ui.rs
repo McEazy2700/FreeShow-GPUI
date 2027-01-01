@@ -1079,6 +1079,7 @@ impl Desk {
             "Icecast" => self.icecast_panel(main, cx),
             "RTMP" => self.rtmp_panel(main, cx),
             "Captions" => self.caption_panel(main, cx),
+            "Action history" => self.action_history_panel(main, cx),
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),

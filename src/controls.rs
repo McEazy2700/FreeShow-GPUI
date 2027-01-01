@@ -474,11 +474,14 @@ impl Desk {
             let Some(action) = action else {
                 continue;
             };
+            let event = crate::action_history::Event::signal(&signal.source, &action);
             self.controls.incoming = true;
             let result = self.apply_control(action, w, cx);
             self.controls.incoming = false;
             if let Err(e) = result {
                 self.status = e.to_string();
+            } else {
+                self.macros.history.record(event);
             }
             repaint = true;
         }

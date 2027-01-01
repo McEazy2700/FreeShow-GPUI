@@ -275,6 +275,7 @@ impl Desk {
         }
         let cmd = command::parse(data, self.project(), self.selection.show)?;
         self.dispatch_api(cmd, queued, w, cx)?;
+        self.macros.history.api(action);
         Ok(None)
     }
 }
