@@ -10,6 +10,36 @@
    - Adjustments apply only to plain positive verse numbers in the chosen chapter and pair. They never cross a chapter boundary. Changing a book link clears that book’s offsets. A favorite with a different saved pairing will prompt you to check the links.
 5. **Add** creates an editable show without changing live output. **Add & present** also takes the first slide live if output is unlocked. Each paired slide has two text boxes with the original wording, local reference and edition name. Long verses can span slides. The shorter translation's final part remains on screen until both versions reach the next verse.
 
+## Review spoken references
+
+Type a phrase such as `John chapter three verses sixteen through eighteen` in
+Scripture and press Enter. Exact references and literal text matches take
+priority. If those do not resolve, the drawer offers up to eight suggestions
+with text from the local edition. Click a reference to review the complete
+selection. Check the edition, chapter and verses before using **Add** or
+**Add & present**.
+
+For a caption, open **Live → Captions**, stop any speech input, then choose
+**Find scripture** on the manual draft. This works with a cue copied to the
+draft. The lookup uses the text once on this device. The drawer keeps only
+matching references and verse positions. It leaves the caption feed,
+audience and project unchanged. Editing the draft clears pending suggestions.
+Even an exact reference from the draft needs a review click. Lookup starts
+no microphone, transcription service or network request.
+
+Use book names from the primary edition. The parser supports common chapter,
+verse and number words in English, French, Spanish, German, Italian, Dutch,
+Norwegian and Portuguese, including numbered books and single-chapter books.
+It can miss unusual phrasing and cannot infer a passage from a quotation,
+correct misheard words or switch editions automatically. For complex verse
+lists, use ordinary numeric search. Input is limited to 128 tokens within
+the existing search or caption limit.
+
+The bundled number and ordinal vocabulary comes from FreeShow's
+`frontend/ai/scripture` dictionaries. From the repository root, verify
+the copy against a local upstream checkout with
+`python3 src/scripture/spoken/import_numbers.py ../FreeShow --check`.
+
 ## Return to a passage
 
 - Choose **★ Save** to store a selection as a favorite. Choose **★ Remove** on a saved selection to remove it. Favorites can store up to 256 passages.

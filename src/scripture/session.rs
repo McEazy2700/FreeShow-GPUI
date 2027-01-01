@@ -96,9 +96,17 @@ impl Desk {
                     return;
                 }
                 desk.scripture.loading = false;
+                let requested = desk.scripture.pending_caption.take() == Some(request);
                 match result {
                     Ok(imported) => desk.install_scripture(imported, w, cx),
                     Err(e) => desk.status = format!("Scripture • {e}"),
+                }
+                if requested && desk.drawer == "Scripture" {
+                    desk.finish_caption_lookup(
+                        desk.scripture.browser.catalog.active.is_some(),
+                        w,
+                        cx,
+                    );
                 }
                 cx.notify();
             });
@@ -120,6 +128,7 @@ impl Desk {
         self.scripture.loading = false;
         self.scripture.generation += 1;
         self.scripture.transport = Default::default();
+        self.scripture.pending_caption = None;
         self.scripture.browser = browser;
         self.scripture.shelf = shelf;
         self.scripture.tab = Tab::Browse;

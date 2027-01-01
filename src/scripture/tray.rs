@@ -51,6 +51,8 @@ impl Desk {
                 .child(command("previous", "", Action::Page(-1)))
                 .child(format!("{} / {}", browser.page + 1, count.div_ceil(PAGE)))
                 .child(command("next", "", Action::Page(1)));
+        } else if !browser.suggestions.is_empty() {
+            head = head.child(format!("{} suggested", browser.suggestions.len()));
         } else if browser.hits.is_some() && !browser.pending_query {
             head = head.child(format!("{count} matches"));
         }
@@ -229,8 +231,41 @@ impl Desk {
             .h_full()
             .flex_1()
             .min_w_0();
-        if browser.pending_query {
-            verses = verses.child("Press Enter or choose Find to search.");
+        if !browser.suggestions.is_empty() {
+            verses = verses.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .child("Suggested references · Choose one to review privately"),
+            );
+            for (index, suggestion) in browser.suggestions.iter().enumerate() {
+                let first = &edition.verses[suggestion.rows[0]].1;
+                let review = Action::Review {
+                    generation: self.scripture.generation,
+                    revision: browser.revision,
+                    index,
+                };
+                verses = verses.child(
+                    row()
+                        .gap_2()
+                        .w_full()
+                        .min_w_0()
+                        .flex_none()
+                        .child(command("search", &suggestion.title, review))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(first.chars().take(160).collect::<String>()),
+                        ),
+                );
+            }
+        } else if browser.from_caption {
+            verses = verses.child("No reference identified. Try a book, chapter and verse.");
+        } else if browser.pending_query {
+            verses =
+                verses.child("Press Enter or choose Find. Try “John chapter three verse sixteen”.");
         } else if count == 0 {
             verses = verses.child("No verses found. Try a book name, verse range or phrase.");
         }

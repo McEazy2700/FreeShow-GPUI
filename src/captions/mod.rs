@@ -117,8 +117,11 @@ impl Panel {
     pub(crate) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         let draft = field("", "Type a caption for review", 2, w, cx);
         let events = cx.subscribe(&draft, |d, _, e: &InputEvent, cx| {
-            if d.page == "Captions" && matches!(e, InputEvent::Change) {
-                cx.notify();
+            if matches!(e, InputEvent::Change) {
+                d.invalidate_caption_lookup();
+                if d.page == "Captions" {
+                    cx.notify();
+                }
             }
         });
         Self {

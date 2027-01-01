@@ -11,6 +11,7 @@ pub(super) enum Action {
     Hold,
     StopFeed,
     Reset,
+    Reference,
     Load,
     Start,
     Unload,
@@ -67,6 +68,48 @@ pub(super) fn preview(text: &str) -> Div {
         .child(text.to_owned())
 }
 impl Desk {
+    #[cfg(test)]
+    pub(crate) fn check_caption_lookup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // Use a private synthetic panel so neither a pending caption nor a
+        // live feed can be overwritten by this operator test.
+        let prior = std::mem::replace(&mut self.captions, super::Panel::new(w, cx));
+        let (page, locked) = (self.page, self.locked);
+        self.page = "Captions";
+        self.captions.draft.update(cx, |f, cx| {
+            f.set_value(
+                "Private. Field chapter two verses one through three.",
+                w,
+                cx,
+            )
+        });
+        self.locked = true;
+        assert!(self.caption_action(Action::Reference, w, cx).is_err());
+        self.locked = false;
+        self.caption_action(Action::Reference, w, cx).unwrap();
+        assert!(self.captions.feed.is_none());
+        self.captions = prior;
+        self.page = page;
+        self.locked = locked;
+    }
+    pub(crate) fn finish_caption_lookup(
+        &mut self,
+        installed: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page != "Captions"
+            || self.locked
+            || self.captions.speech.active()
+            || self.captions.speech.open
+        {
+            return;
+        }
+        if !installed {
+            self.captions.note = "Import a local Bible, then choose Find scripture again.".into();
+        } else if let Err(e) = self.caption_action(Action::Reference, w, cx) {
+            self.captions.note = e.to_string();
+        }
+    }
     fn caption_action(&mut self, a: Action, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         use self::Action::*;
         if let Action::Speech(action) = a {
@@ -95,6 +138,11 @@ impl Desk {
                     started: Instant::now(),
                     timeout: (!panel.hold).then_some(timeout),
                 });
+            }
+            Reference => {
+                let draft = value(&panel.draft, cx).replace("\r\n", "\n");
+                validate(&draft)?;
+                self.captions.note = self.lookup_caption(&draft, w, cx)?.into();
             }
             Hold => panel.hold = !panel.hold,
             Reset => panel.draft.update(cx, |f, cx| f.set_value("", w, cx)),
@@ -312,6 +360,7 @@ impl Desk {
                         },
                     ))
                     .child(btn(Reset, "Erase draft"))
+                    .child(btn(Reference, "Find scripture"))
                     .child(format!(
                         "Longest current timeout · {} s",
                         self.caption_timeout()

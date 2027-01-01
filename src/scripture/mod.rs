@@ -10,6 +10,7 @@ mod parallel;
 mod remote;
 mod saved;
 mod session;
+mod spoken;
 mod tray;
 pub(crate) use session::Imported;
 #[cfg(test)]
@@ -42,7 +43,14 @@ pub(super) enum Action {
     Clear,
     Page(i32),
     Find,
-    Add { present: bool },
+    Review {
+        generation: u64,
+        revision: usize,
+        index: usize,
+    },
+    Add {
+        present: bool,
+    },
 }
 
 #[derive(Default)]
@@ -52,6 +60,8 @@ struct Browser {
     book: usize,
     chapter: usize,
     hits: Option<Vec<usize>>,
+    suggestions: Vec<spoken::Suggestion>,
+    from_caption: bool,
     pending_query: bool,
     selected: BTreeSet<usize>,
     page: usize,
@@ -72,6 +82,8 @@ impl Browser {
         self.book = book;
         self.chapter = chapter;
         self.hits = None;
+        self.suggestions.clear();
+        self.from_caption = false;
         self.pending_query = false;
         self.selected.clear();
         self.page = 0;
@@ -81,6 +93,8 @@ impl Browser {
     // A changed query must invalidate the old selection immediately,
     // before the operator can press Add & present.
     fn changed_query(&mut self, raw: &str) {
+        self.suggestions.clear();
+        self.from_caption = false;
         self.pending_query = !raw.trim().is_empty();
         self.hits = self.pending_query.then(Vec::new);
         self.selected.clear();
@@ -99,7 +113,19 @@ impl Browser {
             .active
             .as_ref()
             .context("Import a Bible first")?;
-        let (hits, exact) = edition.find(raw)?;
+        let literal = edition.find(raw);
+        // Keep successful literal and numeric references unchanged. Only
+        // offer an interpretation when the literal lookup did not resolve.
+        if raw.len() <= 512
+            && !raw.trim_end().ends_with([',', ';'])
+            && !matches!(&literal, Ok((rows, _)) if !rows.is_empty())
+        {
+            self.suggestions = spoken::find(edition, raw);
+            if !self.suggestions.is_empty() {
+                return Ok(());
+            }
+        }
+        let (hits, exact) = literal?;
         if let Some(&first) = hits.first() {
             if let Some((book, chapter)) = edition.books.iter().enumerate().find_map(|(b, book)| {
                 book.chapters
@@ -116,6 +142,45 @@ impl Browser {
         }
         self.hits = Some(hits);
         Ok(())
+    }
+    fn caption(&mut self, draft: &str) -> Result<()> {
+        self.changed_query(draft);
+        self.pending_query = false;
+        self.from_caption = true;
+        self.hits = Some(vec![]);
+        let edition = self
+            .catalog
+            .active
+            .as_ref()
+            .context("Import a Bible first")?;
+        self.suggestions = spoken::find(edition, draft);
+        Ok(())
+    }
+    fn review(&mut self, revision: usize, index: usize) -> Result<String> {
+        ensure!(
+            revision == self.revision,
+            "Reference suggestions have changed"
+        );
+        let candidate = self
+            .suggestions
+            .get(index)
+            .context("Choose a current reference")?;
+        let title = candidate.title.clone();
+        let rows = &candidate.rows;
+        let edition = self
+            .catalog
+            .active
+            .as_ref()
+            .context("Import a Bible first")?;
+        ensure!(
+            edition
+                .passage_indices(&title)?
+                .into_iter()
+                .eq(rows.iter().copied()),
+            "The edition changed. Search again."
+        );
+        self.search(&title)?;
+        Ok(title)
     }
     fn rows(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
         let range = self.catalog.active.as_ref().map_or(0..0, |e| {
@@ -161,6 +226,7 @@ pub(super) struct Library {
     tab: Tab,
     loading: bool,
     generation: u64,
+    pending_caption: Option<u64>,
     query: Option<Field>,
     input: Option<Subscription>,
 }
@@ -174,7 +240,10 @@ pub(crate) fn import(path: &Path, verses: edition::Verses) -> Result<Imported> {
 
 impl Desk {
     fn reset_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let query = field("", "John 3:16-18 or words", 1, w, cx);
+        self.set_reference("", w, cx)
+    }
+    fn set_reference(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let query = field(text, "John 3:16 or spoken words", 1, w, cx);
         self.scripture.input = Some(cx.subscribe(&query, |desk, field, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 desk.scripture.tab = Tab::Browse;
@@ -199,6 +268,42 @@ impl Desk {
         if self.scripture.browser.catalog.active.is_none() && !self.scripture.loading {
             self.load_scripture(None, None, w, cx);
         }
+    }
+    pub(crate) fn invalidate_caption_lookup(&mut self) {
+        self.scripture.pending_caption = None;
+        if self.scripture.browser.from_caption {
+            self.scripture.browser.changed_query("");
+        }
+    }
+    pub(crate) fn lookup_caption(
+        &mut self,
+        draft: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<&'static str> {
+        ensure!(
+            self.page == "Captions" && !self.locked,
+            "Open Captions and unlock first"
+        );
+        ensure!(
+            !self.scripture.loading,
+            "Wait for the local edition and try again"
+        );
+        self.drawer = "Scripture";
+        self.scripture.tab = Tab::Browse;
+        if self.scripture.browser.catalog.active.is_none() {
+            self.open_scripture(w, cx);
+            self.scripture.pending_caption = Some(self.scripture.generation);
+            return Ok("Opening local scripture for private review…");
+        }
+        self.reset_reference(w, cx);
+        let b = &mut self.scripture.browser;
+        b.caption(draft)?;
+        Ok(if b.suggestions.is_empty() {
+            "No reference identified in this edition."
+        } else {
+            "Review a suggestion in Scripture. Nothing has been sent."
+        })
     }
     pub(super) fn scripture_command(
         &mut self,
@@ -329,9 +434,29 @@ impl Desk {
                 self.scripture.query.as_ref().context("Enter a reference")?,
                 cx,
             ))?,
+            Action::Review {
+                generation,
+                revision,
+                index,
+            } => {
+                ensure!(
+                    generation == self.scripture.generation
+                        && self.drawer == "Scripture"
+                        && self.scripture.tab == Tab::Browse,
+                    "Reference suggestions have changed"
+                );
+                let title = browser.review(revision, index)?;
+                self.set_reference(&title, w, cx);
+                self.status = format!("Review {title} before adding");
+            }
             Action::Toggle(i) => browser.toggle(i)?,
             Action::All => browser.select_all()?,
-            Action::Clear => browser.selected.clear(),
+            Action::Clear => {
+                browser.selected.clear();
+                browser.suggestions.clear();
+                browser.from_caption = false;
+                browser.revision += 1;
+            }
             Action::Page(delta) => browser.turn(delta),
             Action::Add { present } => {
                 ensure!(!present || !self.locked, "Unlock output first");
@@ -651,6 +776,27 @@ impl Desk {
                     .position(|p| edition::title(p) == "Parallel")
                     .unwrap();
                 self.scripture.browser.catalog = Catalog::open(&folder, Some(&primary)).unwrap();
+                let position = self.screen.position.clone();
+                let shows = self.project().shows.len();
+                self.check_caption_lookup(w, cx);
+                let b = &self.scripture.browser;
+                assert!(b.from_caption && b.selected.is_empty());
+                assert_eq!(b.suggestions.len(), 1);
+                assert!(value(self.scripture.query.as_ref().unwrap(), cx).is_empty());
+                let review = Action::Review {
+                    generation: self.scripture.generation,
+                    revision: b.revision,
+                    index: 0,
+                };
+                self.scripture_command(review.clone(), w, cx).unwrap();
+                assert_eq!(self.scripture.browser.selected.len(), 3);
+                assert_eq!(
+                    value(self.scripture.query.as_ref().unwrap(), cx),
+                    "Field 2:1-3"
+                );
+                assert!(self.scripture_command(review, w, cx).is_err());
+                assert_eq!(self.project().shows.len(), shows);
+                assert_eq!(self.screen.position, position);
                 self.handle(command(Book(0)), w, cx);
                 self.handle(command(Chapter(0)), w, cx);
                 self.handle(command(Toggle(0)), w, cx);

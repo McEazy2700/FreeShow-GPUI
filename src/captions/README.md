@@ -17,6 +17,11 @@ to the panel while the feed is active.
   timeout** to **Hold until stopped** before sending to keep the next
   message on screen. A held message can follow you to another slide with a
   caption item.
+* Choose **Find scripture** to review references from this draft using
+  [an installed Bible](../scripture/README.md#review-spoken-references).
+  Stop speech input first. You can also copy a subtitle cue to the draft.
+  The lookup stays private and leaves live captions and slides untouched.
+  Editing the draft cancels pending suggestions.
 * For video, choose a local UTF-8 `.srt` or `.vtt` file with **Choose file…**.
   Review the cues with Previous and Next. **Copy to draft** lets you edit and
   send a cue manually. To synchronize the file, take a video and choose
