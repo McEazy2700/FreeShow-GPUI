@@ -26,7 +26,7 @@ pub(crate) enum Action {
     Review,
     Apply(bool),
     Page(usize),
-    Insert(&'static str),
+    Insert(String),
     Replace,
     Transpose(i8),
     Zoom(i8),
@@ -260,12 +260,15 @@ impl Desk {
                 draft.switch_box(0, w, cx)?;
                 let raw = value(&draft.body, cx);
                 let title = value(&draft.title, cx);
+                let groups = self.groups.rules.localized();
                 let source = draft.source.clone();
                 draft.busy = true;
                 draft.page = 0;
-                let job = cx
-                    .background_executor()
-                    .spawn(async move { merge::review(source.as_deref(), &title, &raw) });
+                let job = cx.background_executor().spawn(async move {
+                    let mut review = merge::review(source.as_deref(), &title, &raw)?;
+                    groups.bind_new(&mut review.show, source.as_deref())?;
+                    Ok::<_, anyhow::Error>(review)
+                });
                 cx.spawn_in(w, async move |this, cx| {
                     let result = job.await;
                     let _ = this.update_in(cx, |d, _, cx| {

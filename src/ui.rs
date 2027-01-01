@@ -389,20 +389,21 @@ impl Desk {
                                                 .is_some_and(|live| live.index == cue.index)))
                             });
                             let marked = d.marks.contains(n);
+                            let (label, accent) = d.group_caption(n);
                             let caption = row()
                                 .w(px(tw))
                                 .h(px(24.))
                                 .bg(if d.prefs.full_colors {
-                                    rgb(cue.accent)
+                                    rgb(accent)
                                 } else {
                                     crate::theme::chrome(0x161620)
                                 })
                                 .border_b_2()
-                                .border_color(rgb(cue.accent))
+                                .border_color(rgb(accent))
                                 .text_color(rgb(if d.prefs.full_colors {
-                                    badges::contrast(cue.accent)
+                                    badges::contrast(accent)
                                 } else {
-                                    cue.accent
+                                    accent
                                 }))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::BOLD)
@@ -410,27 +411,23 @@ impl Desk {
                                 .when(cue.child, |r| {
                                     r.child(div().w(px(3.)).h(px(14.)).mr_1().bg(rgb(
                                         if d.prefs.full_colors {
-                                            badges::contrast(cue.accent)
+                                            badges::contrast(accent)
                                         } else {
-                                            cue.accent
+                                            accent
                                         },
                                     )))
                                 })
                                 .child(
                                     div()
                                         .text_color(if d.prefs.full_colors {
-                                            rgb(badges::contrast(cue.accent))
+                                            rgb(badges::contrast(accent))
                                         } else {
                                             theme::chrome(MUTED)
                                         })
                                         .child((n + 1).to_string()),
                                 )
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .text_center()
-                                        .truncate()
-                                        .child(cue.group.clone()),
+                                    div().flex_1().text_center().truncate().child(label.clone()),
                                 );
                             let caption = d.caption_flags(caption, n, tw, cx);
                             line = line.child(
@@ -452,7 +449,7 @@ impl Desk {
                                     .when(mode.tiled(), |v| {
                                         v.child(slide(Some(cue), tw, false, false, &d.fonts)).child(
                                             if mode == Mode::Simple {
-                                                div().h(px(2.)).w_full().bg(rgb(cue.accent))
+                                                div().h(px(2.)).w_full().bg(rgb(accent))
                                             } else {
                                                 caption
                                             },
@@ -468,9 +465,9 @@ impl Desk {
                                                     div()
                                                         .w(px(92.))
                                                         .flex_none()
-                                                        .text_color(rgb(cue.accent))
+                                                        .text_color(rgb(accent))
                                                         .truncate()
-                                                        .child(format!("{}  {}", n + 1, cue.group)),
+                                                        .child(format!("{}  {}", n + 1, label)),
                                                 )
                                                 .when(mode == Mode::List, |r| {
                                                     r.child(slide(
@@ -971,7 +968,14 @@ impl Desk {
         let mut content = col().id("tools").overflow_y_scroll().flex_1().p_2();
         match self.tool {
             "Groups" => {
-                let mut global = col().flex_1().gap_1().text_center().child(title("Global"));
+                let mut global = col()
+                    .id("global-slide-groups")
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .h_full()
+                    .gap_1()
+                    .text_center()
+                    .child(title("Global"));
                 let current = col()
                     .flex_1()
                     .h_full()
@@ -985,15 +989,15 @@ impl Desk {
                                 range
                                     .map(|i| {
                                         let n = d.show().groups[i];
-                                        let c = &d.show().cues[n];
+                                        let (label, color) = d.group_caption(n);
                                         col().w_full().h(px(29.)).child(
-                                            button(cx, "", c.group.clone(), Take(n))
+                                            button(cx, "", label, Take(n))
                                                 .w_full()
                                                 .bg(crate::theme::chrome(DARK))
                                                 .h(px(25.))
-                                                .text_color(rgb(c.accent))
+                                                .text_color(rgb(color))
                                                 .border_b_1()
-                                                .border_color(rgb(c.accent)),
+                                                .border_color(rgb(color)),
                                         )
                                     })
                                     .collect::<Vec<_>>()
@@ -1001,9 +1005,10 @@ impl Desk {
                         )
                         .flex_1(),
                     );
-                for (g, c) in GROUPS {
+                for g in &self.groups.rules.groups {
+                    let c = g.rgb();
                     global = global.child(
-                        button(cx, "", g, Group(g.into()))
+                        button(cx, "", g.label(), Group(g.id.clone()))
                             .bg(crate::theme::chrome(DARK))
                             .h(px(25.))
                             .text_color(rgb(c))
@@ -1077,6 +1082,7 @@ impl Desk {
             "Scenes" => self.scenes_panel(main, width, cx),
             "Replace" => self.replace_panel(main, cx),
             "Quick" => self.quick_panel(main, width, cx),
+            "Groups" => self.groups_panel(main, cx),
             "Organize" => self.organization_panel(main, cx),
             "Library" => self.catalog_panel(main, cx),
             "Edit" => self.edit_panel(main, width, cx),

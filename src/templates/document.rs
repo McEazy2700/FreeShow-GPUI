@@ -121,6 +121,9 @@ impl Template {
     pub fn audience(&self) -> Result<crate::styles::StyleTemplate> {
         crate::styles::StyleTemplate::read(&self.raw["template"])
     }
+    pub(super) fn group_id(&self) -> &str {
+        string(&self.raw["template"]["id"])
+    }
     pub fn name(&self) -> &str {
         string(&self.raw["template"]["name"])
     }

@@ -148,8 +148,10 @@ impl Desk {
             .overflow_x_scroll()
             .gap_1()
             .flex_none()
-            .children(crate::show::GROUPS.iter().map(|(label, color)| {
-                press("add", label, Action::Insert(label)).text_color(gpui::rgb(*color))
+            .children(self.groups.rules.groups.iter().map(|g| {
+                let label = g.label();
+                button(cx, "add", label.clone(), Cmd::Quick(Action::Insert(label)))
+                    .text_color(gpui::rgb(g.rgb()))
             }));
         let tools = row()
             .id("quick-tools")

@@ -27,6 +27,7 @@ mod filters;
 mod focus_mode;
 mod formats;
 mod formatting;
+mod groups;
 mod handout;
 mod history;
 mod icecast;
@@ -423,6 +424,7 @@ enum Cmd {
     Overlay(usize),
     Scene(scenes::Action),
     Quick(quickedit::Action),
+    GroupSettings(groups::Action),
     Organize(organization::Action),
     Pool(catalog::drawer::Action),
     Catalog(catalog::Action),
@@ -617,6 +619,9 @@ impl Editor {
             let group = value(&self.group, cx);
             let g = &mut s.data["slides"][&parent];
             if group != c.group {
+                if let Some(slide) = g.as_object_mut() {
+                    slide.remove("globalGroup");
+                }
                 g["group"] = json!(group);
                 g["color"] = json!(format!("#{:06x}", crate::show::group_color(&group)));
             }
@@ -804,6 +809,7 @@ struct Desk {
     finder: search::Finder,
     scenes: Option<scenes::State>,
     quick: Option<quickedit::Draft>,
+    groups: groups::State,
     organization: organization::State,
     pool: catalog::drawer::Drawer,
     catalog: catalog::Catalog,
@@ -927,6 +933,7 @@ impl Desk {
             code: field("", "QR text or link", 1, w, cx),
             scenes: None,
             quick: None,
+            groups: groups::State::load(),
             organization: Default::default(),
             pool: Default::default(),
             catalog: Default::default(),
@@ -1600,6 +1607,7 @@ impl Desk {
                     .get(index)
                     .ok_or_else(|| anyhow::anyhow!("Language unavailable"))?;
                 locale::select(&lang.0, w, cx)?;
+                self.groups.invalidate();
             }
             Profile(action) => self.profile_action(action, w, cx)?,
             Usage(action) => self.usage_action(action, w, cx)?,
@@ -1629,6 +1637,9 @@ impl Desk {
                 }
                 if p == "Scenes" {
                     self.open_scenes(w, cx);
+                }
+                if p == "Groups" {
+                    self.open_groups(w, cx);
                 }
                 if p == "Organize" {
                     self.open_organization(w, cx);
@@ -1897,6 +1908,7 @@ impl Desk {
             Overlay(i) => self.toggle_overlay(i)?,
             Scene(action) => self.scene_action(action, w, cx)?,
             Quick(action) => self.quick_action(action, w, cx)?,
+            GroupSettings(action) => self.group_action(action, w, cx)?,
             Organize(action) => self.organize(action, w, cx)?,
             Pool(a) => self.pool_action(a, w, cx)?,
             Catalog(action) => self.catalog_action(action, w, cx)?,
@@ -2362,12 +2374,16 @@ impl Desk {
                     }
                     Add => {
                         selected = s.cues.len();
-                        s.append("Verse", "");
+                        if self.groups.rules.groups.iter().any(|g| g.id == "verse") {
+                            self.append_group(&mut s, "verse", w, cx)?;
+                        } else {
+                            s.append("Verse", "");
+                        }
                         self.page = "Edit";
                     }
                     Group(g) => {
                         selected = s.cues.len();
-                        s.append(&g, "");
+                        self.append_group(&mut s, &g, w, cx)?;
                         self.page = "Edit";
                     }
                     Repeat(n) => {

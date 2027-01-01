@@ -134,6 +134,18 @@ impl Desk {
         self.shortcuts.nav.cancel();
         false
     }
+    pub(crate) fn operator_uses_letter(&self, ch: char) -> bool {
+        Keystroke::parse(&ch.to_string())
+            .is_ok_and(|k| self.shortcuts.map.lookup(&k, true, false).is_some())
+    }
+    pub(super) fn group_letter(&self, k: &Keystroke, w: &Window) -> Option<usize> {
+        if !self.accepts_navigation(w) {
+            return None;
+        }
+        let mut plain = k.clone();
+        plain.modifiers.shift = false;
+        self.group_target(slides::typed(&plain)?, k.modifiers.shift)
+    }
     pub(super) fn auto_letter(&mut self, k: &Keystroke, w: &Window) -> Option<usize> {
         if !self.prefs.auto_letter_shortcut || !self.accepts_navigation(w) {
             return None;

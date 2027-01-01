@@ -574,6 +574,9 @@ impl Show {
         let g = &mut self.data["slides"][&parent];
         ensure!(g["locked"] != true, "This group is locked");
         if group != c.group {
+            if let Some(slide) = g.as_object_mut() {
+                slide.remove("globalGroup");
+            }
             g["group"] = json!(group);
             g["color"] = json!(format!("#{:06x}", group_color(group)));
         }

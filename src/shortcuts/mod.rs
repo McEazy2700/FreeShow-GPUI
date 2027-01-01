@@ -234,6 +234,7 @@ impl Desk {
                     .shortcuts
                     .slides
                     .target(&self.selection.project.shows[self.selection.show], k)
+                    .or_else(|| self.group_letter(k, w))
                     .or_else(|| self.auto_letter(k, w))
             {
                 w.prevent_default();

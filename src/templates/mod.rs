@@ -45,6 +45,26 @@ enum Update {
     Exported(PathBuf),
 }
 impl Library {
+    pub(crate) fn group_styles(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.cards
+            .iter()
+            .map(|card| (card.style.group_id(), card.style.name()))
+    }
+    pub(crate) fn apply_group(&self, id: &str, show: &Show, key: &str) -> Result<Show> {
+        ensure!(
+            self.loaded && !self.busy,
+            "Loading templates. Try adding this group again shortly."
+        );
+        let mut matches = self.cards.iter().filter(|c| c.style.group_id() == id);
+        let card = matches
+            .next()
+            .context("Missing template. Choose another in Manage groups.")?;
+        ensure!(
+            matches.next().is_none(),
+            "Duplicate template IDs. Choose another in Manage groups."
+        );
+        card.style.apply(show, Some(key))
+    }
     pub(crate) fn styles(&self) -> impl Iterator<Item = (usize, &str)> {
         self.cards
             .iter()
