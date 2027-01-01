@@ -12,8 +12,10 @@ mod charts;
 pub(crate) mod export;
 mod format;
 mod package;
+mod placement;
 use format::{DefaultBox, Palette, fill, ph_kind, placeholder};
 use package::{Links, Package, Part};
+use placement::{Placement, Transform};
 
 type Node<'a> = roxmltree::Node<'a, 'a>;
 fn child<'a>(node: Node<'a>, name: &str) -> Option<Node<'a>> {
@@ -59,47 +61,6 @@ impl Rect {
         )
     }
 }
-#[derive(Clone, Copy)]
-struct Transform {
-    x: f64,
-    y: f64,
-    sx: f64,
-    sy: f64,
-}
-impl Transform {
-    fn bounds(self, xf: Node<'_>) -> Option<Rect> {
-        let off = child(xf, "off")?;
-        let ext = child(xf, "ext")?;
-        let r = Rect {
-            x: self.x + self.sx * num(off, "x", 0.),
-            y: self.y + self.sy * num(off, "y", 0.),
-            w: self.sx * num(ext, "cx", 0.),
-            h: self.sy * num(ext, "cy", 0.),
-        };
-        (r.w > 0. && r.h > 0. && r.w < 1e7 && r.h < 1e7 && r.x.abs() < 1e7 && r.y.abs() < 1e7)
-            .then_some(r)
-    }
-    fn group(self, xf: Node<'_>) -> Self {
-        let Some(r) = self.bounds(xf) else {
-            return self;
-        };
-        let (Some(off), Some(ext)) = (child(xf, "chOff"), child(xf, "chExt")) else {
-            return self;
-        };
-        let (w, h) = (num(ext, "cx", 0.), num(ext, "cy", 0.));
-        if w <= 0. || h <= 0. {
-            return self;
-        }
-        let (sx, sy) = (r.w / w, r.h / h);
-        Self {
-            x: r.x - num(off, "x", 0.) * sx,
-            y: r.y - num(off, "y", 0.) * sy,
-            sx,
-            sy,
-        }
-    }
-}
-
 struct Work {
     left: usize,
     warnings: BTreeSet<&'static str>,
@@ -129,7 +90,7 @@ struct Page {
     items: Vec<V>,
 }
 impl Page {
-    fn image(&mut self, path: PathBuf, rect: Rect) {
+    fn image(&mut self, path: PathBuf, rect: Placement) {
         self.items
             .push(json!({"type":"media","src":path,"style":rect.css()}));
     }
@@ -141,8 +102,7 @@ impl Deck<'_> {
         page: &mut Page,
         links: &Links,
         fill: Node<'_>,
-        rect: Rect,
-        xf: Option<Node<'_>>,
+        placement: Placement,
     ) -> Result<()> {
         let target = child(fill, "blip")
             .and_then(|n| rel(n, "embed"))
@@ -150,11 +110,12 @@ impl Deck<'_> {
         let crop = child(fill, "srcRect")
             .map(|n| ["l", "t", "r", "b"].map(|key| num(n, key, 0.)))
             .unwrap_or_default();
-        let flip = ["flipH", "flipV"].map(|key| xf.and_then(|n| n.attribute(key)).is_some_and(on));
         if let Some(path) = target
-            && let Some(p) = self.art.picture(self.package, path, rect, crop, flip)?
+            && let Some(p) =
+                self.art
+                    .picture(self.package, path, placement.rect, crop, placement.flip)?
         {
-            page.image(p, rect);
+            page.image(p, placement);
         } else {
             self.work.warn("linked or unsupported pictures");
         }
@@ -177,7 +138,7 @@ impl Deck<'_> {
                 "grpSp" => {
                     let next = child(shape, "grpSpPr")
                         .and_then(|n| child(n, "xfrm"))
-                        .map_or(tr, |xf| tr.group(xf));
+                        .map_or(tr, |xf| tr.group(xf, &mut self.work));
                     self.shapes(page, links, shape, next, ancestor, depth + 1)?;
                     continue;
                 }
@@ -199,8 +160,12 @@ impl Deck<'_> {
                         continue;
                     }
                     let rect = child(shape, "xfrm")
-                        .and_then(|xf| tr.bounds(xf))
-                        .unwrap_or(self.canvas);
+                        .and_then(|xf| tr.bounds(xf, &mut self.work))
+                        .unwrap_or(Placement::plain(self.canvas));
+                    if rect.turned() || rect.flip != [false; 2] {
+                        self.work.warn("chart or table orientation");
+                    }
+                    let rect = rect.rect;
                     if let Some(table) = desc(shape, "tbl") {
                         let (item, count, merged) =
                             crate::table::powerpoint(table, rect.css(), self.scale, |n| {
@@ -251,10 +216,10 @@ impl Deck<'_> {
             }
             let props = child(shape, "spPr");
             let xf = props.and_then(|n| child(n, "xfrm"));
-            if xf.is_some_and(|x| num(x, "rot", 0.) != 0.) {
-                self.work.warn("rotation");
+            let direct = xf.and_then(|x| tr.bounds(x, &mut self.work));
+            if direct.is_none() && xf.is_some_and(|x| x.attribute("rot").is_some()) {
+                self.work.warn("rotation without placement");
             }
-            let direct = xf.and_then(|x| tr.bounds(x));
             if ancestor && placeholder(shape).is_some() {
                 format::register_defaults(shape, direct, &mut page.defs, &page.colors);
                 continue;
@@ -264,18 +229,23 @@ impl Deck<'_> {
             let rect = direct.or(base.rect).unwrap_or_else(|| {
                 self.work.warn("automatic placeholder positions");
                 let c = self.canvas;
-                Rect {
+                Placement::plain(Rect {
                     x: c.x + 0.05 * c.w,
                     y: c.y + if title { 0.04 * c.h } else { 0.25 * c.h },
                     w: c.w * 0.9,
                     h: if title { 0.17 * c.h } else { 0.68 * c.h },
-                }
+                })
             });
             if let Some(p) = props {
                 if let Some(ink) = child(p, "solidFill").and_then(|n| fill(n, &page.colors)) {
                     let kind = child(p, "prstGeom")
                         .and_then(|n| n.attribute("prst"))
                         .unwrap_or("rect");
+                    if rect.flip != [false; 2]
+                        && !matches!(kind, "rect" | "roundRect" | "ellipse" | "diamond")
+                    {
+                        self.work.warn("mirrored shape geometry");
+                    }
                     if let Some(shape) = crate::shapes::powerpoint(kind, ink, &rect.css()) {
                         page.items.push(shape);
                     } else {
@@ -285,7 +255,7 @@ impl Deck<'_> {
                         ) {
                             self.work.warn("complex shapes");
                         }
-                        page.image(self.art.shape(kind, ink, rect)?, rect);
+                        page.image(self.art.shape(kind, ink, rect.rect)?, rect);
                     }
                 }
                 if child(p, "gradFill").is_some() || child(p, "custGeom").is_some() {
@@ -295,7 +265,7 @@ impl Deck<'_> {
             if let Some(picture) =
                 child(shape, "blipFill").or_else(|| props.and_then(|p| child(p, "blipFill")))
             {
-                self.picture(page, links, picture, rect, xf)?;
+                self.picture(page, links, picture, rect)?;
             }
             if let Some(body) = child(shape, "txBody")
                 && let Some(item) = format::text_box(
@@ -371,7 +341,12 @@ impl Deck<'_> {
             {
                 bg = solid >> 8;
             } else if let Some(picture) = desc(background, "blipFill") {
-                self.picture(&mut page, &part.links, picture, self.canvas, None)?;
+                self.picture(
+                    &mut page,
+                    &part.links,
+                    picture,
+                    Placement::plain(self.canvas),
+                )?;
             } else {
                 self.work.warn("complex backgrounds");
             }
@@ -385,12 +360,7 @@ impl Deck<'_> {
             );
             bg = 0;
         }
-        let tr = Transform {
-            x: self.canvas.x,
-            y: self.canvas.y,
-            sx: self.scale,
-            sy: self.scale,
-        };
+        let tr = Transform::root(self.canvas, self.scale);
         for (i, part) in sources.into_iter().enumerate() {
             let Some(p) = part else {
                 continue;

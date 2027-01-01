@@ -141,7 +141,7 @@ pub(super) fn placeholder(shape: Node<'_>) -> Option<Node<'_>> {
 }
 #[derive(Default, Clone)]
 pub(super) struct DefaultBox {
-    pub rect: Option<Rect>,
+    pub rect: Option<Placement>,
     pub font: Font,
     pub align: Option<&'static str>,
     pub vertical: Option<&'static str>,
@@ -176,7 +176,7 @@ pub(super) fn inherited(shape: Node<'_>, defs: &HashMap<String, DefaultBox>) -> 
 }
 pub(super) fn register_defaults(
     shape: Node<'_>,
-    rect: Option<Rect>,
+    rect: Option<Placement>,
     defs: &mut HashMap<String, DefaultBox>,
     colors: &Palette,
 ) {
@@ -199,13 +199,14 @@ pub(super) fn register_defaults(
 }
 pub(super) fn text_box(
     body: Node<'_>,
-    bounds: Rect,
+    place: Placement,
     base: DefaultBox,
     title: bool,
     scale: f64,
     colors: &Palette,
     work: &mut Work,
 ) -> Result<Option<V>> {
+    let bounds = place.rect;
     let props = child(body, "bodyPr");
     let inset = |key: &str, d: f64| props.map_or(d, |n| num(n, key, d)) * scale;
     let l = inset("lIns", 91440.);
@@ -276,6 +277,18 @@ pub(super) fn text_box(
     }
     if !content {
         return Ok(None);
+    }
+    let rect = place.text(rect, props, work);
+    if rect.turned()
+        && lines
+            .iter()
+            .flat_map(|line| line["text"].as_array().into_iter().flatten())
+            .map(|run| run["value"].as_str().map_or(0, str::len))
+            .sum::<usize>()
+            .saturating_add(lines.len() - 1)
+            > 4096
+    {
+        work.warn("long text may render upright");
     }
     Ok(Some(
         json!({"style":rect.css(),"align":format!("align-items:{vertical};text-align:{};",first.unwrap_or("left")),"lines":lines}),

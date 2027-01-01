@@ -36,6 +36,7 @@ impl Image {
         fit: Fit,
         opacity: f32,
         inner: Option<[f32; 4]>,
+        turn: Option<rotation::Orientation>,
     ) -> Option<String> {
         let inner = inner.unwrap_or([0., 0., 1., 1.]);
         let size = [self.w as f32, self.h as f32];
@@ -75,7 +76,7 @@ impl Image {
         } else {
             format!(r#"<a:srcRect l="{l}" t="{t}" r="{r}" b="{b}"/>"#)
         };
-        let transform = xfrm(bounds);
+        let transform = rotation::drawing(bounds, turn);
         let alpha = if opacity < 1. {
             format!(
                 r#"<a:alphaModFix amt="{}"/>"#,
@@ -88,7 +89,7 @@ impl Image {
             r#"<p:pic>
 <p:nvPicPr><p:cNvPr id="{id}" name="Picture {id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
 <p:blipFill><a:blip r:embed="rId{id}">{alpha}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>
-<p:spPr><a:xfrm>{transform}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln><a:noFill/></a:ln></p:spPr>
+<p:spPr>{transform}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln><a:noFill/></a:ln></p:spPr>
 </p:pic>"#
         ))
     }

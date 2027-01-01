@@ -8,6 +8,7 @@ The status line reports the number of slides exported and flags content that nee
 
 - Each enabled cue in the active layout becomes one widescreen slide. Child slides and repeated sections retain their position in the running order. Each repeated slide can be edited independently in PowerPoint.
 - Text remains editable. Boxes keep their position, dimensions, paragraphs, alignment, padding and supported run formatting, including size, color, face, bold, italic, underline, strikethrough and highlighting. Fonts are referenced by name. If the destination lacks a font, the presentation program may substitute another one.
+- [Static rotations](../README.md) on supported text, shapes and PNG or JPEG pictures become native PowerPoint turns. Export compensates for custom rotation origins and clipped pictures by moving the center. PowerPoint uses that center for further turns.
 - Static column, line, pie and doughnut charts include [editable PowerPoint chart data](../charts/README.md). The generated worksheet carries only labels and numeric data.
 - Rectangular grids become editable PowerPoint tables with weighted columns and rows, cell text, headings, colors and borders.
 - Box, oval, triangle, star, speech bubble, diamond, arrows, hexagon, chevron, pentagon and parallelogram presets use native PowerPoint shapes. Preset gradients, solid fills, opacity and common line styles carry over. Corner radii, gradients, border patterns and custom outlines may look different.

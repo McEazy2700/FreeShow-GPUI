@@ -14,6 +14,7 @@ mod chart;
 mod drawing;
 mod parts;
 mod pictures;
+mod rotation;
 mod table;
 #[cfg(test)]
 mod tests;

@@ -225,6 +225,7 @@ fn shape(
     item: &V,
     include_text: bool,
     opacity: f32,
+    turn: Option<rotation::Orientation>,
     work: &mut Work,
 ) -> Result<Option<String>> {
     let style = string(&item["style"]);
@@ -255,12 +256,13 @@ fn shape(
     }
     let preset = geometry(string(&item["gpuiShape"]), style, layer, work);
     let textbox = u8::from(text && fill.is_none() && stroke.is_none());
-    let transform = xfrm(
+    let transform = rotation::drawing(
         layer
             .crop
             .as_deref()
             .and_then(|c| c.bounds(layer.bounds))
             .unwrap_or(layer.bounds),
+        turn,
     );
     let fill = fill.unwrap_or_else(|| "<a:noFill/>".into());
     let line = if let Some((width, ink)) = stroke {
@@ -284,7 +286,7 @@ fn shape(
     };
     Ok(Some(format!(
         r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Shape {id}"/><p:cNvSpPr txBox="{textbox}"/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm>{transform}</a:xfrm><a:prstGeom prst="{preset}"><a:avLst/></a:prstGeom>{fill}{line}</p:spPr>{body}</p:sp>"#
+<p:spPr>{transform}<a:prstGeom prst="{preset}"><a:avLst/></a:prstGeom>{fill}{line}</p:spPr>{body}</p:sp>"#
     )))
 }
 
@@ -301,8 +303,9 @@ impl Slide {
         fit: Fit,
         opacity: f32,
         inner: Option<[f32; 4]>,
+        turn: Option<rotation::Orientation>,
     ) {
-        if let Some(xml) = pic.picture(self.id, bounds, fit, opacity, inner) {
+        if let Some(xml) = pic.picture(self.id, bounds, fit, opacity, inner, turn) {
             self.links.push_str(&pic.link(self.id));
             self.xml.push_str(&xml);
             self.id += 1;
@@ -334,7 +337,7 @@ impl Deck<'_> {
         if let Some(path) = cue.image.as_deref()
             && let Some(image) = self.image(path, dest).await?
         {
-            page.picture(image, [0., 0., 1920., 1080.], Fit::Cover, 1., None);
+            page.picture(image, [0., 0., 1920., 1080.], Fit::Cover, 1., None, None);
         }
         if cue.motion.is_some() {
             self.work.warn("video omitted");
@@ -389,12 +392,14 @@ impl Deck<'_> {
             };
             let visible_text =
                 layer.editable && layer.image.is_none() && source["type"] != "variable";
+            let turn = rotation::Orientation::read(layer, string(&source["style"]), &mut self.work);
             if let Some(xml) = shape(
                 page.id,
                 layer,
                 source,
                 visible_text,
                 opacity,
+                turn,
                 &mut self.work,
             )? {
                 page.xml.push_str(&xml);
@@ -402,7 +407,7 @@ impl Deck<'_> {
             }
             if let Some(path) = layer.image.as_deref() {
                 if let Some(image) = self.image(path, dest).await? {
-                    page.picture(image, viewport, layer.fit, opacity, inner);
+                    page.picture(image, viewport, layer.fit, opacity, inner, turn);
                 }
             } else if let Some(widget) = layer.widget.as_deref() {
                 match widget {
@@ -433,7 +438,7 @@ impl Deck<'_> {
                         bg,
                     } => {
                         let pic = self.qr(*size, spans, *fg, *bg).await?;
-                        page.picture(pic, layer.bounds, Fit::Contain, opacity, None);
+                        page.picture(pic, layer.bounds, Fit::Contain, opacity, None, None);
                     }
                     _ => self.work.warn("live or custom widgets omitted"),
                 }
