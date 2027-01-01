@@ -3,6 +3,8 @@
 pub(crate) mod clock;
 #[cfg(test)]
 mod tests;
+mod tour;
+pub(crate) use tour::Track;
 mod view;
 use crate::{Cmd, Desk, catalog, home, locale};
 use anyhow::{Context as _, Result};
@@ -33,6 +35,7 @@ enum Control {
     Language,
     Clock,
     Location,
+    Guide,
     Restore,
 }
 #[derive(Debug, Clone, Copy)]
@@ -113,13 +116,18 @@ impl Form {
             "escape" => self.focus = Start,
             "tab" => {
                 self.location = false;
-                let order = [Start, Language, Clock, Location, Restore];
+                let order: &[Control] = if self.first {
+                    &[Start, Language, Clock, Location, Guide, Restore]
+                } else {
+                    &[Start, Language, Clock, Location, Restore]
+                };
                 let i = order
                     .iter()
                     .position(|c| *c == self.focus)
                     .unwrap_or_default();
-                self.focus = order[(i + if shift { 4 } else { 1 }) % order.len()];
+                self.focus = order[(i + if shift { order.len() - 1 } else { 1 }) % order.len()];
             }
+            "g" if self.first => return Some(Act::Press(Guide)),
             "enter" | "return" | "space" if self.location => return Some(Act::Profiles),
             "enter" | "return" | "space" => return Some(Act::Press(self.focus)),
             "left" | "up" | "right" | "down" if self.focus == Language => {
@@ -143,14 +151,14 @@ impl Form {
     }
 }
 
-pub(crate) struct Welcome(Option<Form>);
+pub(crate) struct Welcome(Option<Form>, Option<tour::Tour>);
 impl Welcome {
     pub(crate) fn init(first_run: bool) -> Self {
         clock::init();
-        Self(first_run.then(|| Form::new(true)))
+        Self(first_run.then(|| Form::new(true)), None)
     }
     pub(crate) fn active(&self) -> bool {
-        self.0.is_some()
+        self.0.is_some() || self.1.is_some()
     }
 }
 
@@ -225,7 +233,8 @@ impl Desk {
                 f.location = !f.location;
             }
             Act::Cancel | Act::Press(Restore) if !f.first => self.welcome.0 = None,
-            Act::Press(Start | Restore) | Act::Profiles => {
+            Act::Press(Guide) if !f.first => (),
+            Act::Press(Start | Restore | Guide) | Act::Profiles => {
                 if let Err(e) = f.apply(w, cx) {
                     f.error = e.to_string();
                     return;
@@ -233,6 +242,10 @@ impl Desk {
                 self.welcome.0 = None;
                 self.refresh_values(true);
                 match action {
+                    Act::Press(Guide) => {
+                        self.sync(cx);
+                        self.welcome.1 = Some(tour::Tour::default());
+                    }
                     Act::Profiles => self.handle(Cmd::Page("Profiles"), w, cx),
                     Act::Press(Restore) => {
                         // The first-run profile has no library. Initialize its

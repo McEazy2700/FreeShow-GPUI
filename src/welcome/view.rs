@@ -150,6 +150,18 @@ impl Form {
                     .font_weight(FontWeight::BOLD)
                     .child(title.clone()),
             )
+            .when(self.first, |v| {
+                v.child(
+                    key(cx, Act::Press(Guide), self.marked(Guide))
+                        .h(px(34.))
+                        .max_w(px(230.))
+                        .rounded_md()
+                        .px_2()
+                        .mr_2()
+                        .text_size(px(14.))
+                        .child(div().truncate().child(super::tour::title(self.language))),
+                )
+            })
             .child(
                 key(cx, Act::Press(Restore), self.marked(Restore))
                     .px_2()
@@ -333,6 +345,9 @@ impl Desk {
         height: f32,
         cx: &Context<Self>,
     ) -> Div {
+        if self.welcome.1.is_some() {
+            return self.guide_view(root, width, height, cx);
+        }
         let Some(form) = &self.welcome.0 else {
             return root;
         };
