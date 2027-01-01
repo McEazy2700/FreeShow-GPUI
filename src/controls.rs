@@ -4,7 +4,10 @@
 use super::*;
 use freeshow_controls::{self as io, Action as A, Binding, Device, Midi, Signal};
 use serde::{Deserialize, Serialize};
+mod midi;
 mod panel;
+#[cfg(test)]
+mod tests;
 
 const MAX_ROUTES: usize = 256;
 
@@ -63,6 +66,12 @@ impl Settings {
             data.bindings.len() <= MAX_ROUTES && data.output.len() <= MAX_ROUTES,
             "Too many routes"
         );
+        ensure!(
+            data.bindings.iter().all(|b| b
+                .midi_value
+                .is_none_or(|v| v <= 127 && matches!(b.source, io::Source::Midi { .. }))),
+            "Invalid MIDI mapping value"
+        );
         Ok(data)
     }
 }
@@ -80,6 +89,11 @@ enum Button {
     Send(bool),
     Assign(bool),
     Release,
+    ExactValue,
+    ReviewMidi(bool),
+    AllowMidi(u64),
+    RevokeMidi,
+    DisarmMidi,
     Back,
 }
 
@@ -96,6 +110,9 @@ pub(super) struct Panel {
     secret: Field,
     send_to: Field,
     midi_message: Field,
+    _midi_change: Subscription,
+    midi: midi::Access,
+    exact: bool,
     osc_message: Field,
     target: usize,
     learning: Option<A>,
@@ -113,6 +130,18 @@ impl Panel {
                 format!("Control map could not load: {e}"),
             ),
         };
+        let midi_message = field("control 1 7 100", "type channel number value", 1, w, cx);
+        let change = cx.subscribe(
+            &midi_message,
+            |desk, _, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change)
+                    && desk.page == "Controls"
+                {
+                    desk.controls.midi.review = None;
+                    cx.notify();
+                }
+            },
+        );
         Self {
             settings,
             status,
@@ -130,7 +159,10 @@ impl Panel {
                     .placeholder("LAN session key")
             }),
             send_to: field("127.0.0.1:8080", "Destination", 1, w, cx),
-            midi_message: field("control 1 7 100", "type channel number value", 1, w, cx),
+            midi: Default::default(),
+            exact: false,
+            midi_message,
+            _midi_change: change,
             osc_message: field("/freeshow/slide/next", "/address arguments", 1, w, cx),
             target: 0,
             learning: None,
@@ -193,22 +225,13 @@ impl Panel {
                 .send(line),
         }
     }
-    fn on_take(&mut self, s: &Show, index: usize) -> Result<()> {
+    fn on_take(&mut self, s: &Arc<Show>, index: usize) -> Result<()> {
         if self.incoming || (self.output.is_none() && self.sender.is_none()) {
             return Ok(());
         }
-        let cue = &s.cues[index];
-        if let Some(port) = &mut self.output {
-            let options = s.options(cue);
-            if let Some(key) = options["actions"]["sendMidi"].as_str() {
-                let midi = &s.data["midi"][key];
-                let requested = midi["midi"]["output"].as_str().or(midi["output"].as_str());
-                if requested == Some(port.device.name.as_str())
-                    && let Some(msg) = Midi::from_show(midi)
-                {
-                    port.send(msg)?;
-                }
-            }
+        let imported = self.approved_cue(s, index);
+        if let Some(event) = imported {
+            self.send(&Message::Midi(event))?;
         }
         if self.settings.output.is_empty() {
             return Ok(());
@@ -221,7 +244,7 @@ impl Panel {
             .filter(|(slot, m)| {
                 slot == &active
                     && match m {
-                        Message::Midi(_) => self.output.is_some(),
+                        Message::Midi(event) => self.output.is_some() && imported != Some(*event),
                         Message::Osc(_) => self.sender.is_some(),
                     }
             })
@@ -248,6 +271,13 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         self.controls.status.clear();
+        if matches!(
+            button,
+            Button::ReviewMidi(_) | Button::AllowMidi(_) | Button::RevokeMidi | Button::DisarmMidi
+        ) {
+            return self.midi_button(button, cx);
+        }
+        self.controls.midi.review = None;
         let slot = Slot::of(self.show(), self.selection.cue);
         let c = &mut self.controls;
         match button {
@@ -255,6 +285,14 @@ impl Desk {
                 c.learning = None;
                 self.handle(Page("Settings"), w, cx);
                 return Ok(());
+            }
+            Button::ReviewMidi(_)
+            | Button::AllowMidi(_)
+            | Button::RevokeMidi
+            | Button::DisarmMidi => unreachable!(),
+            Button::ExactValue => {
+                c.learning = None;
+                c.exact = !c.exact;
             }
             Button::Scan => {
                 let (inputs, outputs) = io::discover()?;
@@ -270,6 +308,7 @@ impl Desk {
             }
             Button::Connect(false) => {
                 if c.input.take().is_none() {
+                    ensure!(!self.locked, "Output is locked");
                     let device = c
                         .inputs
                         .get(c.selected[0])
@@ -278,7 +317,11 @@ impl Desk {
                 }
             }
             Button::Connect(true) => {
-                if c.output.take().is_none() {
+                c.midi.clear();
+                if let Some(mut output) = c.output.take() {
+                    output.release()?;
+                } else {
+                    ensure!(!self.locked, "Output is locked");
                     let device = c
                         .outputs
                         .get(c.selected[1])
@@ -356,7 +399,8 @@ impl Desk {
             }
             Button::Release => {
                 if let Some(device) = &mut c.output {
-                    device.release();
+                    device.release()?;
+                    c.status = "Tracked notes released".into();
                 }
             }
         }
@@ -392,14 +436,24 @@ impl Desk {
         for signal in self.controls.messages() {
             let c = &mut self.controls;
             if self.page == "Controls" {
-                c.last = signal.source.to_string();
+                c.last = if let Some(event) = signal.midi {
+                    midi::describe(event)
+                } else {
+                    signal.source.to_string()
+                };
                 repaint = true;
             }
             if let Some(action) = c.learning.take() {
+                let midi_value = signal
+                    .midi
+                    .filter(|e| c.exact && e.kind != io::Kind::Program)
+                    .map(|e| e.value);
                 let result = c.persist(|s| {
-                    s.bindings.retain(|b| b.source != signal.source);
+                    s.bindings
+                        .retain(|b| b.source != signal.source || b.midi_value != midi_value);
                     s.bindings.push(Binding {
                         source: signal.source,
+                        midi_value,
                         action,
                     });
                 });

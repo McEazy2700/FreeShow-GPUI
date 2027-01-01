@@ -1,6 +1,6 @@
 use crate::Action;
 use anyhow::{Context, Result, ensure};
-use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use midir::{MidiInput, MidiInputConnection, MidiOutput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -72,7 +72,11 @@ impl Midi {
             value: data.get(1).copied().unwrap_or(0),
         })
     }
-    fn bytes(self) -> Result<Vec<u8>> {
+    pub fn bytes(self) -> Result<Vec<u8>> {
+        let (packet, len) = self.packet()?;
+        Ok(packet[..len].to_vec())
+    }
+    fn packet(self) -> Result<([u8; 3], usize)> {
         ensure!((1..=16).contains(&self.channel), "Channel must be 1–16");
         ensure!(
             self.number <= 127 && self.value <= 127,
@@ -80,10 +84,10 @@ impl Midi {
         );
         let ch = self.channel - 1;
         Ok(match self.kind {
-            Kind::NoteOn => vec![0x90 | ch, self.number, self.value],
-            Kind::NoteOff => vec![0x80 | ch, self.number, self.value],
-            Kind::Control => vec![0xb0 | ch, self.number, self.value],
-            Kind::Program => vec![0xc0 | ch, self.number],
+            Kind::NoteOn => ([0x90 | ch, self.number, self.value], 3),
+            Kind::NoteOff => ([0x80 | ch, self.number, self.value], 3),
+            Kind::Control => ([0xb0 | ch, self.number, self.value], 3),
+            Kind::Program => ([0xc0 | ch, self.number, 0], 2),
         })
     }
     pub fn parse(command: &str) -> Result<Self> {
@@ -109,7 +113,7 @@ impl Midi {
             number,
             value,
         };
-        event.bytes()?;
+        event.packet()?;
         Ok(event)
     }
     pub fn from_show(data: &Value) -> Option<Self> {
@@ -134,7 +138,7 @@ impl Midi {
                 num(field)?
             },
         };
-        event.bytes().ok()?;
+        event.packet().ok()?;
         Some(event)
     }
     pub fn preset(self) -> Option<Action> {
@@ -161,7 +165,7 @@ impl Midi {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -229,8 +233,9 @@ impl Input {
         self.events.try_recv().ok()
     }
 }
+type WritePacket = Box<dyn FnMut(&[u8]) -> Result<()> + Send>;
 pub struct Output {
-    connection: MidiOutputConnection,
+    write: WritePacket,
     pub device: Device,
     held: BTreeSet<(u8, u8)>,
 }
@@ -244,17 +249,29 @@ impl Output {
                 p.id() == device.id && output.port_name(p).ok().as_ref() == Some(&device.name)
             })
             .context("MIDI output disconnected. Scan again.")?;
-        let connection = output
+        let mut connection = output
             .connect(&port, "FreeShow")
             .map_err(|e| anyhow::anyhow!("Cannot open MIDI output: {e}"))?;
-        Ok(Self {
-            connection,
-            device: device.clone(),
+        Ok(Self::with_writer(device.clone(), move |packet| {
+            connection.send(packet)?;
+            Ok(())
+        }))
+    }
+    /// Route through the same validation, encoding and held-note logic with
+    /// an in-process packet writer. The writer receives one message per call.
+    pub fn with_writer(
+        device: Device,
+        write: impl FnMut(&[u8]) -> Result<()> + Send + 'static,
+    ) -> Self {
+        Self {
+            write: Box::new(write),
+            device,
             held: Default::default(),
-        })
+        }
     }
     pub fn send(&mut self, m: Midi) -> Result<()> {
-        self.connection.send(&m.bytes()?)?;
+        let (packet, len) = m.packet()?;
+        (self.write)(&packet[..len])?;
         let key = (m.channel, m.number);
         match (m.kind, m.value) {
             (Kind::NoteOn, 0) | (Kind::NoteOff, _) => {
@@ -267,15 +284,24 @@ impl Output {
         }
         Ok(())
     }
-    pub fn release(&mut self) {
-        for (channel, note) in std::mem::take(&mut self.held) {
-            let _ = self.connection.send(&[0x80 | (channel - 1), note, 0]);
-        }
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+    pub fn release(&mut self) -> Result<()> {
+        // Never send a global panic on channels owned by other software.
+        // Keep failed releases tracked for a retry on Notes off or close.
+        self.held
+            .retain(|&(channel, note)| (self.write)(&[0x80 | (channel - 1), note, 0]).is_err());
+        ensure!(
+            self.held.is_empty(),
+            "Some notes could not be released. Check the output device."
+        );
+        Ok(())
     }
 }
 impl Drop for Output {
     fn drop(&mut self) {
-        self.release();
+        let _ = self.release();
     }
 }
 

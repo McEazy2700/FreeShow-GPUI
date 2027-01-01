@@ -1,6 +1,8 @@
 //! Native control surfaces. No open devices or network listeners until selected
 //! by the operator. The presentation application owns all action dispatch.
 mod midi;
+mod request;
+pub use request::MidiRequest;
 // Dedicated timecode ports use the same MIDI backend.
 pub use midir;
 mod osc;
@@ -87,6 +89,9 @@ impl std::fmt::Display for Source {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Binding {
     pub source: Source,
+    /// Omitted on older maps and wildcard learning. Zero is a real value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_value: Option<u8>,
     pub action: Action,
 }
 #[derive(Clone, Debug)]
@@ -117,7 +122,9 @@ impl Signal {
     pub fn resolve(&self, bindings: &[Binding], midi_presets: bool) -> Option<Action> {
         bindings
             .iter()
-            .find(|b| b.source == self.source)
+            .filter(|b| b.source == self.source)
+            .filter(|b| b.midi_value.is_none() || b.midi_value == self.midi.map(|m| m.value))
+            .max_by_key(|b| b.midi_value.is_some())
             .map(|b| b.action.clone())
             .or_else(|| {
                 if self.midi.is_none() || midi_presets {
@@ -173,6 +180,7 @@ mod tests {
         let signal = Signal::midi("A", event);
         let bindings = [Binding {
             source: signal.source.clone(),
+            midi_value: None,
             action: Action::Previous,
         }];
         assert_eq!(signal.resolve(&bindings, true), Some(Action::Previous));

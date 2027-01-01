@@ -141,7 +141,14 @@ impl Desk {
                         d.child(btn("Cycle", Button::NextDevice(out)))
                     })
                     .when(out && active.is_some(), |d| {
-                        d.child(btn("Notes off", Button::Release))
+                        d.child(button(
+                            cx,
+                            format!(
+                                "Notes off ({})",
+                                c.output.as_ref().map_or(0, io::Output::held)
+                            ),
+                            Button::Release,
+                        ))
                     })
                     .child(btn(
                         if active.is_some() {
@@ -153,6 +160,7 @@ impl Desk {
                     )),
             );
         }
+        body = body.child(self.midi_output_controls(cx));
         body=body.child(heading("OSC over UDP"))
   .child(hint("Use loopback or a trusted private network. LAN input requires a key of 12 or more characters. OSC sends keys in plain text."))
   .child(line().child(div().w(px(56.)).child("Input"))
@@ -162,7 +170,8 @@ impl Desk {
   .child(line().child(div().w(px(56.)).child("Output"))
   .map(|d|if let Some(port)=&c.sender{d.child(fill(port.address.to_string()))}else{d.child(input(&c.send_to))})
   .child(btn(if c.sender.is_some(){"Disable"}else{"Enable"},Button::ToggleOsc(true))))
-  .child(heading("Input mappings"))
+  .child(line().child(heading("Input mappings"))
+      .child(btn(if c.exact{"MIDI • Exact value"}else{"MIDI • Any value"},Button::ExactValue)))
   .child(hint("Choose an action and click Learn, then press a MIDI key or send an OSC message."))
   .child(line().child(btn("‹",Button::Target(-1))).child(fill(TARGETS[c.target].0)).child(btn("›",Button::Target(1)))
   .child(btn(if c.learning.is_some(){"Cancel learning"}else{"Learn"},Button::Learn)))
@@ -172,31 +181,24 @@ impl Desk {
             body = body.child(
                 line()
                     .child(fill(format!(
-                        "{} → {}",
+                        "{}{} → {}",
                         binding.source,
+                        binding
+                            .midi_value
+                            .map_or(String::new(), |n| format!(" • value {n}")),
                         target_name(&binding.action)
                     )))
                     .child(btn("Remove", Button::Remove(index))),
             );
         }
         body=body.child(heading("Send on slide")).child(hint(selected))
-   .child(hint("MIDI takes type, channel, number and value. OSC takes an address followed by arguments."))
-   .child(hint("Test sends immediately. Save assigns the message to this slide for manual playback."));
-        for (osc, field) in [(false, &c.midi_message), (true, &c.osc_message)] {
-            body = body.child(
-                line()
-                    .child(div().w(px(45.)).child(if osc { "OSC" } else { "MIDI" }))
-                    .child(input(field))
-                    .child(btn("Test", Button::Send(osc)))
-                    .child(btn("Save", Button::Assign(osc))),
-            );
-        }
+            .child(hint("OSC takes an address followed by arguments. Test sends immediately. Save assigns the message to this slide."))
+            .child(line().child(div().w(px(45.)).child("OSC")).child(input(&c.osc_message))
+                .child(btn("Test",Button::Send(true))).child(btn("Save",Button::Assign(true))));
         for (index, (slot, msg)) in c.settings.output.iter().enumerate() {
             let desc = match msg {
                 Message::Osc(s) => s.clone(),
-                Message::Midi(m) => {
-                    format!("{} {} • Ch {} • {}", m.kind, m.number, m.channel, m.value)
-                }
+                Message::Midi(m) => midi::describe(*m),
             };
             body = body.child(
                 line()
@@ -210,5 +212,101 @@ impl Desk {
             );
         }
         main.child(body)
+    }
+}
+impl Desk {
+    fn midi_output_controls(&self, cx: &Context<Self>) -> Div {
+        let c = &self.controls;
+        let selected = format!("{} / Slide {}", self.show().name(), self.selection.cue + 1);
+        let mut section=col().gap_2().flex_none().w_full()
+            .child(line().child(heading("MIDI output")).child(fill(selected)))
+            .child(hint("noteon, noteoff or control • channel 1–16 • number and value 0–127. For program, omit the value."))
+            .child(line().child(input(&c.midi_message))
+                .child(button(cx,"Test now",Button::Send(false)))
+                .child(button(cx,"Save to slide",Button::Assign(false))))
+            .child(hint("Test sends immediately. Saved messages run on this slide whenever an output is connected."));
+        if let Ok(event) = Midi::parse(&value(&c.midi_message, cx)) {
+            section = section.child(hint(midi::describe(event)));
+        }
+        if c.output.is_none() {
+            return section;
+        }
+        if !c.midi.armed.is_empty() {
+            section = section.child(
+                line()
+                    .child(format!("{} imported MIDI cues armed", c.midi.armed.len()))
+                    .child(button(cx, "Disarm all", Button::DisarmMidi)),
+            );
+        }
+        if self.locked {
+            return section.child(hint("Unlock to review external MIDI messages."));
+        }
+        if let Some(r) = &c.midi.review {
+            let cue = r.cue.is_some();
+            let warning = if r.allowed {
+                "One matching local API request allowed for 30 seconds. Leave this page to revoke."
+            } else if cue {
+                "Arming this imported MIDI cue lets each take of this slide control external equipment. Lock or disconnect to disarm."
+            } else {
+                "Allow any authenticated local API client to send this exact message once within 30 seconds? External equipment may react immediately."
+            };
+            let mut detail = col()
+                .w_full()
+                .flex_none()
+                .p_2()
+                .gap_1()
+                .rounded_md()
+                .bg(rgb(0x48332c))
+                .child(warning)
+                .child(format!("Output • {}", r.port.name))
+                .child(midi::describe(r.event));
+            if r.event.kind == io::Kind::NoteOn && r.event.value > 0 {
+                detail = detail.child(hint(
+                    "This note stays on until released. Use Notes off to release tracked notes.",
+                ));
+            }
+            return section.child(
+                detail.child(
+                    line()
+                        .child(button(
+                            cx,
+                            if r.allowed { "Revoke" } else { "Cancel" },
+                            Button::RevokeMidi,
+                        ))
+                        .when(!r.allowed, |d| {
+                            d.child(
+                                button(
+                                    cx,
+                                    if cue {
+                                        "Arm imported cue"
+                                    } else {
+                                        "Allow API send once"
+                                    },
+                                    Button::AllowMidi(r.serial),
+                                )
+                                .bg(rgb(0x9c2542)),
+                            )
+                        }),
+                ),
+            );
+        }
+        if let Some(event) = c.imported(self.show(), self.selection.cue) {
+            let show = &self.project().shows[self.selection.show];
+            section = section.child(
+                line()
+                    .child(fill(format!("Imported • {}", midi::describe(event))))
+                    .when(c.approved_cue(show, self.selection.cue).is_none(), |d| {
+                        d.child(button(cx, "Review cue…", Button::ReviewMidi(true)))
+                    }),
+            );
+        }
+        if self.api_running() {
+            section = section.child(
+                line()
+                    .child(button(cx, "Review API send…", Button::ReviewMidi(false)))
+                    .child(fill("Use the message above once, without saving it.")),
+            );
+        }
+        section
     }
 }
