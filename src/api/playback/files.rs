@@ -22,7 +22,7 @@ pub(crate) struct Stamp {
     identity: (u64, u64),
 }
 impl Stamp {
-    fn read(path: &Path) -> Result<Self> {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
         let m = interchange::inspect(path, false)?;
         Ok(Self {
             bytes: m.len(),
@@ -33,6 +33,12 @@ impl Stamp {
                 (m.dev(), m.ino())
             },
         })
+    }
+    pub(crate) fn len(&self) -> u64 {
+        self.bytes
+    }
+    pub(crate) fn video(&self, path: &Path) -> Result<()> {
+        self.verify(path, Kind::Video)
     }
     pub(in crate::audio) fn verify_track(&self, path: &Path) -> Result<()> {
         self.verify(path, Kind::Audio)
@@ -87,30 +93,39 @@ pub(super) fn review(path: &Path, kind: Kind) -> Result<(Stamp, Option<Arc<Rende
     if kind != Kind::Image {
         return Ok((stamp, None));
     }
-    ensure!(stamp.bytes <= 48 * 1024 * 1024, "Image exceeds 48 MiB");
-    let mut reader = ImageReader::open(path)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(16384);
-    limits.max_image_height = Some(16384);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder()?;
-    let (w, h) = decoder.dimensions();
-    ensure!(
-        w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 24_000_000,
-        "Image too large"
-    );
-    let orientation = decoder.orientation()?;
-    let mut decoded = DynamicImage::from_decoder(decoder)?;
-    decoded.apply_orientation(orientation);
-    let mut rgba = if decoded.width() > 1920 || decoded.height() > 1080 {
-        decoded.thumbnail(1920, 1080).into_rgba8()
-    } else {
-        decoded.into_rgba8()
-    };
+    let mut rgba = stamp.image(path, 1920, 1080)?;
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2)
     }
-    stamp.verify(path, kind)?;
     Ok((stamp, Some(Arc::new(RenderImage::new([Frame::new(rgba)])))))
+}
+
+impl Stamp {
+    /// The controller and playback reviews share decoder limits and EXIF
+    /// orientation. Keep straight RGBA until the GPUI display boundary.
+    pub(crate) fn image(&self, path: &Path, width: u32, height: u32) -> Result<image::RgbaImage> {
+        ensure!(self.bytes <= 48 * 1024 * 1024, "Image exceeds 48 MiB");
+        let mut reader = ImageReader::open(path)?;
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(16384);
+        limits.max_image_height = Some(16384);
+        limits.max_alloc = Some(128 * 1024 * 1024);
+        reader.limits(limits);
+        let mut decoder = reader.into_decoder()?;
+        let (w, h) = decoder.dimensions();
+        ensure!(
+            w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 24_000_000,
+            "Image too large"
+        );
+        let orientation = decoder.orientation()?;
+        let mut decoded = DynamicImage::from_decoder(decoder)?;
+        decoded.apply_orientation(orientation);
+        let rgba = if decoded.width() > width || decoded.height() > height {
+            decoded.thumbnail(width, height).into_rgba8()
+        } else {
+            decoded.into_rgba8()
+        };
+        self.verify(path, Kind::Image)?;
+        Ok(rgba)
+    }
 }
