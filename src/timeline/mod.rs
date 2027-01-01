@@ -61,6 +61,7 @@ pub(super) struct Sequencer {
     origin: Option<(Instant, u64)>,
     recording: bool,
     recorded: usize,
+    recorded_row: Option<String>,
     plan: Option<Plan>,
     pub(super) dispatching: bool,
     task: bool,
@@ -93,6 +94,7 @@ impl Sequencer {
             origin: None,
             recording: false,
             recorded: 0,
+            recorded_row: None,
             plan: None,
             dispatching: false,
             task: false,
@@ -177,7 +179,11 @@ impl Desk {
         } else {
             self.timeline.elapsed()
         };
-        let row = sequence::slide(self.show(), n, time);
+        let mut row = sequence::slide(self.show(), n, time);
+        if let Some(line) = self.timeline_reveal_step(n) {
+            edit::set_line(&mut row, line);
+        }
+        let recorded_row = row["id"].as_str().map(str::to_owned);
         if let Err(e) = self.update_timeline(self.timeline.recorded == 0, |list| {
             list.push(row);
             Ok(())
@@ -187,6 +193,42 @@ impl Desk {
             self.status = e.to_string();
         } else {
             self.timeline.recorded += 1;
+            self.timeline.recorded_row = recorded_row;
+        }
+    }
+    fn timeline_reveal_step(&self, n: usize) -> Option<usize> {
+        let (show, cue) = self.screen.position.as_ref()?;
+        if show != &self.show().key || *cue != n {
+            return None;
+        }
+        self.screen.reveal.as_ref().map(|r| r.progress().0)
+    }
+    pub(super) fn timeline_capture_reveal(&mut self, previous_take: bool, cx: &mut Context<Self>) {
+        if self.timeline.dispatching || self.timeline.scope != Scope::Show {
+            return;
+        }
+        if !previous_take {
+            // A manual reveal also interrupts ordinary timeline playback.
+            self.timeline_capture(self.selection.cue, cx);
+            return;
+        }
+        if !self.timeline.recording {
+            return;
+        }
+        // Backing up into the preceding slide takes its final reveal. The
+        // take has just been recorded. Amend that row, even when an older
+        // event already occupies the exact same millisecond.
+        let Some(id) = self.timeline.recorded_row.take() else {
+            return;
+        };
+        let Some(line) = self.timeline_reveal_step(self.selection.cue) else {
+            return;
+        };
+        if let Err(e) = self.update_timeline(false, |rows| edit::set_recorded_line(rows, &id, line))
+        {
+            self.timeline.recording = false;
+            self.timeline.origin = None;
+            self.status = e.to_string();
         }
     }
     pub(super) fn cancel_timeline(&mut self, cx: &mut Context<Self>) {
@@ -195,6 +237,7 @@ impl Desk {
         t.plan = None;
         t.pos = 0;
         t.recording = false;
+        t.recorded_row = None;
         t.timecode.close();
         self.stop_timeline_media(cx);
     }
@@ -654,6 +697,21 @@ impl Desk {
                             .is_some_and(|c| !c.disabled),
                         "Slide unavailable"
                     );
+                    // Reveal a new line on the same live slide without
+                    // restarting its transition, media, timers or macros.
+                    if self.timeline.origin.is_some()
+                        && self.selection.show == *s
+                        && self.selection.cue == *n
+                        && !self.screen.hide_text
+                        && !self.screen.hide_bg
+                        && let Some(current) = self.timeline_reveal_step(*n)
+                        && *line != current
+                    {
+                        let target = (*line).min(i32::MAX as usize) as i32;
+                        self.screen
+                            .step_reveal(target - current.min(i32::MAX as usize) as i32);
+                        return Ok(());
+                    }
                     self.selection.show = *s;
                     self.take(*n, cx);
                     if *line > 0 {
