@@ -2,6 +2,8 @@
 //! while running counters, selected output and the current edit are per session.
 #[path = "../api/timers.rs"]
 mod api_timers;
+mod timer_history;
+pub(crate) use api_timers::TimerEdit;
 mod ical;
 #[path = "../indicators/planner.rs"]
 mod indicator_bridge;
@@ -24,6 +26,7 @@ pub enum Action {
     NewTimer,
     EditTimer(String),
     SaveTimer,
+    TimerHistory(bool),
     ChangeTarget,
     ChooseEvent(String),
     Hours,
@@ -110,11 +113,14 @@ impl TimerForm {
             Target::Event(id) => ensure!(!id.is_empty(), "Select a calendar event"),
         }
         let warn = value(&self.warn, cx);
-        t.warn = if warn.trim().is_empty() {
-            None
+        if warn.trim().is_empty() {
+            if t.warn.is_some() {
+                t.set_warning(false);
+            }
         } else {
-            Some(seconds(&warn)?)
-        };
+            t.warn = Some(seconds(&warn)?);
+            t.inactive_warn = None;
+        }
         Ok(t)
     }
 }
@@ -216,6 +222,7 @@ pub struct Planner {
     schedule: Scheduler,
     day: NaiveDate,
     timer_form: TimerForm,
+    timer_history: timer_history::History,
     event_form: Option<EventForm>,
     confirmation: Option<String>,
     load_error: Option<String>,
@@ -236,6 +243,7 @@ impl Planner {
         };
         let wall = now();
         Self {
+            timer_history: Default::default(),
             timer_form: TimerForm::new(
                 library
                     .timers
@@ -268,6 +276,15 @@ impl Planner {
         let mut l = self.library.clone();
         change(&mut l);
         l.save(&path())?;
+        if self
+            .library
+            .events
+            .iter()
+            .map(|e| &e.id)
+            .ne(l.events.iter().map(|e| &e.id))
+        {
+            self.timer_history.calendar_changed(&l);
+        }
         self.library = l;
         Ok(())
     }
@@ -482,6 +499,9 @@ impl Planner {
                     hours: raw["showHours"] != false,
                     overflow: raw["overflow"] == true,
                     warn: (raw["warn"] == true).then(|| raw["warnOffset"].as_i64().unwrap_or(30)),
+                    inactive_warn: None,
+                    warn_color: raw["warnColor"].as_str().and_then(timer_color),
+                    overflow_color: raw["overflowColor"].as_str().and_then(timer_color),
                     flash: raw["warnFlash"] == true,
                     bar: raw["viewType"] == "line",
                 });
@@ -616,6 +636,7 @@ impl Desk {
         ensure!(!self.locked || !affects_output, "Unlock output first");
         let confirming = p.confirmation.take();
         match action {
+            TimerHistory(redo) => return self.timer_history(redo, w, cx),
             Feed(op) => return self.feed_command(op, w, cx),
             ImportCalendar => {
                 self.import_calendar(cx);
@@ -662,6 +683,7 @@ impl Desk {
                         "Choose an existing event"
                     );
                 }
+                let before = p.library.timers.iter().find(|a| a.id == t.id).cloned();
                 p.update(|l| {
                     if let Some(old) = l.timers.iter_mut().find(|a| a.id == t.id) {
                         *old = t.clone();
@@ -669,6 +691,11 @@ impl Desk {
                         l.timers.push(t.clone());
                     }
                 })?;
+                if let Some(before) = before {
+                    p.timer_history.push(before, t.clone());
+                } else {
+                    p.timer_history.forget(&t.id);
+                }
                 p.imported.retain(|a| a.id != t.id);
                 p.running.remove(&t.id);
                 p.timer_form = TimerForm::new(t, w, cx);
@@ -698,6 +725,7 @@ impl Desk {
                     "Change scheduled events that use this timer first"
                 );
                 p.update(|l| l.timers.retain(|t| t.id != key))?;
+                p.timer_history.forget(&key);
                 p.running.remove(&key);
                 p.imported.retain(|t| t.id != key);
                 if p.timer_form.spec.id == key {

@@ -231,6 +231,48 @@ impl crate::Desk {
                 let id = self.screen.named_timer.as_ref().unwrap().id.clone();
                 self.handle(Plan(Toggle(id.clone())), w, cx);
                 assert!(!self.planner.running[&id].running());
+                let elapsed = self.planner.running[&id].elapsed_at(self.planner.tick().elapsed);
+                let request = |start| serde_json::json!({"action":"edit_timer","id":id,"key":"start","value":start});
+                let saved = || {
+                    Library::load(&super::path())
+                        .unwrap()
+                        .timers
+                        .into_iter()
+                        .find(|t| t.id == id)
+                        .unwrap()
+                        .start
+                };
+                assert!(self.api_request(&request("60"), w, cx).is_err());
+                self.api_request(&request("5"), w, cx).unwrap();
+                assert_eq!(saved(), 5);
+                assert_eq!(
+                    self.screen.clock(),
+                    label(5 + elapsed.as_secs() as i64, true)
+                );
+                assert_eq!(super::value(&self.planner.timer_form.start, cx), "00:05");
+                self.handle(Plan(TimerHistory(false)), w, cx);
+                assert_eq!(saved(), 0);
+                self.handle(Plan(TimerHistory(true)), w, cx);
+                assert_eq!(saved(), 5);
+                assert!(!self.planner.running[&id].running());
+                assert_eq!(
+                    self.planner.running[&id].elapsed_at(self.planner.tick().elapsed),
+                    elapsed
+                );
+                self.planner
+                    .timer_form
+                    .name
+                    .update(cx, |f, cx| f.set_value("Local draft", w, cx));
+                assert!(self.api_request(&request("15"), w, cx).is_err());
+                assert!(self.timer_history(false, w, cx).is_err());
+                assert_eq!(
+                    super::value(&self.planner.timer_form.name, cx),
+                    "Local draft"
+                );
+                assert_eq!(saved(), 5);
+                self.handle(Plan(EditTimer(id.clone())), w, cx);
+                self.handle(crate::Cmd::Undo(false), w, cx);
+                assert_eq!(saved(), 0);
                 self.handle(Plan(Reset(id.clone())), w, cx);
                 assert_eq!(self.screen.clock(), "00:00");
                 self.handle(Plan(DeleteTimer(id.clone())), w, cx);
@@ -285,4 +327,174 @@ impl crate::Desk {
             _ => unreachable!(),
         }
     }
+}
+
+fn edit_timer(key: &str, value: serde_json::Value) -> anyhow::Result<super::TimerEdit> {
+    super::TimerEdit::parse(
+        &serde_json::json!({"action":"edit_timer","id":"default","key":key,"value":value}),
+    )
+}
+
+#[test]
+fn api_timer_rejects_unsafe_keys_values_and_unknown_local_definitions() {
+    use serde_json::json;
+    for key in [
+        "id",
+        "type",
+        "paused",
+        "actions",
+        "startDynamic",
+        "__proto__",
+        "event.action",
+        "name\n",
+    ] {
+        assert!(edit_timer(key, json!("bad")).is_err(), "{key}");
+    }
+    for value in [
+        json!(null),
+        json!(true),
+        json!(-1),
+        json!(315360001),
+        json!(1.5),
+        json!([]),
+        json!({}),
+        json!("5:00"),
+        json!(""),
+        json!("+12"),
+        json!("3e2"),
+        json!(" NaN "),
+        json!("0".repeat(40)),
+    ] {
+        assert!(edit_timer("start", value.clone()).is_err(), "{value}");
+        assert!(edit_timer("end", value.clone()).is_err(), "{value}");
+        assert!(edit_timer("warnOffset", value.clone()).is_err(), "{value}");
+    }
+    for invalid in [
+        "",
+        "   ",
+        "A\rB",
+        "\u{202e}hidden",
+        "\u{0000}",
+        &"a".repeat(129),
+    ] {
+        assert!(edit_timer("name", json!(invalid)).is_err());
+        assert!(super::TimerEdit::parse(&json!({"id":invalid,"key":"warn","value":true})).is_err());
+    }
+    for key in ["warn", "showHours", "overflow", "warnFlash"] {
+        assert!(edit_timer(key, json!("false")).is_err());
+        assert!(edit_timer(key, json!(1)).is_err());
+    }
+    for css in ["red", "#FFF", "ff0000", "#12345678", "#00ZZ00", "#abcd+1"] {
+        assert!(edit_timer("warnColor", json!(css)).is_err());
+    }
+    assert!(edit_timer("viewType", json!("circle")).is_err());
+    assert!(edit_timer("warnOffset", json!(0)).is_err());
+    assert!(
+        edit_timer("start", json!(0))
+            .unwrap()
+            .propose(&Library::default())
+            .is_err()
+    );
+    let mut lib = Library::default();
+    lib.timers.clear();
+    assert!(
+        edit_timer("name", json!("New name"))
+            .unwrap()
+            .propose(&lib)
+            .is_err()
+    );
+    assert!(lib.timers.is_empty());
+}
+
+#[test]
+fn api_counter_changes_preserve_elapsed_and_paused_time_and_warning_offset() {
+    use serde_json::json;
+    let mut lib = Library::default();
+    let mut run = Run::default();
+    run.play(Duration::ZERO);
+    for (key, value) in [
+        ("name", json!(" Stage ① ")),
+        ("start", json!(" 60 ")),
+        ("end", json!(5)),
+        ("warnOffset", json!(12)),
+        ("warn", json!(true)),
+        ("warnColor", json!("#10aB3F")),
+        ("overflowColor", json!("#2030CC")),
+        ("warnFlash", json!(true)),
+        ("overflow", json!(true)),
+        ("showHours", json!(false)),
+        ("viewType", json!("line")),
+    ] {
+        let (old, next) = edit_timer(key, value).unwrap().propose(&lib).unwrap();
+        assert_eq!(old, lib.timers[0]);
+        lib.timers[0] = next;
+    }
+    let saved = &lib.timers[0];
+    assert_eq!(saved.name, "Stage ①");
+    assert_eq!(saved.warn, Some(12));
+    assert!(saved.flash && !saved.hours && saved.overflow && saved.bar);
+    assert_eq!(saved.display(&run, tick(45), &[]).color, 0x10ab3f);
+    assert_eq!(saved.display(&run, tick(57), &[]).color, 0x2030cc);
+    assert!(run.running());
+    run.pause(Duration::from_millis(5500));
+    let (_, next) = edit_timer("start", json!("1"))
+        .unwrap()
+        .propose(&lib)
+        .unwrap();
+    assert_eq!(next.value(&run, tick(100), &[]), Some((6, -1)));
+    assert_eq!(
+        run.elapsed_at(tick(100).elapsed),
+        Duration::from_millis(5500)
+    );
+    let (_, off) = edit_timer("warn", json!(false))
+        .unwrap()
+        .propose(&lib)
+        .unwrap();
+    assert_eq!(off.warn, None);
+    lib.timers[0] = off;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("planning.json");
+    lib.save(&path).unwrap();
+    let loaded = Library::load(&path).unwrap();
+    let (_, restored) = edit_timer("warn", json!(true))
+        .unwrap()
+        .propose(&loaded)
+        .unwrap();
+    assert_eq!(restored.warn, Some(12));
+    assert_eq!(restored.warn_color, Some(0x10ab3f));
+}
+
+#[test]
+fn api_deadlines_restrict_targets_and_never_modify_event_actions() {
+    use serde_json::json;
+    let mut lib = Library::default();
+    for invalid in ["25:00", "12:61", "09:00:60", "1:2", "12:30:20Z"] {
+        assert!(edit_timer("time", json!(invalid)).is_err());
+    }
+    let edit = edit_timer("time", json!("12:30")).unwrap();
+    assert!(edit.clone().propose(&lib).is_err());
+    lib.timers[0].target = Target::Clock("12:00".into());
+    assert!(
+        edit_timer("start", json!(42))
+            .unwrap()
+            .propose(&lib)
+            .is_err()
+    );
+    let (_, changed) = edit.propose(&lib).unwrap();
+    assert_eq!(changed.target, Target::Clock("12:30:00".into()));
+    let mut e = event(wall("2027-05-03"), Frequency::Once);
+    e.action = Trigger::Next;
+    lib.events.push(e.clone());
+    let change = edit_timer("event", json!("event")).unwrap();
+    assert!(change.clone().propose(&lib).is_err());
+    lib.timers[0].target = Target::Event("old".to_owned());
+    assert!(
+        edit_timer("event", json!("missing"))
+            .unwrap()
+            .propose(&lib)
+            .is_err()
+    );
+    let (_, new) = change.propose(&lib).unwrap();
+    assert_eq!(new.target, Target::Event("event".into()));
+    assert_eq!(lib.events, [e]);
 }

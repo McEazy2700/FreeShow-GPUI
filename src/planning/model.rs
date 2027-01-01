@@ -81,6 +81,13 @@ pub struct TimerSpec {
     pub hours: bool,
     pub overflow: bool,
     pub warn: Option<i64>,
+    // A disabled warning can be configured before the operator enables it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inactive_warn: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warn_color: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overflow_color: Option<u32>,
     pub flash: bool,
     pub bar: bool,
 }
@@ -95,6 +102,9 @@ impl Default for TimerSpec {
             hours: true,
             overflow: false,
             warn: None,
+            inactive_warn: None,
+            warn_color: None,
+            overflow_color: None,
             flash: false,
             bar: false,
         }
@@ -140,7 +150,21 @@ pub struct Tick {
     pub wall: Wall,
     pub elapsed: Duration,
 }
+pub(super) fn timer_color(value: &str) -> Option<u32> {
+    let hex = value.strip_prefix('#')?;
+    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
+}
 impl TimerSpec {
+    pub(super) fn set_warning(&mut self, enabled: bool) {
+        let offset = self.warning_offset();
+        self.warn = enabled.then_some(offset);
+        self.inactive_warn = (!enabled).then_some(offset);
+    }
+    pub(super) fn warning_offset(&self) -> i64 {
+        self.warn.or(self.inactive_warn).unwrap_or(30)
+    }
     pub fn total(&self) -> i64 {
         self.start.abs_diff(self.end).min(i64::MAX as u64) as i64
     }
@@ -201,9 +225,9 @@ impl TimerSpec {
             let warning = self.warn.is_some_and(|n| left <= n);
             if !self.flash || tick.wall.second().is_multiple_of(2) {
                 if left <= 0 {
-                    live.color = 0xff526f;
+                    live.color = self.overflow_color.unwrap_or(0xff526f);
                 } else if warning {
-                    live.color = 0xffce56;
+                    live.color = self.warn_color.unwrap_or(0xffce56);
                 }
             }
             if self.bar && self.target == Target::Counter && self.total() > 0 {

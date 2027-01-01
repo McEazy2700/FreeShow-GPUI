@@ -92,7 +92,8 @@ impl Desk {
                     .text_color(crate::theme::accent_text()),
             )
             .child(button(cx, "Pause all", Action::PauseAll))
-            .child(button(cx, "Stop all", Action::ResetAll));
+            .child(button(cx, "Stop all", Action::ResetAll))
+            .child(self.timer_undo_buttons(cx));
         (header, self.timer_rows(900., cx))
     }
     pub fn planning_panel(&self, main: Div, width: f32, cx: &Context<Self>) -> Div {
@@ -233,6 +234,17 @@ impl Desk {
         }
         list
     }
+    fn timer_undo_buttons(&self, cx: &Context<Self>) -> Div {
+        let history = &self.planner.timer_history;
+        row()
+            .gap_1()
+            .when(history.has(false), |d| {
+                d.child(button(cx, "Undo timer edit", Action::TimerHistory(false)))
+            })
+            .when(history.has(true), |d| {
+                d.child(button(cx, "Redo timer edit", Action::TimerHistory(true)))
+            })
+    }
     fn timer_editor(&self, width: f32, cx: &Context<Self>) -> Div {
         let p = &self.planner;
         let f = &p.timer_form;
@@ -258,6 +270,10 @@ impl Desk {
                             .bg(crate::theme::chrome(FOCUS))
                             .text_color(crate::theme::accent_text()),
                     ),
+            )
+            .when(
+                p.timer_history.has(false) || p.timer_history.has(true),
+                |d| d.child(self.timer_undo_buttons(cx)),
             )
             .child(row().gap_2().child(field("Name", &f.name)).child(
                 col().gap_1().child("Type").child(button(
