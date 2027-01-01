@@ -133,3 +133,42 @@ fn reject_unavailable_ambiguous_and_malformed_passages_and_bound_work() {
     let many = "John 3:16 then John 3:17 then John 3:18 then Jean 3:16 then Juan 3:16 then João 3:16 then Giovanni 3:16 then Johannes 3:16 then Romans 8:1";
     assert_eq!(labels(&b, many).len(), 8);
 }
+
+#[test]
+fn multilingual_fallback_requires_a_unique_title_in_the_active_edition() {
+    let b = sample();
+    assert_eq!(labels(&b, "Joao tres dezesseis"), ["João 3:16"]);
+    assert_eq!(labels(&b, "Joa\u{303}o três dezesseis"), ["João 3:16"]);
+    assert_eq!(labels(&b, "le huitième chapitre de Romains"), ["Romans 8"]);
+    assert_eq!(labels(&b, "Roemer acht eins"), Vec::<String>::new());
+    assert_eq!(labels(&b, "Römer acht eins"), ["Romans 8:1"]);
+    assert_eq!(labels(&b, "Første Johannes en fire"), ["1 John 1:4"]);
+    assert_eq!(labels(&b, "I Juan uno cuatro"), ["1 John 1:4"]);
+    assert_eq!(labels(&b, "primera de Juan uno cuatro"), ["1 John 1:4"]);
+    assert!(labels(&b, "II Juan tres dieciséis").is_empty());
+    assert_eq!(labels(&b, "Rom eight one"), ["Romans 8:1"]);
+    // Multiple same-code books in this edition must never be resolved by
+    // chapter coverage or file position.
+    let temp = tempfile::tempdir().unwrap();
+    let rows = [
+        "Jean 3:16",
+        "Juan 4:1",
+        "II Timoteo 2:1",
+        "Cantar de los Cantares 2:1",
+    ]
+    .into_iter()
+    .map(|r| (r.to_owned(), "Local sample.".to_owned()))
+    .collect();
+    let pair = Browser {
+        catalog: Catalog::import(temp.path(), Path::new("Mixed.xml"), rows).unwrap(),
+        ..Default::default()
+    };
+    assert!(labels(&pair, "John three sixteen").is_empty());
+    assert_eq!(labels(&pair, "Jean trois seize"), ["Jean 3:16"]);
+    assert_eq!(labels(&pair, "2Tim two one"), ["II Timoteo 2:1"]);
+    assert_eq!(labels(&pair, "Second Timothy two one"), ["II Timoteo 2:1"]);
+    assert_eq!(
+        labels(&pair, "Song of Solomon two one"),
+        ["Cantar de los Cantares 2:1"]
+    );
+}

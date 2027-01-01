@@ -1,5 +1,6 @@
 //! Local, candidate-only recognition of spoken Bible references. No raw
 //! caption is saved and only references present in the edition can appear.
+mod books;
 mod numbers;
 #[cfg(test)]
 mod tests;
@@ -21,8 +22,8 @@ fn tokens(raw: &str) -> Vec<String> {
     let mut result = Vec::<String>::new();
     let mut s = String::new();
     // A sentinel flushes the final word through the same ordinal handling.
-    let mut chars = raw
-        .chars()
+    let mut chars = icu_normalizer::ComposingNormalizer::new_nfc()
+        .normalize_iter(raw.chars())
         .flat_map(char::to_lowercase)
         .chain([' '])
         .peekable();
@@ -120,20 +121,11 @@ fn psalm(s: &str) -> &str {
     match s {
         "psalms" | "psalmen" => "psalm",
         "psaumes" => "psaume",
-        "salmos" => "salmo",
-        "salmer" => "salme",
+        "salmos" | "salmi" => "salmo",
+        "salmer" | "salmene" => "salme",
         _ => s,
     }
 }
-fn matches_name(name: &[String], tail: &[String]) -> bool {
-    !name.is_empty()
-        && tail.len() >= name.len()
-        && name.iter().zip(tail).enumerate().all(|(i, (a, b))| {
-            psalm(a) == psalm(b)
-                || i == 0 && name.len() > 1 && prefix(a).is_some_and(|n| Some(n) == prefix(b))
-        })
-}
-
 fn previous(t: &[String], end: usize) -> Option<(u16, usize)> {
     (end.saturating_sub(8)..end).find_map(|i| {
         let (n, j) = read(t, i)?;
@@ -257,24 +249,13 @@ pub(super) fn find(edition: &Edition, raw: &str) -> Vec<Suggestion> {
     if words.is_empty() || words.len() > 128 {
         return vec![];
     }
-    let names = edition
-        .books
-        .iter()
-        .map(|b| tokens(&b.name))
-        .collect::<Vec<_>>();
+    let names = books::Titles::new(edition);
     let mut out = Vec::<Suggestion>::new();
     let mut at = 0;
     while at < words.len() && out.len() < 8 {
         let start = at;
         at += 1;
-        let mut best = None;
-        let mut length = 0;
-        for (index, name) in names.iter().enumerate() {
-            if name.len() >= length && matches_name(name, &words[start..]) {
-                best = (name.len() > length).then_some(index);
-                length = name.len();
-            }
-        }
+        let (length, best) = names.longest(&words[start..]);
         at = at.max(start + length);
         let Some(index) = best else { continue };
         if start > 0

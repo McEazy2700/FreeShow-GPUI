@@ -42,6 +42,9 @@ pub(super) fn prefix(w: &str) -> Option<u16> {
     if matches!(w, "to" | "en" | "un" | "una" | "une" | "a") {
         return None;
     }
+    if let Some(i) = ["i", "ii", "iii"].iter().position(|s| *s == w) {
+        return Some(i as u16 + 1);
+    }
     simple(w)
         .or_else(|| w.parse().ok())
         .filter(|v| (1..=3).contains(v))

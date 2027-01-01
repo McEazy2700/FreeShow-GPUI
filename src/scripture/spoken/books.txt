@@ -1,0 +1,67 @@
+# OSIS | French | Spanish | Portuguese | German | Italian | Dutch | Norwegian
+Gen|Genèse|Génesis|Gênesis|1 Mose|Genesi|Genesis|1 Mosebok
+Exod|Exode|Éxodo|Êxodo|2 Mose|Esodo|Exodus|2 Mosebok
+Lev|Lévitique|Levítico|Levítico|3 Mose|Levitico|Leviticus|3 Mosebok
+Num|Nombres|Números|Números|4 Mose|Numeri|Numeri|4 Mosebok
+Deut|Deutéronome|Deuteronomio|Deuteronômio|5 Mose|Deuteronomio|Deuteronomium|5 Mosebok
+Josh|Josué|Josué|Josué|Josua|Giosuè|Jozua|Josva
+Judg|Juges|Jueces|Juízes|Richter|Giudici|Richteren|Dommerne
+Ruth|Ruth|Rut|Rute|Rut|Rut|Ruth|Rut
+1Sam|1 Samuel|1 Samuel|1 Samuel|1 Samuel|1 Samuele|1 Samuel|1 Samuelsbok
+2Sam|2 Samuel|2 Samuel|2 Samuel|2 Samuel|2 Samuele|2 Samuel|2 Samuelsbok
+1Kgs|1 Rois|1 Reyes|1 Reis|1 Könige|1 Re|1 Koningen|1 Kongebok
+2Kgs|2 Rois|2 Reyes|2 Reis|2 Könige|2 Re|2 Koningen|2 Kongebok
+1Chr|1 Chroniques|1 Crónicas|1 Crônicas|1 Chronik|1 Cronache|1 Kronieken|1 Krønikebok
+2Chr|2 Chroniques|2 Crónicas|2 Crônicas|2 Chronik|2 Cronache|2 Kronieken|2 Krønikebok
+Ezra|Esdras|Esdras|Esdras|Esra|Esdra|Ezra|Esra
+Neh|Néhémie|Nehemías|Neemias|Nehemia|Neemia|Nehemia|Nehemja
+Esth|Esther|Ester|Ester|Ester|Ester|Esther|Ester
+Job|Job|Job|Jó|Hiob|Giobbe|Job|Job
+Ps|Psaumes|Salmos|Salmos|Psalmen|Salmi|Psalmen|Salmene
+Prov|Proverbes|Proverbios|Provérbios|Sprüche|Proverbi|Spreuken|Ordspråkene
+Eccl|Ecclésiaste|Eclesiastés|Eclesiastes|Prediger|Ecclesiaste|Prediker|Forkynneren
+Song|Cantique des cantiques|Cantar de los Cantares|Cântico dos Cânticos|Hohelied|Cantico dei Cantici|Hooglied|Høysangen
+Isa|Ésaïe|Isaías|Isaías|Jesaja|Isaia|Jesaja|Jesaja
+Jer|Jérémie|Jeremías|Jeremias|Jeremia|Geremia|Jeremia|Jeremia
+Lam|Lamentations|Lamentaciones|Lamentações|Klagelieder|Lamentazioni|Klaagliederen|Klagesangene
+Ezek|Ézéchiel|Ezequiel|Ezequiel|Hesekiel|Ezechiele|Ezechiël|Esekiel
+Dan|Daniel|Daniel|Daniel|Daniel|Daniele|Daniël|Daniel
+Hos|Osée|Oseas|Oseias|Hosea|Osea|Hosea|Hosea
+Joel|Joël|Joel|Joel|Joel|Gioele|Joël|Joel
+Amos|Amos|Amós|Amós|Amos|Amos|Amos|Amos
+Obad|Abdias|Abdías|Obadias|Obadja|Abdia|Obadja|Obadja
+Jonah|Jonas|Jonás|Jonas|Jona|Giona|Jona|Jona
+Mic|Michée|Miqueas|Miqueias|Micha|Michea|Micha|Mika
+Nah|Nahum|Nahúm|Naum|Nahum|Naum|Nahum|Nahum
+Hab|Habacuc|Habacuc|Habacuque|Habakuk|Abacuc|Habakuk|Habakkuk
+Zeph|Sophonie|Sofonías|Sofonias|Zefanja|Sofonia|Zefanja|Sefanja
+Hag|Aggée|Hageo|Ageu|Haggai|Aggeo|Haggaï|Haggai
+Zech|Zacharie|Zacarías|Zacarias|Sacharja|Zaccaria|Zacharia|Sakarja
+Mal|Malachie|Malaquías|Malaquias|Maleachi|Malachia|Maleachi|Malaki
+Matt|Matthieu|Mateo|Mateus|Matthäus|Matteo|Matteüs|Matteus
+Mark|Marc|Marcos|Marcos|Markus|Marco|Marcus|Markus
+Luke|Luc|Lucas|Lucas|Lukas|Luca|Lucas|Lukas
+John|Jean|Juan|João|Johannes|Giovanni|Johannes|Johannes
+Acts|Actes|Hechos|Atos|Apostelgeschichte|Atti|Handelingen|Apostlenes gjerninger
+Rom|Romains|Romanos|Romanos|Römer|Romani|Romeinen|Romerne
+1Cor|1 Corinthiens|1 Corintios|1 Coríntios|1 Korinther|1 Corinzi|1 Korintiërs|1 Korinter
+2Cor|2 Corinthiens|2 Corintios|2 Coríntios|2 Korinther|2 Corinzi|2 Korintiërs|2 Korinter
+Gal|Galates|Gálatas|Gálatas|Galater|Galati|Galaten|Galaterne
+Eph|Éphésiens|Efesios|Efésios|Epheser|Efesini|Efeziërs|Efeserne
+Phil|Philippiens|Filipenses|Filipenses|Philipper|Filippesi|Filippenzen|Filipperne
+Col|Colossiens|Colosenses|Colossenses|Kolosser|Colossesi|Kolossenzen|Kolosserne
+1Thess|1 Thessaloniciens|1 Tesalonicenses|1 Tessalonicenses|1 Thessalonicher|1 Tessalonicesi|1 Tessalonicenzen|1 Tessaloniker
+2Thess|2 Thessaloniciens|2 Tesalonicenses|2 Tessalonicenses|2 Thessalonicher|2 Tessalonicesi|2 Tessalonicenzen|2 Tessaloniker
+1Tim|1 Timothée|1 Timoteo|1 Timóteo|1 Timotheus|1 Timoteo|1 Timoteüs|1 Timoteus
+2Tim|2 Timothée|2 Timoteo|2 Timóteo|2 Timotheus|2 Timoteo|2 Timoteüs|2 Timoteus
+Titus|Tite|Tito|Tito|Titus|Tito|Titus|Titus
+Phlm|Philémon|Filemón|Filemom|Philemon|Filemone|Filemon|Filemon
+Heb|Hébreux|Hebreos|Hebreus|Hebräer|Ebrei|Hebreeën|Hebreerne
+Jas|Jacques|Santiago|Tiago|Jakobus|Giacomo|Jakobus|Jakob
+1Pet|1 Pierre|1 Pedro|1 Pedro|1 Petrus|1 Pietro|1 Petrus|1 Peter
+2Pet|2 Pierre|2 Pedro|2 Pedro|2 Petrus|2 Pietro|2 Petrus|2 Peter
+1John|1 Jean|1 Juan|1 João|1 Johannes|1 Giovanni|1 Johannes|1 Johannes
+2John|2 Jean|2 Juan|2 João|2 Johannes|2 Giovanni|2 Johannes|2 Johannes
+3John|3 Jean|3 Juan|3 João|3 Johannes|3 Giovanni|3 Johannes|3 Johannes
+Jude|Jude|Judas|Judas|Judas|Giuda|Judas|Judas
+Rev|Apocalypse|Apocalipsis|Apocalipse|Offenbarung|Apocalisse|Openbaring|Åpenbaringen
