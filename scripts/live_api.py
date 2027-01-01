@@ -87,6 +87,18 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
         state=query("get_state")
         assert state["showId"]=="demo",state
         print("Connected",flush=True)
+        if os.environ.get("FREESHOW_REMOTE_TEST")=="1":
+            import runpy
+            send_cmd("first_slide")
+            runpy.run_path(str(ROOT/"src/controller/desktop.py"))["exercise"](
+                Path(sys.argv[2]).resolve(),clip,token,query,send_cmd)
+            # The next exercise approves exactly the first occurrence.
+            send_cmd("first_slide")
+            assert query("get_output")["slide"]["index"]==0
+            send_cmd("clear_all")
+            x.XRaiseWindow(display,int(desk,16))
+            x.XSetInputFocus(display,int(desk,16),2,0)
+            x.XFlush(display)
         if playback:
             playback["exercise"](desk,query,send_cmd,profile,path)
         hit(449,52)
