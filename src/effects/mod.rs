@@ -4,7 +4,11 @@ use super::*;
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+mod catalog;
+mod designer;
+mod library;
 mod render;
+pub(super) use designer::Edit;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -15,6 +19,7 @@ enum Kind {
     Snow,
     Fireworks,
     Mesh,
+    Procedural,
 }
 struct LayerSpec {
     kind: Kind,
@@ -27,24 +32,20 @@ struct LayerSpec {
     color: u32,
     alpha: f32,
     palette: Vec<u32>,
+    item: V,
+    aux: u32,
+    stops: Vec<(f32, u32)>,
 }
 fn color_value(value: &str) -> (u32, f32) {
-    if value.starts_with("rgb") {
-        let nums: Vec<f32> = value
-            .split(['(', ',', '/', ' ', ')'])
-            .filter_map(|v| v.parse().ok())
-            .collect();
-        if nums.len() >= 3 {
-            return (
-                (nums[0] as u8 as u32) << 16 | (nums[1] as u8 as u32) << 8 | nums[2] as u8 as u32,
-                nums.get(3).copied().unwrap_or(1.).clamp(0., 1.),
-            );
-        }
-    }
-    (color(value, 0xffffff), 1.)
+    catalog::parse_color(value).unwrap_or((0xffffff, 1.))
 }
 impl LayerSpec {
+    fn f(&self, key: &str) -> f32 {
+        self.item[key].as_f64().unwrap_or(0.).clamp(-10000., 10000.) as f32
+    }
     fn read(v: &V) -> Result<Self> {
+        let item = catalog::layer(v)?;
+        let v = &item;
         let n = |k: &str, d: f32| v[k].as_f64().map(|a| a as f32).unwrap_or(d);
         let (kind, size, span) = match string(&v["type"]) {
             "stars" => (Kind::Stars, n("size", 1.), 0.),
@@ -58,31 +59,60 @@ impl LayerSpec {
             "snow" => (Kind::Snow, n("size", 2.), n("drift", 2.)),
             "fireworks" => (Kind::Fireworks, n("size", 1.5), 0.),
             "mesh_gradient" => (Kind::Mesh, 0., 0.),
-            other => anyhow::bail!("Unknown layer {other}"),
+            _ => (Kind::Procedural, n("size", 1.), 0.),
         };
-        let (color, alpha) = color_value(string(&v["color"]));
-        let palette: Vec<_> = v["colors"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(64)
-            .map(|c| color_value(string(c)).0)
-            .collect();
+        let rays = v["type"] == "rays";
+        let (color, alpha) = color_value(string(&v[if rays { "color_1" } else { "color" }]));
+        let aux = color_value(string(&v[if rays { "color_2" } else { "windowColor" }])).0;
+        let palette: Vec<_> = v[if v["type"] == "aurora" {
+            "colorStops"
+        } else {
+            "colors"
+        }]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(64)
+        .map(|c| color_value(string(c)).0)
+        .collect();
+        let stops = if v["type"] != "cycle" {
+            Vec::new()
+        } else if let Some(values) = v["phases"].as_array() {
+            values
+                .iter()
+                .map(|p| {
+                    (
+                        p["stop"].as_f64().unwrap() as f32,
+                        color_value(string(&p["color"])).0,
+                    )
+                })
+                .collect()
+        } else {
+            palette
+                .iter()
+                .enumerate()
+                .map(|(i, &c)| (i as f32 / palette.len() as f32, c))
+                .chain([(1., palette[0])])
+                .collect()
+        };
         ensure!(
             !matches!(kind, Kind::Mesh) || palette.len() > 1,
             "Missing gradient colors"
         );
         Ok(Self {
             kind,
-            size: size.clamp(0.1, 200.),
-            span: span.clamp(0., 3000.),
+            size: size.clamp(0., 500.),
+            span: span.clamp(0., 10000.),
             count: n("count", 100.).clamp(1., 1500.) as u32,
-            speed: n("speed", n("swaySpeed", 1.)).clamp(-20., 20.),
+            speed: n("speed", n("swaySpeed", n("rotationSpeed", 1.))).clamp(-100., 100.),
             x: n("x", 0.5),
             y: n("offset", 0.15),
             color,
             alpha,
             palette,
+            item,
+            aux,
+            stops,
         })
     }
 }
@@ -92,37 +122,40 @@ struct Spec {
     layers: Vec<LayerSpec>,
     bg: Option<(u32, u32)>,
     defaults: Params,
+    raw: V,
 }
 impl Spec {
     fn parse(value: &V) -> Result<Self> {
-        let layers = value["items"]
-            .as_array()
-            .context("Missing layers")?
-            .iter()
-            .map(LayerSpec::read)
-            .collect::<Result<Vec<_>>>()?;
-        let bg = string(&value["background"]);
-        let bg = if bg.starts_with("linear-gradient(") {
-            bg[16..]
-                .trim_end_matches(')')
-                .split_once(',')
-                .map(|(a, b)| (color(a.trim(), 0), color(b.trim(), 0)))
-        } else if bg.is_empty() {
-            None
-        } else {
-            let c = color(bg, 0);
-            Some((c, c))
-        };
+        let items = value["items"].as_array().context("Missing layers")?;
+        ensure!(
+            items.len() <= catalog::MAX_LAYERS,
+            "Use at most 24 effect layers"
+        );
+        let mut layers = vec![];
+        let mut work = 0;
+        for item in items {
+            let layer = LayerSpec::read(item)?;
+            work += catalog::work(&layer);
+            ensure!(
+                work <= 8000,
+                "Reduce particle counts or layers before saving"
+            );
+            if item["hidden"] != true {
+                layers.push(layer);
+            }
+        }
+        let bg = catalog::background(string(&value["background"]))?;
         Ok(Self {
             id: string(&value["id"]).to_owned(),
             name: string(&value["name"]).to_owned(),
             layers,
             bg,
+            raw: value.clone(),
             defaults: Params {
-                speed: 1.,
-                alpha: 1.,
+                speed: value["gpuiSpeed"].as_f64().unwrap_or(1.) as f32,
+                alpha: value["opacity"].as_f64().unwrap_or(1.) as f32,
                 under: value["placeUnderSlide"] == true,
-                seconds: 0,
+                seconds: value["displayDuration"].as_u64().unwrap_or(0) as u32,
             },
         })
     }
@@ -136,9 +169,7 @@ struct Params {
 }
 impl Params {
     fn valid(&self) -> bool {
-        (0.1..=4.).contains(&self.speed)
-            && (0.05..=1.).contains(&self.alpha)
-            && self.seconds <= 3600
+        (0.1..=4.).contains(&self.speed) && (0.0..=1.).contains(&self.alpha) && self.seconds <= 3600
     }
 }
 #[derive(Clone)]
@@ -152,6 +183,33 @@ impl Running {
         self.params.seconds != 0
             && now.saturating_duration_since(self.since).as_secs() >= u64::from(self.params.seconds)
     }
+    /// Expiry is checked by Screen::pulse even while every layer is still.
+    pub(crate) fn animating(&self) -> bool {
+        if self.params.alpha == 0. {
+            return false;
+        }
+        self.spec
+            .layers
+            .iter()
+            .any(|l| match string(&l.item["type"]) {
+                "rainbow" | "mountains" => false,
+                "city" => l.item["night"] == true && l.f("flickerSpeed") != 0.,
+                "lens_flare" => true,
+                "bubbles" => l.speed != 0. || l.f("pulseSpeed") != 0.,
+                "candle" => l.item["lit"] == true && l.speed != 0.,
+                "mesh_gradient" => l.f("motion") != 0. && l.speed != 0.,
+                "spotlight" => l.size != 0. && l.speed != 0.,
+                "confetti" => {
+                    l.speed != 0.
+                        && (l.item["loop"] == true
+                            || self.since.elapsed().as_secs_f32()
+                                * self.params.speed
+                                * l.speed.abs()
+                                < 5.)
+                }
+                _ => l.speed != 0.,
+            })
+    }
     pub(crate) fn draw(&self, base: Div, under: bool) -> Div {
         if self.params.under != under {
             return base;
@@ -161,6 +219,12 @@ impl Running {
 }
 pub(super) struct Panel {
     specs: Vec<Arc<Spec>>,
+    builtin: usize,
+    library: catalog::Book,
+    library_error: Option<String>,
+    draft: Option<designer::Draft>,
+    confirming: Option<String>,
+    pending: Option<catalog::Pending>,
     custom: BTreeMap<String, Params>,
     audition: Option<Running>,
     error: Option<String>,
@@ -170,7 +234,7 @@ fn path() -> PathBuf {
 }
 impl Default for Panel {
     fn default() -> Self {
-        let specs = serde_json::from_str::<Vec<V>>(include_str!("presets.json"))
+        let specs: Vec<_> = serde_json::from_str::<Vec<V>>(include_str!("presets.json"))
             .expect("effect data")
             .iter()
             .map(|v| Arc::new(Spec::parse(v).expect("built-in effect")))
@@ -191,16 +255,27 @@ impl Default for Panel {
             Ok(s) => (s, None),
             Err(e) => (BTreeMap::new(), Some(e.to_string())),
         };
-        Self {
+        let mut panel = Self {
+            builtin: specs.len(),
             specs,
+            library: Default::default(),
+            library_error: None,
+            confirming: None,
+            pending: None,
+            draft: None,
             custom,
             audition: None,
             error,
+        };
+        if let Err(e) = panel.load_custom() {
+            panel.library_error = Some(e.to_string());
         }
+        panel
     }
 }
 #[derive(Clone, Debug)]
 pub(super) enum Action {
+    Edit(Edit),
     Select(usize),
     Take,
     Clear,
@@ -221,7 +296,11 @@ impl Desk {
             .find(|s| s.id == key)
             .context("Unknown effect preset")?
             .clone();
-        let params = p.custom.get(key).copied().unwrap_or(spec.defaults);
+        let params = if p.library.contains_key(key) {
+            spec.defaults
+        } else {
+            p.custom.get(key).copied().unwrap_or(spec.defaults)
+        };
         self.screen.effect = Some(Running {
             spec,
             params,
@@ -229,18 +308,36 @@ impl Desk {
         });
         Ok(())
     }
-    pub(super) fn effect_action(&mut self, a: Action) -> Result<()> {
+    pub(super) fn effect_action(
+        &mut self,
+        a: Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         use self::Action::{Clear, Duration, Layer, Opacity, Reset, Save, Select, Speed, Take};
+        if let Action::Edit(edit) = a {
+            return self.edit_effect(edit, w, cx);
+        }
         let p = &mut self.effects;
+        p.confirming = None;
+        ensure!(
+            p.draft.is_none() || matches!(a, Clear),
+            "Finish the current effect first"
+        );
         match a {
-            Select(i) => {
-                let spec = p.specs.get(i).context("Choose an effect")?.clone();
-                let params = p.custom.get(&spec.id).copied().unwrap_or(spec.defaults);
-                p.audition = Some(Running {
-                    spec,
-                    params,
-                    since: Instant::now(),
-                });
+            Select(i) => return p.select(i),
+            Save if p
+                .audition
+                .as_ref()
+                .is_some_and(|a| p.library.contains_key(&a.spec.id)) =>
+            {
+                let draft = p.audition.as_ref().unwrap();
+                let key = draft.spec.id.clone();
+                let mut book = p.library.clone();
+                book.insert(key.clone(), draft.document());
+                p.replace(book)?;
+                p.select_key(&key)?;
+                self.status = "Effect settings saved".into();
                 return Ok(());
             }
             Clear => {
@@ -283,17 +380,52 @@ impl Desk {
                 self.status = "Effect settings saved".into();
             }
             Reset => *params = draft.spec.defaults,
-            Select(_) | Clear => unreachable!(),
+            Select(_) | Clear | Action::Edit(_) => unreachable!(),
         }
         Ok(())
     }
     pub(super) fn effects_tray(&self, cx: &Context<Self>) -> (Div, Div) {
         use self::Action::{Clear, Duration, Layer, Opacity, Reset, Save, Select, Speed, Take};
+        if let Some(pending) = &self.effects.pending {
+            let head = row()
+                .gap_2()
+                .child(ui::button(cx, "stop", "Stop effect", Effect(Clear)))
+                .child(ui::button(
+                    cx,
+                    "",
+                    "Cancel",
+                    Effect(Action::Edit(Edit::Cancel)),
+                ))
+                .child(format!(
+                    "Choose an effect to review • {} compatible • {} skipped",
+                    pending.items.len(),
+                    pending.skipped
+                ));
+            let body = row().w_full().flex_none().gap_1().flex_wrap().children(
+                pending.items.iter().enumerate().map(|(i, item)| {
+                    ui::button(
+                        cx,
+                        "",
+                        string(&item["name"]).to_owned(),
+                        Effect(Action::Edit(Edit::Pick(i))),
+                    )
+                }),
+            );
+            return (head, body);
+        }
+        if let Some(draft) = &self.effects.draft {
+            return draft.panel(cx);
+        }
         let button = |text: &str, a| ui::button(cx, "", text.to_owned(), Effect(a)).px_1();
         let mut header = row()
-            .gap_2()
-            .child(ui::button(cx, "stop", "Stop effect", Effect(Clear)));
-        let mut body = row().w_full().items_start().gap_2();
+            .id("effect-tools")
+            .overflow_x_scroll()
+            .w_full()
+            .gap_1()
+            .child(ui::button(cx, "stop", "Stop effect", Effect(Clear)))
+            .child(button("New", Action::Edit(Edit::New)))
+            .child(button("Import", Action::Edit(Edit::Import)));
+        let mut body = row().w_full().items_start().flex_none().gap_2();
         if let Some(d) = &self.effects.audition {
             let p = &d.params;
             header = header
@@ -318,6 +450,23 @@ impl Desk {
                 ))
                 .child(button("Save", Save))
                 .child(button("Reset", Reset));
+            let custom = self.effects.library.contains_key(&d.spec.id);
+            header = header
+                .when(custom, |v| {
+                    v.child(button("Edit", Action::Edit(Edit::Open(false))))
+                })
+                .child(button("Copy", Action::Edit(Edit::Open(true))))
+                .child(button("Export", Action::Edit(Edit::Export)))
+                .when(custom, |v| {
+                    v.child(button(
+                        if self.effects.confirming.as_ref() == Some(&d.spec.id) {
+                            "Confirm delete"
+                        } else {
+                            "Delete"
+                        },
+                        Action::Edit(Edit::Delete),
+                    ))
+                });
             body = body.child(
                 div()
                     .relative()
@@ -346,10 +495,28 @@ impl Desk {
                     .bg(theme::chrome(if selected { 0x8d2560 } else { 0x191923 }))
             }),
         ));
-        (header, body)
+        let mut panel = col().flex_none().gap_1().child(body);
+        if let Some(e) = &self.effects.library_error {
+            panel = panel.child(format!("Review custom-effects.json • {e}"));
+        }
+        if let Some(d) = &self.effects.audition
+            && self.effects.library.contains_key(&d.spec.id)
+        {
+            panel = panel.child(format!("{} • ID {}", d.spec.name, d.spec.id));
+        }
+        (row().w_full().child(header), panel)
     }
     pub(super) fn animate_effect_preview(&self, w: &Window) {
-        if self.drawer == "Effects" && self.effects.audition.is_some() {
+        if self.drawer == "Effects"
+            && self.effects.pending.is_none()
+            && self
+                .effects
+                .draft
+                .as_ref()
+                .map(|d| &d.sample)
+                .or(self.effects.audition.as_ref())
+                .is_some_and(Running::animating)
+        {
             w.request_animation_frame();
         }
     }
@@ -418,6 +585,9 @@ impl Desk {
         let select = |idx| Cmd::Effect(Action::Select(idx));
         let take = Cmd::Effect(Action::Take);
         let clear = Cmd::Effect(Action::Clear);
+        if self.effects.draft.is_some() {
+            self.handle(Cmd::Effect(Action::Edit(Edit::Cancel)), w, cx);
+        }
         match n {
             0 => {
                 self.handle(Page("Show"), w, cx);
@@ -441,6 +611,15 @@ impl Desk {
                 assert_eq!(self.screen.effect.as_ref().unwrap().spec.id, other);
                 assert_eq!(self.effects.audition.as_ref().unwrap().spec.id, name);
                 self.handle(Cmd::Effect(Action::Take), w, cx);
+                let kind = catalog::ITEMS
+                    .keys()
+                    .filter(|k| !matches!(k.as_str(), "stars" | "wave"))
+                    .nth(n - 1)
+                    .unwrap()
+                    .clone();
+                self.edit_effect(Edit::New, w, cx).unwrap();
+                self.edit_effect(Edit::Add(kind), w, cx).unwrap();
+                assert_eq!(self.screen.effect.as_ref().unwrap().spec.id, name);
             }
             24 => {
                 self.handle(Cmd::Effect(Action::Opacity(-0.5)), w, cx);
@@ -464,6 +643,7 @@ impl Desk {
                 self.handle(take, w, cx);
                 self.handle(Clear("All"), w, cx);
                 assert!(self.screen.effect.is_none());
+                self.exercise_effect_editor(w, cx);
             }
             _ => unreachable!(),
         }

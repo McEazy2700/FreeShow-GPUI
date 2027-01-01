@@ -230,7 +230,10 @@ impl Screen {
         change.item_end > 0 && self.in_motion(change)
     }
     pub fn animate(&self, w: &Window) {
-        if self.effect.is_some()
+        if self
+            .effect
+            .as_ref()
+            .is_some_and(crate::effects::Running::animating)
             || self.visibility_changing()
             || self.overlay_layers.moving()
             || self.change.is_some_and(|c| c.active() && self.in_motion(c))

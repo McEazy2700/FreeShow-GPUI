@@ -147,7 +147,33 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Letters, Navigation, PAUSE, digit, initial};
+    use crate::Show;
+    use gpui::Keystroke;
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    #[test]
+    fn first_enabled_initial_is_reindexed_when_show_changes() {
+        let mut show = Show::new(
+            "Initials",
+            &[("Intro", "Earth"), ("Verse", "1. Élan"), ("Outro", "East")],
+        );
+        Arc::make_mut(&mut show.cues[0]).disabled = true;
+        let mut index = Letters::default();
+        let key = Keystroke::parse("e").unwrap();
+        let show = Arc::new(show);
+        assert_eq!(index.find(&show, &key), Some(1));
+        assert_eq!(
+            index.find(&show, &Keystroke::parse("shift-e").unwrap()),
+            None
+        );
+        assert_eq!(Arc::strong_count(&show), 1);
+        let next = Arc::new(Show::new("Second", &[("Intro", "No match")]));
+        assert_eq!(index.find(&next, &key), None);
+    }
+
     #[test]
     fn accents_numbers_articles_and_punctuation() {
         for (text, want) in [
