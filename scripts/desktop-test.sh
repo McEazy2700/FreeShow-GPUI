@@ -24,6 +24,8 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/symbols.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/position.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/crop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/indicators.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/spectrum.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
@@ -36,6 +38,7 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 src/filters/visual_blur.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/camera_item.py "$1"
 /usr/bin/python3 scripts/stage_chat.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/stage/paired.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/weather.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/timed.py "$1" target/debug/freeshow-gpui

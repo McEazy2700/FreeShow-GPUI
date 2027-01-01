@@ -31,7 +31,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 | Ctrl+H | Preview and apply replacements on the current slide, show or project |
 | Ctrl+N, Ctrl+I | Create or import shows |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut or paste a slide when the operator has focus. Text fields keep their own clipboard commands. |
-| Ctrl+Z, Ctrl+Y | Undo or redo applied project changes |
+| Ctrl+Z, Ctrl+Y | Undo or redo applied project changes. Up to 40 steps and an estimated 96 MiB per direction, retaining at least the newest checkpoint |
 | Ctrl+O, F11 | Toggle audience output or full screen |
 
 ## Compatibility
@@ -42,7 +42,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 - **[Captions](src/captions/README.md)** support private drafts, sending and clearing captions, plus reviewed local SRT or WebVTT tracks synchronized to a specific video player.
 - **[Camera boxes](src/camera_item/README.md)** show a camera inside a slide after preview and **Take to boxes**. Only the selected camera is used. Imported identifiers cannot start capture.
 - **[Metronome](src/metronome/README.md)** adds beat strips to slides or stage layouts. Tap a tempo or read the show BPM. Click sounds require an explicit local start.
-- **[Stage chat](src/stage/README.md#stage-chat)** sends short messages to stage windows using the selected layout. The operator API chat stays separate.
+- **[Stage chat](src/stage/README.md#stage-chat)** sends short messages to stage windows using the selected layout. Use an encrypted single-use invitation to pair a second native operator on a private network. The operator API chat stays separate.
 
 - **[Slide and project menus](src/context_menu/README.md)** open on right-click. Edit slides privately, make a repeated group independent, select groups or mark a show as played. Escape dismisses the menu. Enter confirms the highlighted command.
 - **[Performance monitor](src/performance/README.md)** in Settings shows process CPU, memory, redraws and I/O. Click a plot to pause and inspect the same instant across all four graphs. Sampling stops when you leave.
@@ -77,6 +77,7 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 - **[Local profiles](src/profiles/README.md)** in Settings keep separate sessions, libraries and preferences. The choice applies next launch. Profiles share one operating-system account and provide no access control.
 - **[Scripture comparison](src/scripture/README.md)** pairs two locally imported editions. Review book links and both translations before making a show. Save favorites or return to recent references.
 - **[Icons](docs/symbols.png)** in Edit include 122 original FreeShow choices. Import simple monochrome SVG geometry by pasting it into the icon library. Use the color and position controls for each item. External references, filters, scripts, stylesheets and embedded images are excluded.
+- **[Move and resize](docs/position.png)** in Edit by dragging a slide item or its pink corner. Ctrl-click a second item to select both. Hold Shift to snap to the grid or Alt while resizing to keep the proportions. **Apply changes** saves the group in one undo step. Use [image controls](docs/crop.md) to crop, fit and remove a picture without modifying the original image.
 - **[Find and replace](docs/find-replace.png)** under Edit checks individual text lines and table cells. Include notes if desired. Choose a scope, select **Preview changes** and review the counts and up to 100 changed lines. Linked slides change everywhere they appear, including in other layouts. Locked shows, groups, slides and items are skipped. One Undo restores the whole operation. The current live slide stays frozen.
 - **[Live items](src/indicators/README.md)** in Edit include timers, event lists and slide progress. Use the time, bar or circle views, show upcoming calendar entries or highlight the current group.
 - **[Shapes and gradients](src/shapes/README.md)** use native vector fills, line styles and shadows. PowerPoint import includes editable preset shapes. Some borders, gradients and shadows are approximate. Text and images keep rectangular clipping.

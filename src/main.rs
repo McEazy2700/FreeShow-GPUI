@@ -14,6 +14,7 @@ mod clip;
 mod context_menu;
 mod controller;
 mod controls;
+mod crop;
 mod cue_player;
 mod decoration;
 mod displays;
@@ -341,6 +342,7 @@ enum Cmd {
     Chart(Option<usize>, &'static str),
     Filter(filters::Change),
     CameraBox(camera_item::Action),
+    Crop(crop::Action),
     Widget(&'static str),
     Metro(metronome::Action),
     MetroCue(Option<bool>),
@@ -417,6 +419,7 @@ struct Editor {
     original_delays: [String; 2],
     chord_mode: bool,
     drag: Option<position::Drag>,
+    position: position::Group,
     title: Field,
     group: Field,
     body: Field,
@@ -478,6 +481,7 @@ impl Editor {
         Self {
             chord_mode: false,
             drag: None,
+            position: Default::default(),
             table,
             item_delays,
             animation: animation::Draft::new(&s.data["slides"][&c.id]["items"][style.item]),
@@ -500,7 +504,7 @@ impl Editor {
             styled: false,
         }
     }
-    fn changed(&self, show: &Show, cx: &App) -> bool {
+    fn item_changed(&self, cx: &App) -> bool {
         self.styled
             || self
                 .item_delays
@@ -508,11 +512,15 @@ impl Editor {
                 .enumerate()
                 .any(|(i, f)| value(f, cx) != self.original_delays[i])
             || self.animation.changed()
-            || self.transition_changed.contains(&true)
             || self.table.as_ref().map_or_else(
                 || self.body_changed(cx),
                 |draft| draft.changed(&value(&self.body, cx)),
             )
+    }
+    fn changed(&self, show: &Show, cx: &App) -> bool {
+        self.item_changed(cx)
+            || self.position.changed()
+            || self.transition_changed.contains(&true)
             || value(&self.title, cx) != show.name()
             || value(&self.notes, cx) != self.cue.notes
             || value(&self.group, cx) != self.cue.group
@@ -530,63 +538,77 @@ impl Editor {
             .parse::<u64>()
             .map_err(|_| anyhow::anyhow!("Use whole seconds"))?;
         ensure!(seconds <= 86400, "Maximum 86400 seconds");
-        ensure!(
-            s.data["slides"][&c.id]["items"][layer.item]["locked"] != true,
-            "This item is locked"
-        );
-        if let Some(inline) = &self.inline {
-            let items = &mut s.data["slides"][&c.id]["items"];
-            if items.is_null() {
-                *items = json!([]);
+        if self.position.changed() && !self.item_changed(cx) && self.inline.is_none() {
+            // A media-only slide can have no editable text. Keep unrelated items untouched.
+            let parent = string(&s.order()[c.index]["id"]).to_owned();
+            let group = value(&self.group, cx);
+            let g = &mut s.data["slides"][&parent];
+            if group != c.group {
+                g["group"] = json!(group);
+                g["color"] = json!(format!("#{:06x}", crate::show::group_color(&group)));
             }
-            let entries = items
-                .as_array_mut()
-                .ok_or_else(|| anyhow::anyhow!("Missing text box"))?;
-            ensure!(layer.item <= entries.len(), "Text box no longer exists");
-            if layer.item == entries.len() {
-                entries.push(inline.clone());
-            } else {
-                entries[layer.item] = inline.clone();
+            s.data["slides"][&c.id]["notes"] = json!(value(&self.notes, cx));
+        } else {
+            ensure!(
+                s.data["slides"][&c.id]["items"][layer.item]["locked"] != true,
+                "This item is locked"
+            );
+            if let Some(inline) = &self.inline {
+                let items = &mut s.data["slides"][&c.id]["items"];
+                if items.is_null() {
+                    *items = json!([]);
+                }
+                let entries = items
+                    .as_array_mut()
+                    .ok_or_else(|| anyhow::anyhow!("Missing text box"))?;
+                ensure!(layer.item <= entries.len(), "Text box no longer exists");
+                if layer.item == entries.len() {
+                    entries.push(inline.clone());
+                } else {
+                    entries[layer.item] = inline.clone();
+                }
             }
-        }
-        s.edit(
-            c,
-            &layer,
-            &value(&self.group, cx),
-            &value(&self.notes, cx),
-            self.styled,
-        )?;
-        if let Some(sheet) = annotations {
-            chords::apply(&mut s.data["slides"][&c.id]["items"][layer.item], &sheet)?;
-        }
-        if self.animation.changed() {
-            self.animation
-                .write(&mut s.data["slides"][&c.id]["items"][layer.item])?;
-        }
-        for (i, key) in ["showTimer", "hideTimer"].iter().enumerate() {
-            let input = value(&self.item_delays[i], cx);
-            if input != self.original_delays[i] {
-                let seconds = input.trim().parse::<f64>().unwrap_or(-1.);
-                ensure!(
-                    (0.0..=86400.).contains(&seconds),
-                    "Enter a delay from 0 to 86400 seconds"
-                );
-                let actions = &mut s.data["slides"][&c.id]["items"][layer.item]["actions"];
-                ensure!(
-                    actions.is_null() || actions.is_object(),
-                    "Malformed text box actions"
-                );
-                actions[*key] = json!(seconds);
-            }
-        }
-        if let Some(draft) = &self.table {
-            draft.commit(
-                &mut s.data["slides"][&c.id]["items"][layer.item],
-                &layer.text,
+            s.edit(
+                c,
                 &layer,
+                &value(&self.group, cx),
+                &value(&self.notes, cx),
                 self.styled,
             )?;
+            if let Some(sheet) = annotations {
+                chords::apply(&mut s.data["slides"][&c.id]["items"][layer.item], &sheet)?;
+            }
+            if self.animation.changed() {
+                self.animation
+                    .write(&mut s.data["slides"][&c.id]["items"][layer.item])?;
+            }
+            for (i, key) in ["showTimer", "hideTimer"].iter().enumerate() {
+                let input = value(&self.item_delays[i], cx);
+                if input != self.original_delays[i] {
+                    let seconds = input.trim().parse::<f64>().unwrap_or(-1.);
+                    ensure!(
+                        (0.0..=86400.).contains(&seconds),
+                        "Enter a delay from 0 to 86400 seconds"
+                    );
+                    let actions = &mut s.data["slides"][&c.id]["items"][layer.item]["actions"];
+                    ensure!(
+                        actions.is_null() || actions.is_object(),
+                        "Malformed text box actions"
+                    );
+                    actions[*key] = json!(seconds);
+                }
+            }
+            if let Some(draft) = &self.table {
+                draft.commit(
+                    &mut s.data["slides"][&c.id]["items"][layer.item],
+                    &layer.text,
+                    &layer,
+                    self.styled,
+                )?;
+            }
         }
+        self.position
+            .commit(&mut s.data["slides"][&c.id]["items"])?;
         s.data["name"] = json!(title);
         s.data["meta"]["author"] = json!(value(&self.author, cx));
         let entry = &mut s.order()[c.index];
@@ -846,6 +868,7 @@ impl Desk {
                         let mut frame_ready = d.poll_live(cx);
                         interval = if d.preview.active()
                             || d.interaction.sharing()
+                            || d.designer.chat_connected()
                             || d.variables.drawing()
                             || d.decoder.is_some()
                             || d.live.running()
@@ -936,6 +959,7 @@ impl Desk {
                         repaint |= d.metronome_poll();
                         repaint |= d.tick_captions(cx);
                         repaint |= d.interaction_tick();
+                        repaint |= d.stage_chat_tick();
                         if last_tick.elapsed() >= Duration::from_millis(960) {
                             last_tick = Instant::now();
                             d.performance_tick(cx);
@@ -1063,6 +1087,7 @@ impl Desk {
             .guard(self.page == "Interaction", self.locked);
         self.weather_guard();
         self.guard_boxes();
+        self.guard_stage_chat();
         self.sync_marks();
         self.tick_captions(cx);
         self.sync_context();
@@ -1284,6 +1309,7 @@ impl Desk {
                     | Chart(_, _)
                     | Filter(_)
                     | CameraBox(_)
+                    | Crop(_)
                     | Widget(_)
                     | MetroCue(_)
                     | Weather(_, _)
@@ -1737,13 +1763,14 @@ impl Desk {
                     _ => t.easing = cycle(&EASINGS, t.easing),
                 }
             }
+            Position("reset") => self.editor.position_reset(),
+            Position("text") => self.editor.position.clear_selection(),
             Position(region) => {
-                self.editor.styled = true;
-                self.editor.style.bounds = match region {
+                self.editor.position_preset(match region {
                     "Top" => [50., 50., 1820., 270.],
                     "Bottom" => [50., 760., 1820., 270.],
                     _ => [50., 88., 1820., 904.],
-                };
+                });
             }
             Color(_) | Format(_) if self.apply_inline(&cmd, w, cx)? => {}
             Color(c) => {
@@ -1827,6 +1854,19 @@ impl Desk {
                 ensure!(s.data["locked"] != true, "This show is locked");
                 let mut selected = self.selection.cue;
                 let mut moved_to = None;
+                let group = match &cmd {
+                    Apply => Some(self.editor.position.ids.clone()),
+                    Crop(crop::Action::Remove(_)) => None,
+                    Crop(crop::Action::Add(_)) => Some(
+                        [s.data["slides"][&c.id]["items"]
+                            .as_array()
+                            .map_or(0, Vec::len)]
+                        .into_iter()
+                        .collect(),
+                    ),
+                    Crop(_) => Some(self.editor.position.ids.clone()),
+                    _ => None,
+                };
                 let shifting = matches!(cmd, ChordShow(_));
                 let mut selected_box = 0;
                 let table_cursor = if matches!(cmd, Apply) {
@@ -1896,6 +1936,7 @@ impl Desk {
                         .into();
                     }
                     Filter(change) => filters::adjust(&mut s, c, change)?,
+                    Crop(op) => crop::edit(&mut s, c, op)?,
                     CameraBox(action) => {
                         let items = s.data["slides"][&c.id]["items"]
                             .as_array_mut()
@@ -2140,6 +2181,9 @@ impl Desk {
                     self.select_table(item, r, c, w, cx)?;
                 } else if selected_box > 0 {
                     self.editor = Editor::at(self.show(), self.cue(), selected_box, w, cx);
+                }
+                if let Some(ids) = group {
+                    self.editor.position.ids = ids;
                 }
                 if shifting {
                     self.begin_chords(w, cx);

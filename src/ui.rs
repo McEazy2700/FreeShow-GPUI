@@ -574,6 +574,20 @@ impl Desk {
             );
         if self.page == "Edit" {
             let e = &self.editor;
+            if e.position.active() {
+                let [x, y, w, h] = e.group_bounds();
+                let n = e.position.ids.len();
+                return right.child(col().id("position-tools").overflow_y_scroll().p_3().gap_2()
+                    .child(title("Position"))
+                    .child(format!("{n} selected"))
+                    .child(format!("X {x:.0}   Y {y:.0}"))
+                    .child(format!("{w:.0} × {h:.0}"))
+                    .child("Drag to move. Resize with the pink handle.")
+                    .child("Ctrl-click items to change the selection. Shift snaps to the grid. Alt keeps proportions.")
+                    .child(button(cx,"","Text controls",Position("text")))
+                    .when(e.position.changed(),|v|v.child(button(cx,"undo","Reset positions",Position("reset"))))
+                    .when(n==1,|v|v.child(self.image_crops(cx))));
+            }
             if e.table.is_some() {
                 return right.child(
                     col()
@@ -626,7 +640,7 @@ impl Desk {
                             .text_size(px(12.))
                             .text_color(crate::theme::chrome(MUTED))
                             .child({
-                                let [x, y, w, h] = e.style.bounds;
+                                let [x, y, w, h] = e.group_bounds();
                                 format!("X {x:.0}   Y {y:.0}    {w:.0} × {h:.0}")
                             }),
                     )
@@ -666,6 +680,7 @@ impl Desk {
                     .child(self.weather_tools(cx))
                     .child(self.chart_tools(cx))
                     .child(self.camera_boxes(cx))
+                    .child(self.image_crops(cx))
                     .child(title("Text box delay (seconds)"))
                     .child(
                         row()
@@ -1078,6 +1093,7 @@ impl Desk {
         } else {
             layers.push(layer);
         }
+        e.position.preview(layers);
         self.indicator_preview(&mut preview);
         self.captions_preview(&mut preview);
         let box_buttons = row()
@@ -1126,7 +1142,7 @@ impl Desk {
             .child(button(cx, "add", tr("Text"), AddBox))
             .child(button(cx, "add", "Shape", AddShape))
             .child(button(cx, "add", tr("Table"), Table(table::Action::Add)))
-            .when(e.table.is_none(), |d| {
+            .when(e.table.is_none() && !e.position.active(), |d| {
                 d.child(button(cx, "delete", "", RemoveBox))
             });
         main.child(
@@ -1148,11 +1164,13 @@ impl Desk {
                     cx,
                 )))
                 .child(box_buttons)
-                .when_else(
-                    e.table.is_some(),
-                    |d| d.child(self.table_body(cx)),
-                    |d| d.child(self.chord_editor(width, cx)),
-                )
+                .when(!e.position.active(), |d| {
+                    d.when_else(
+                        e.table.is_some(),
+                        |d| d.child(self.table_body(cx)),
+                        |d| d.child(self.chord_editor(width, cx)),
+                    )
+                })
                 .child(title("Speaker notes"))
                 .child(input(&e.notes).h(px(67.))),
         )
@@ -1624,6 +1642,7 @@ impl Render for Desk {
                 .when(self.menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
             );
         }
+        head = self.stage_chat_badge(head, cx);
         head = self.microphone_badge(head, cx);
         head = self.metronome_badge(head, cx);
         head = self.caption_badge(head, cx);

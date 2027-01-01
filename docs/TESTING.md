@@ -6,6 +6,7 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| Slide item editing | [Position](position.png) uses real Ctrl-click, drag, resize and Undo on a text panel and a picture. [Image crops](crop.png) exercise 192 pixel samples including malformed crops. | High DPI and pen input on Windows. |
 | Library backups | ZIP round trip restores shows, projects, stage layouts, settings and quiz definitions. Checks for skipped secrets, private material and refusal to overwrite an existing file. | Restore in upstream FreeShow and verify large real libraries. |
 | Interactions | [Host rehearsal](poll.jpg) checks private review, publish, hide and end. [Native participant](join.jpg) uses a loopback host and tests choices, multiple selection, numbers, text, receipts and Leave. | Multiple physical clients and real network interruptions. |
 | Text and RSS fields | [Local text source](text-feeds.jpg) with a native GTK picker in a private test session. Includes cancellation, index and fallback, automatic updates, replacing the text file, lock and removal. RSS, Atom and HTTPS responses use offline fixtures. | Live providers |
@@ -21,6 +22,7 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 | Camera boxes | [Synthetic frames](camera-items.png). The native window test checks private preview, two crops, no substitution for a screen source and full clearing on stop. | Camera privacy permissions, orientation and mixed display scaling |
 | Metronome | Beat math, taps, metadata, action round trips, stage layouts and GPUI controls. Local CPAL test with an ALSA null sink. | Real click latency, connected audio devices |
 | Weather | [Four synthetic forecasts](weather.jpg). Checks hourly temperatures, unit conversion, daily icons, attribution and an unpopulated offline item. | Live MET Norway endpoint and real location data |
+| Paired stage chat | [Two operators](paired-stage.png) on a private loopback connection. Checked separate local notes, two-way messages, background receipt, Stop, unchanged audience and clean profiles. | Physical LANs and firewalls. |
 | Stage messages | [Stage and audience](stage-chat.jpg). The presenter receives a private cue, clearing restores the stage, the audience pixels stay identical and no session file includes the message. | Physical multi-monitor routing |
 | Clean launch | `scripts/startup.py` opens new English and Spanish profiles without input, measures the callback on the next frame, checks rendered pixels on the operator and sends the window manager close request. | Real GPU startup, driver changes, high DPI and other locales |
 | Multi-selection | [Ctrl-click and range selection](selection.png) with three independent copies. Duplicate and undo must preserve the audience pixels and recover the exact original show in `scripts/selection.py`. | Touch input |
