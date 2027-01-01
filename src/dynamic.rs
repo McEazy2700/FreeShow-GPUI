@@ -1,5 +1,6 @@
 //! Dynamic text always starts with the frozen, unexpanded cue. Replacing a
 //! range preserves its rich text runs. Input never opens files or URLs.
+mod calendar;
 mod clock;
 pub(crate) use clock::duration;
 mod fields;
@@ -84,7 +85,8 @@ fn ticking(text: &str) -> bool {
         "{video_",
         "{audio_",
         "{stream_",
-        "{project_section_time_until_next",
+        "{project_section",
+        "{log_song_usage",
         "{active_",
         "{output",
         "{stage_output",
@@ -133,7 +135,14 @@ impl Source {
         &self.show
     }
     pub fn new(p: &Project, i: usize, n: usize, with_next: bool) -> Option<Self> {
-        Self::prepare(&mut Grid::new(p, i), n, with_next)
+        let mut source = Self::prepare(&mut Grid::new(p, i), n, with_next)?;
+        // Even a plain slide may later acquire an overlay or a stage label
+        // that references another show or section. Freeze its context here,
+        // never derive it from a different, privately selected project.
+        if with_next && source.context.is_none() {
+            source.context = Some(Arc::new(fields::ProjectInfo::new(p, i)));
+        }
+        Some(source)
     }
     fn prepare(grid: &mut Grid<'_>, n: usize, with_next: bool) -> Option<Self> {
         let p = grid.project;
@@ -236,7 +245,7 @@ struct Token<'a> {
     fallback: Option<&'a str>,
 }
 impl<'a> Token<'a> {
-    fn parse(raw: &'a str) -> Self {
+    fn parse(raw: &'a str, exact: impl Fn(&str) -> bool) -> Self {
         let (mut key, fallback) = raw
             .split_once(['?', '|'])
             .map_or((raw, None), |(k, v)| (k, Some(v)));
@@ -244,6 +253,7 @@ impl<'a> Token<'a> {
         if let Some((k, num)) = key.rsplit_once('#')
             && !num.is_empty()
             && num.bytes().all(|b| b.is_ascii_digit())
+            && !exact(key)
         {
             slot = num.parse().unwrap_or(usize::MAX);
             key = k;
@@ -251,6 +261,7 @@ impl<'a> Token<'a> {
         let mut offset = 0;
         if let Some(i) = key.rfind(['+', '-'])
             && let Ok(n) = key[i..].parse::<isize>()
+            && !exact(key)
         {
             offset = n.clamp(-10000, 10000);
             key = &key[..i];
@@ -294,20 +305,8 @@ impl Resolver<'_> {
             };
             self.left -= 1;
             let raw = &text[at + 1..pos];
-            let mut token = Token::parse(raw);
-            if raw.starts_with("#var:") {
-                token.key = raw;
-                token.offset = 0;
-                token.slot = 0;
-            }
-            if token.key.starts_with('$') || token.key.starts_with("variable_") {
-                let full = raw.split(['?', '|']).next().unwrap_or("");
-                if full != token.key && self.exact_variable(full) {
-                    token.key = full;
-                    token.slot = 0;
-                    token.offset = 0;
-                }
-            }
+            // An exact field name wins over a trailing offset or row number.
+            let token = Token::parse(raw, |k| self.exact_name(k));
             let Some(mut value) = self.value(&token) else {
                 continue;
             };
@@ -457,9 +456,9 @@ impl Desk {
         let source = if let Some(s) = self.screen.dynamic.as_deref() {
             s
         } else {
-            fallback = Source::new(
-                self.project(),
-                self.selection.show,
+            // No live project context is needed to display the clock.
+            fallback = Source::prepare(
+                &mut Grid::new(self.project(), self.selection.show),
                 self.selection.cue,
                 true,
             )?;

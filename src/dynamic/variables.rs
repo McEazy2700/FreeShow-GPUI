@@ -56,7 +56,20 @@ impl Resolver<'_> {
         self.desk?.variables.reveal(v)
     }
     pub(super) fn exact_variable(&self, key: &str) -> bool {
-        find(self.source, id(key)).is_some()
+        let name = key.strip_prefix("variable_set_").unwrap_or_else(|| id(key));
+        if find(self.source, name).is_some() {
+            return true;
+        }
+        let Some((set, field)) = name.split_once("__") else {
+            return false;
+        };
+        find(self.source, set).is_some_and(|v| {
+            v["type"] == "text_set"
+                && array(&v["textSetKeys"])
+                    .iter()
+                    .filter_map(V::as_str)
+                    .any(|k| normalized(k) == field)
+        })
     }
     pub(super) fn variable(&mut self, t: &Token<'_>) -> Option<String> {
         let key = t.key;
@@ -71,7 +84,11 @@ impl Resolver<'_> {
         if let Some(name) = key.strip_prefix("variable_set_") {
             return Some(
                 find(self.source, name)
-                    .filter(|v| self.drawing(v).is_none())
+                    .filter(|v| {
+                        v["enabled"] != false
+                            && v["type"] == "random_number"
+                            && self.drawing(v).is_none()
+                    })
                     .map(|v| scalar(&v["setName"]))
                     .unwrap_or_default(),
             );
@@ -82,6 +99,7 @@ impl Resolver<'_> {
             && let Some(base) = name.strip_suffix("_history")
             && let Some(v) = find(self.source, base)
             && v["type"] == "random_number"
+            && v["enabled"] != false
         {
             let multiple = v["sets"].as_array().is_some_and(|a| a.len() > 1);
             let mut list = String::new();

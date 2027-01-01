@@ -13,43 +13,62 @@ pub(crate) fn duration(seconds: u64) -> String {
 }
 
 pub(super) fn calendar(key: &str, now: DateTime<Local>, offset: isize) -> Option<String> {
-    use chrono::{Duration, Months};
-    let n = offset as i64;
-    let (t, format) = match key {
-        "time_date" => (now + Duration::days(n), "%d"),
-        "time_str_day" => (now + Duration::days(n), "%A"),
+    use chrono::{Datelike, Duration, Months, Timelike};
+    let n = offset.clamp(-10_000, 10_000) as i64;
+    let local = now.naive_local();
+    match key {
+        "time_date" | "time_str_day" => {
+            // Offset the calendar date, not the elapsed number of seconds.
+            // A Sunday crossing a daylight change may be 23 or 25 hours.
+            let date = local.date().checked_add_signed(Duration::days(n))?;
+            Some(if key == "time_date" {
+                format!("{:02}", date.day())
+            } else {
+                calendar::label(date, false)
+            })
+        }
         "time_year" | "time_month" | "time_str_month" => {
+            // Date.setMonth/FullYear carry any excess days into the next
+            // month. E.g. January 31 + one month is in March.
             let months =
                 Months::new(n.unsigned_abs() as u32 * if key == "time_year" { 12 } else { 1 });
-            let t = if n < 0 {
-                now.checked_sub_months(months)
+            let first = local.date().with_day(1)?;
+            let month = if n < 0 {
+                first.checked_sub_months(months)
             } else {
-                now.checked_add_months(months)
+                first.checked_add_months(months)
             }?;
-            (
-                t,
-                if key == "time_year" {
-                    "%Y"
-                } else if key == "time_str_month" {
-                    "%B"
-                } else {
-                    "%m"
-                },
-            )
+            let date = month.checked_add_signed(Duration::days(local.day0().into()))?;
+            Some(match key {
+                "time_year" => date.year().to_string(),
+                "time_month" => format!("{:02}", date.month()),
+                _ => calendar::label(date, true),
+            })
         }
-        "time_hours" => (now + Duration::hours(n), "%H"),
-        "time_minutes" => (now + Duration::minutes(n), "%M"),
-        "time_seconds" => (now + Duration::seconds(n), "%S"),
-        _ => return None,
-    };
-    Some(t.format(format).to_string())
+        "time_hours" => Some(format!(
+            "{:02}",
+            local.checked_add_signed(Duration::hours(n))?.hour()
+        )),
+        "time_minutes" => Some(format!(
+            "{:02}",
+            local.checked_add_signed(Duration::minutes(n))?.minute()
+        )),
+        "time_seconds" => Some(format!(
+            "{:02}",
+            local.checked_add_signed(Duration::seconds(n))?.second()
+        )),
+        _ => None,
+    }
+}
+
+pub(super) fn parse(clock: &str) -> Option<chrono::NaiveTime> {
+    chrono::NaiveTime::parse_from_str(clock, "%H:%M:%S")
+        .or_else(|_| chrono::NaiveTime::parse_from_str(clock, "%H:%M"))
+        .ok()
 }
 
 pub(super) fn until(clock: &str, now: DateTime<Local>) -> Option<i64> {
-    let time = chrono::NaiveTime::parse_from_str(clock, "%H:%M:%S")
-        .or_else(|_| chrono::NaiveTime::parse_from_str(clock, "%H:%M"))
-        .ok()?;
-    Some((time - now.time()).num_seconds())
+    Some((parse(clock)? - now.time()).num_seconds())
 }
 pub(super) fn timer_field(part: &str, secs: i64, over: bool) -> String {
     let magnitude = secs.unsigned_abs();
@@ -72,15 +91,36 @@ pub(super) fn timer_field(part: &str, secs: i64, over: bool) -> String {
             let width = if part.ends_with('p') { 2 } else { 1 };
             format!("{prefix}{value:0width$}")
         }
+        _ if magnitude >= 86_400 => format!(
+            "{sign}{}, {}",
+            magnitude / 86_400,
+            duration(magnitude % 86_400)
+        ),
         _ => format!("{sign}{}", duration(magnitude)),
     }
 }
-pub(super) fn timer(r: &Resolver<'_>, token: &Token<'_>) -> String {
-    let name = &token.key[6..];
-    let (part, id) = name
-        .split_once('_')
+fn timer_parts(name: &str) -> (&str, &str) {
+    name.split_once('_')
         .filter(|(p, _)| matches!(*p, "seconds" | "m" | "mp" | "s" | "sp"))
-        .unwrap_or(("", name));
+        .unwrap_or(("", name))
+}
+
+fn saved<'a>(r: &'a Resolver<'_>, id: &str) -> Option<&'a V> {
+    r.source.metadata.as_ref()?["manifest"]["timers"]
+        .as_object()?
+        .values()
+        .find(|v| normalized(string(&v["name"])) == id)
+}
+
+pub(super) fn exact_timer(r: &Resolver<'_>, name: &str) -> bool {
+    let (_, id) = timer_parts(name);
+    r.desk
+        .is_some_and(|d| d.planner.timer_choices().any(|(_, n)| normalized(n) == id))
+        || saved(r, id).is_some()
+}
+
+pub(super) fn timer(r: &Resolver<'_>, token: &Token<'_>) -> String {
+    let (part, id) = timer_parts(&token.key[6..]);
     let live = r.desk.and_then(|d| {
         let (key, _) = d
             .planner
@@ -89,10 +129,7 @@ pub(super) fn timer(r: &Resolver<'_>, token: &Token<'_>) -> String {
         d.planner.dynamic_timer(key)
     });
     let imported = || {
-        let timers = r.source.metadata.as_ref()?["manifest"]["timers"].as_object()?;
-        let t = timers
-            .values()
-            .find(|v| normalized(string(&v["name"])) == id)?;
+        let t = saved(r, id)?;
         let seconds = if t["type"] == "clock" {
             until(string(&t["time"]), r.now)?
         } else {

@@ -258,6 +258,7 @@ impl Desk {
         self.refresh_dynamic_overlays();
         assert_eq!(self.screen.overlay, format!(" · {expected}"));
         assert_eq!(self.dynamic_text("{show_name|blank}"), "blank");
+        assert_eq!(self.stage_dynamic_text("{active_project_name|clear} {project_section_notes|clear} {project_item_number|clear}", "Test"), "clear clear clear");
         self.selection.project.overlays.pop();
         self.screen = saved;
     }
@@ -358,5 +359,148 @@ fn grid_benchmark() {
     eprintln!(
         "Dynamic grid benchmark, 250 shows, 128 named variables, 24 thumbnails, median of 31. Independent {} us, shared {} us",
         samples[0][15], samples[1][15]
+    );
+}
+
+#[test]
+fn section_fields_follow_the_clock_and_include_headings_after_the_last_show() {
+    let mut p = Project::empty();
+    let text =
+        "{project_section} {project_section_time} {project_section_notes} {project_section+1|end}";
+    p.shows = vec![Arc::new(Show::new("Program", &[("Stage", text)]))];
+    p.interchange_data = Some(Arc::new(json!({
+        "entries": { (p.shows[0].key.clone()): { "before": [
+            {"type":"section", "name":"Arrival", "notes":"Doors", "data":{"time":"09:45"}},
+            {"type":"section", "name":"Talk", "notes":"Welcome", "data":{"time":"12:00:05"}}
+        ]}},
+        "after": [
+            {"type":"section", "name":"Duplicate", "notes":"Other", "data":{"time":"12:00:05"}},
+            {"type":"section", "name":"Close", "notes":"Dismiss", "data":{"time":"12:05"}}
+        ]
+    })));
+    let source = Source::new(&p, 0, 0, true).unwrap();
+    assert!(source.ticking);
+    let at = |seconds| at_noon() + chrono::Duration::seconds(seconds);
+    assert_eq!(
+        source.resolve(0, at(-10_000), None).text,
+        "Arrival 09:45 Doors Talk"
+    );
+    assert_eq!(
+        source.resolve(0, at(0), None).text,
+        "Arrival 09:45 Doors Talk"
+    );
+    assert_eq!(
+        source
+            .resolver(0, at(0), None)
+            .text("{project_section_time_until_next}"),
+        "00:05"
+    );
+    assert_eq!(
+        source.resolve(0, at(5), None).text,
+        "Talk 12:00:05 Welcome Duplicate"
+    );
+    assert_eq!(
+        source.resolve(0, at(315), None).text,
+        "Close 12:05 Dismiss end"
+    );
+    assert_eq!(
+        source
+            .resolver(0, at(315), None)
+            .text("{project_section-2} {project_item_number}/{project_items_count}"),
+        "Talk 3/5"
+    );
+    assert_eq!(p.shows[0].cues[0].text, text);
+}
+
+#[test]
+fn plain_take_freezes_project_for_later_stage_labels_and_preserves_opaque_row_offsets() {
+    let mut p = Project::empty();
+    p.shows = vec![
+        Arc::new(Show::new("One", &[("First", "No fields")])),
+        Arc::new(Show::new("Two", &[("Second", "No fields")])),
+    ];
+    p.interchange_data = Some(Arc::new(json!({
+        "entries": { (p.shows[1].key.clone()): { "before": [
+            {"type":"audio", "name":"Private path"},
+            {"type":"section","name":"Morning"},
+            {"type":"section","name":"Afternoon","data":{"time":"invalid"}}
+        ]}}
+    })));
+    let first = Source::new(&p, 0, 0, true).unwrap();
+    let second = Source::new(&p, 1, 0, true).unwrap();
+    Arc::make_mut(&mut p.shows[1]).data["name"] = json!("Rehearsal");
+    p.interchange_data = None;
+    let fields = "{project_section} {show_name_next|gap} {show_name+2} {project_item_number}/{project_items_count}";
+    assert_eq!(
+        first.resolver(0, at_noon(), None).text(fields),
+        "Morning gap Two 1/5"
+    );
+    assert_eq!(
+        second
+            .resolver(0, at_noon(), None)
+            .text("{project_section} {show_name-2}"),
+        "Afternoon One"
+    );
+    assert_eq!(evaluate(&p, 0, fields), " Rehearsal  1/2");
+}
+
+#[test]
+fn time_fields_use_calendar_rollover_and_multi_day_countdowns() {
+    let end = Local.with_ymd_and_hms(2026, 1, 31, 23, 59, 59).unwrap();
+    let p = Project::empty();
+    let source = Source::new(&p, 0, 0, true).unwrap();
+    let mut r = source.resolver(0, end, None);
+    assert_eq!(
+        r.text("{time_date+1} {time_month+1} {time_month-1} {time_year+1}"),
+        "01 03 12 2027"
+    );
+    assert_eq!(
+        r.text("{time_hours+1}:{time_minutes+1}:{time_seconds+1}"),
+        "00:00:00"
+    );
+    assert_eq!(clock::timer_field("", 90_003, false), "1, 01:00:03");
+    assert_eq!(clock::timer_field("", -172_803, true), "-2, 00:03");
+    assert_eq!(clock::timer_field("seconds", 90_003, false), "90003");
+}
+
+#[test]
+fn literal_numeric_name_endings_win_before_offsets_and_indexes() {
+    let mut p = Project::empty();
+    let mut s = Show::new("Labels", &[("Footer", "Footer")]);
+    s.data["meta"] = json!({"Channel-2":"Second","Channel":"First","Room#4":"Fourth"});
+    s.data["dynamicValues"] =
+        json!({"txt_desk-2":["One and Two", "One", "Two"], "rss_headline#3":"News"});
+    p.shows[0] = Arc::new(s);
+    p.interchange_data = Some(Arc::new(json!({"manifest":{
+        "variables":{
+            "v#6":{"name":"Guest-2", "text":"Sam"},
+            "x":{"name":"Team","type":"text_set","textSetKeys":["Route-2","Room#4"],"textSets":[{"Route-2":"A","Room#4":"North"},{"Route-2":"B","Room#4":"South"}]},
+            "h":{"name":"Hidden#2","enabled":false,"type":"random_number","setName":"Blue","setLog":[{"number":"004"}]}
+        },
+        "timers":{"a":{"type":"counter","name":"Break","start":2},"b":{"type":"counter","name":"Break-2","start":67},"c":{"type":"counter","name":"Break#3","start":5}}
+    }})));
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{meta_channel-2} {meta_room#4} {timer_break-2} {timer_mp_break-2} {timer_seconds_break#3}"
+        ),
+        "Second Fourth 01:07 01 5"
+    );
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{$guest-2} {#var:v#6|guest} {$team__route-2#2} {$team__room#4} {variable_team__room#4#2}"
+        ),
+        "Sam Sam B North South"
+    );
+    assert_eq!(
+        evaluate(
+            &p,
+            0,
+            "{txt_desk-2#2} {rss_headline#3} {variable_set_hidden#2|missing} {$hidden#2_history|empty}"
+        ),
+        "Two News missing empty"
     );
 }

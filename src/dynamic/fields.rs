@@ -7,7 +7,11 @@ struct Section {
 }
 pub(super) struct ProjectInfo {
     names: Vec<String>,
+    name_index: usize,
     sections: Vec<Section>,
+    // Sorted by local clock and service order. Duplicates keep the first
+    // section at that time, as in FreeShow's closestPassedId lookup.
+    schedule: Vec<(chrono::NaiveTime, usize)>,
     current: usize,
     item: usize,
     count: usize,
@@ -15,33 +19,59 @@ pub(super) struct ProjectInfo {
 impl ProjectInfo {
     pub fn new(p: &Project, index: usize) -> Self {
         let mut info = Self {
-            names: vec![],
+            names: Vec::with_capacity(p.shows.len()),
+            name_index: 0,
             sections: vec![],
+            schedule: vec![],
             current: 0,
             item: 0,
             count: 0,
         };
         let store = p.interchange_data.as_deref().unwrap_or(&V::Null);
         for (i, show) in p.shows.iter().enumerate() {
-            info.names.push(show.name().into());
-            for entry in array(&store["entries"][&show.key]["before"]) {
-                info.count += 1;
-                if entry["type"] == "section" {
-                    info.sections.push(Section {
-                        title: scalar(&entry["name"]),
-                        notes: scalar(&entry["notes"]),
-                        time: scalar(&entry["data"]["time"]),
-                    });
-                }
-            }
+            info.entries(&store["entries"][&show.key]["before"]);
             info.count += 1;
             if i == index {
-                info.current = info.sections.len();
+                info.name_index = info.names.len();
+                info.current = info.sections.len().saturating_sub(1);
                 info.item = info.count;
             }
+            info.names.push(show.name().into());
         }
-        info.count += array(&store["after"]).len();
+        info.entries(&store["after"]);
+        info.schedule.sort_unstable();
+        info.schedule.dedup_by_key(|(at, _)| *at);
         info
+    }
+    fn entries(&mut self, entries: &V) {
+        for entry in array(entries) {
+            self.count += 1;
+            if entry["type"] == "section" {
+                let time = scalar(&entry["data"]["time"]);
+                if let Some(at) = clock::parse(&time) {
+                    self.schedule.push((at, self.sections.len()));
+                }
+                self.sections.push(Section {
+                    title: scalar(&entry["name"]),
+                    notes: scalar(&entry["notes"]),
+                    time,
+                });
+            } else if entry.is_object() {
+                // Opaque project rows occupy a place in show_name offsets,
+                // but paths, service data and private titles are not labels.
+                self.names.push(String::new());
+            }
+        }
+    }
+    fn active(&self, now: chrono::NaiveTime) -> usize {
+        if self.schedule.is_empty() {
+            return self.current;
+        }
+        let passed = self.schedule.partition_point(|(at, _)| *at <= now);
+        if passed == 0 {
+            return 0;
+        }
+        self.schedule[passed - 1].1
     }
 }
 fn cue_index(show: &Show, index: usize, offset: isize) -> Option<usize> {
@@ -95,26 +125,42 @@ fn show_text(show: &Show, indices: Range<usize>, divider: &str) -> String {
     join(show.cues[indices].iter().map(|c| c.text.as_str()), divider)
 }
 impl Resolver<'_> {
-    fn project_value(&mut self, key: &str, offset: isize) -> Option<String> {
+    pub(super) fn exact_name(&self, key: &str) -> bool {
+        if key.starts_with("#var:") {
+            return true;
+        }
+        if key.starts_with('$') || key.starts_with("variable_") {
+            return self.exact_variable(key);
+        }
+        if let Some(name) = key.strip_prefix("timer_") {
+            return clock::exact_timer(self, name);
+        }
+        if let Some(name) = key.strip_prefix("meta_") {
+            return self.meta(name).is_some();
+        }
+        (key.starts_with("txt_") || key.starts_with("rss_"))
+            && self.snapshots().iter().any(|map| !map[key].is_null())
+    }
+    fn meta(&self, field: &str) -> Option<&V> {
+        self.source.show.data["meta"]
+            .as_object()?
+            .iter()
+            .find(|(name, _)| normalized(name) == field)
+            .map(|(_, value)| value)
+    }
+    fn project_value(&self, key: &str, offset: isize) -> Option<String> {
         let s = self.source;
         if key == "show_name" && offset == 0 {
             return Some(s.show.name().into());
         }
-        if self.context.is_none()
-            && let Some(d) = self.desk
-        {
-            self.context = Some(Arc::new(ProjectInfo::new(d.project(), s.project_index)));
-        }
         let p = self.context.as_deref()?;
         let section = |n: isize| {
-            p.current
-                .checked_add_signed(n)?
-                .checked_sub(1)
-                .and_then(|ix| p.sections.get(ix))
+            let at = p.active(self.now.time()).checked_add_signed(n)?;
+            p.sections.get(at)
         };
         Some(match key {
-            "show_name" | "show_name_next" => s
-                .project_index
+            "show_name" | "show_name_next" => p
+                .name_index
                 .checked_add_signed(if key == "show_name_next" { 1 } else { offset })
                 .and_then(|i| p.names.get(i))
                 .cloned()
@@ -147,6 +193,8 @@ impl Resolver<'_> {
         if self.external
             && self.desk.is_some_and(|d| d.screen.dynamic.is_none())
             && [
+                "project_",
+                "active_project_name",
                 "show_",
                 "layout_",
                 "slide_",
@@ -259,11 +307,7 @@ impl Resolver<'_> {
             "show_text_full" => show_text(show, 0..show.cues.len(), "\n\n"),
             "active_project_name" => self.source.project_name.clone(),
             k if k.starts_with("scripture") => return scripture::field(show, index, k),
-            k if k.starts_with("meta_") => show.data["meta"]
-                .as_object()
-                .and_then(|m| m.iter().find(|(name, _)| normalized(name) == key[5..]))
-                .map(|(_, v)| scalar(v))
-                .unwrap_or_default(),
+            k if k.starts_with("meta_") => self.meta(&k[5..]).map(scalar).unwrap_or_default(),
             k if k.starts_with("time_") => return clock::calendar(k, self.now, offset),
             k if k.starts_with("timer_") => clock::timer(self, t),
             k if k.starts_with("audio_") || k.starts_with("video_") => return self.media(k),
@@ -307,6 +351,18 @@ impl Resolver<'_> {
 }
 
 impl Resolver<'_> {
+    fn snapshots(&self) -> [&V; 4] {
+        let s = self.source;
+        let show = &s.show.data;
+        let manifest = &s.metadata.as_deref().unwrap_or(&V::Null)["manifest"];
+        let slide = &show["slides"][&s.show.cues[self.index].id];
+        [
+            &slide["dynamicValues"],
+            &show["dynamicValues"],
+            &manifest["dynamicValues"],
+            &show["reference"]["data"],
+        ]
+    }
     fn snapshot(&self, key: &str, t: &Token<'_>) -> Option<String> {
         let known = matches!(
             key,
@@ -330,16 +386,7 @@ impl Resolver<'_> {
         if !known {
             return None;
         }
-        let s = self.source;
-        let show = &s.show.data;
-        let manifest = &s.metadata.as_deref().unwrap_or(&V::Null)["manifest"];
-        let slide = &show["slides"][&s.show.cues[self.index].id];
-        for map in [
-            &slide["dynamicValues"],
-            &show["dynamicValues"],
-            &manifest["dynamicValues"],
-            &show["reference"]["data"],
-        ] {
+        for map in self.snapshots() {
             let v = &map[key];
             if v.is_null() {
                 continue;
