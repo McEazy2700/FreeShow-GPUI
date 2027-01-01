@@ -175,6 +175,14 @@ jobs:
             exit 1
           }
           Write-Host "::notice::Windows Media Foundation encoded H.264 MP4 and verified dimensions, sample count and video track"
+      - name: Benchmark recording color conversion
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-media --lib nv12_benchmark -- --ignored --nocapture 2>&1 | Tee-Object -FilePath colors.log
+          if ($LASTEXITCODE) { throw "NV12 benchmark failed" }
+          $times = @(Select-String -Path colors.log -Pattern 'NV12 [0-9]+x[0-9]+ scalar')
+          if ($times.Count -ne 3) { throw "Expected three NV12 timings" }
+          $times | ForEach-Object { Write-Host "::notice::$($_.Line)" }
       - name: Check Windows capture against a covered synthetic window
         timeout-minutes: 15
         env:

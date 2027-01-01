@@ -1,5 +1,6 @@
 //! One H.264 track using the Windows Media Foundation sink writer. The caller
 //! owns the worker's COM apartment, capture clock and private staging folder.
+use super::color::nv12;
 use anyhow::{Context, Result, ensure};
 use std::{mem::MaybeUninit, os::windows::ffi::OsStrExt, path::Path, ptr, slice};
 use windows::{
@@ -156,67 +157,9 @@ impl Encoder {
     }
 }
 
-// Limited-range BT.709, fixed point with 14 fractional bits. NV12 is always
-// top-down. Average chroma across all four opaque pixels before rounding to
-// preserve colored text edges instead of sampling only the top-left pixel.
-fn nv12(bgra: &[u8], width: usize, dst: &mut [MaybeUninit<u8>]) {
-    let pixels = bgra.len() / 4;
-    let (luma, chroma) = dst.split_at_mut(pixels);
-    let stride = width * 4;
-    for ((rows, y), uv) in bgra
-        .chunks_exact(2 * stride)
-        .zip(luma.chunks_exact_mut(2 * width))
-        .zip(chroma.chunks_exact_mut(width))
-    {
-        let (top, bottom) = rows.split_at(stride);
-        let (upper, lower) = y.split_at_mut(width);
-        for (i, (a, b)) in top.chunks_exact(8).zip(bottom.chunks_exact(8)).enumerate() {
-            let mut r = 0;
-            let mut g = 0;
-            let mut blue = 0;
-            for (pair, out) in [(a, &mut *upper), (b, &mut *lower)] {
-                for j in 0..2 {
-                    let p = &pair[j * 4..];
-                    let (bb, gg, rr) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
-                    let value = (2991 * rr + 10064 * gg + 1016 * bb + 8192) >> 14;
-                    out[2 * i + j].write((16 + value) as u8);
-                    r += rr;
-                    g += gg;
-                    blue += bb;
-                }
-            }
-            let cb = (-1649 * r - 5547 * g + 7196 * blue + 32768) >> 16;
-            let cr = (7196 * r - 6536 * g - 660 * blue + 32768) >> 16;
-            uv[2 * i].write((128 + cb) as u8);
-            uv[2 * i + 1].write((128 + cr) as u8);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn top_down_bgra_becomes_limited_range_nv12() {
-        let red = [0, 0, 255, 255];
-        let green = [0, 255, 0, 255];
-        let blue = [255, 0, 0, 255];
-        let white = [255; 4];
-        let black = [0, 0, 0, 255];
-        let input = [
-            red, red, blue, blue, red, red, blue, blue, red, green, white, black, blue, white,
-            black, white,
-        ]
-        .concat();
-        let mut output = [MaybeUninit::new(0xcc); 24];
-        nv12(&input, 4, &mut output);
-        // Even an unwritten slot is initialized to the sentinel above.
-        let frame = output.map(|v| unsafe { v.assume_init() });
-        assert_eq!(&frame[..8], &[63, 63, 32, 32, 63, 63, 32, 32]);
-        assert_eq!(&frame[8..16], &[63, 173, 235, 16, 32, 235, 16, 235]);
-        assert_eq!(&frame[16..], &[102, 240, 240, 118, 128, 128, 128, 128]);
-    }
 
     // Inspect the container structure, never just matching four-byte strings
     // which might occur by chance in compressed video data.

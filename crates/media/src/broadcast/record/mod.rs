@@ -12,6 +12,8 @@ use std::{
     },
     thread::JoinHandle,
 };
+#[cfg(any(windows, test))]
+mod color;
 #[cfg(windows)]
 mod encoder;
 
