@@ -66,6 +66,7 @@ impl Desk {
         self.playlist_action(Button::New, w, cx).unwrap();
         self.playlist_action(Button::Append(0), w, cx).unwrap();
         self.playlist_action(Button::Duplicate(0), w, cx).unwrap();
+        self.exercise_playlist_browser(w, cx);
         self.exercise_cue_effects(w, cx);
         self.playlist_action(Button::Select(1), w, cx).unwrap();
         self.audio

@@ -118,6 +118,12 @@ impl Desk {
         let applied = cue.effects.clone();
         let start_ms = cue.start_ms;
         let source = a.current().songs[index].clone();
+        let imported = a
+            .current()
+            .extra
+            .get(super::interchange::REVIEWED)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
         if matches!(action, Open) {
             let mut panel = Panel::default();
             if let Some(v) = applied {
@@ -151,9 +157,12 @@ impl Desk {
                 panel.work = Some(work.clone());
                 let settings = panel.settings;
                 let home = crate::home();
-                let job = cx
-                    .background_executor()
-                    .spawn(async move { render::run(&home, &source, settings, &token) });
+                let job = cx.background_executor().spawn(async move {
+                    if imported {
+                        super::interchange::check_track(&source)?;
+                    }
+                    render::run(&home, &source, settings, &token)
+                });
                 cx.spawn_in(w, async move |this, cx| {
                     let result = job.await;
                     let _ = this.update_in(cx, |d, _, cx| {

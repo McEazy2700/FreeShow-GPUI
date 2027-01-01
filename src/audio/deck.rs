@@ -126,6 +126,14 @@ impl<T: Stream> Voice<T> {
             .filter(|fx| !fx.bypass)
             .map(|fx| fx.path(&crate::home()))
             .transpose()?;
+        if list
+            .extra
+            .get(super::interchange::REVIEWED)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            super::interchange::check_track(processed.as_deref().unwrap_or(&list.songs[i]))?;
+        }
         // The selected audio route, transitions and cue points remain identical.
         let stream = T::start(
             processed.as_deref().unwrap_or(&list.songs[i]),

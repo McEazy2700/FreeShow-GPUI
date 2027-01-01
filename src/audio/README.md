@@ -33,3 +33,13 @@ The effects tests process generated sample data in temporary directories. They c
 ### Desktop regression
 
 The [effects screenshot](../../docs/audio-effects.png) shows the review step with a generated calibration signal and idle decks. In an isolated 1920×1280 Xvfb session with xfwm4, run `FREESHOW_TEST_DISPLAY=$DISPLAY /usr/bin/python3 scripts/audio_effects.py OUTPUT_DIR target/debug/freeshow-gpui`. The script uses a private profile, clicks the native controls and verifies both the stored settings and the resulting PCM peaks. See [the test script](../../scripts/audio_effects.py) for the fixture.
+
+## Browse and exchange playlists
+
+Choose **Audio → Playlists → Browse** to see the saved playlists alphabetically, with track counts. **Open** selects a list for editing without starting playback. Save any pending cue or playlist edits before switching. A playing deck keeps the version it started with.
+
+- **Import playlist** opens a UTF-8 `.m3u` or `.m3u8` file or FreeShow's `Config/settings_synced.json`. FreeShow imports read the `audioPlaylists` collection only. Use the arrows to choose a playlist. Its name, order, shuffle, loop, auto-next, crossfade and volume are preserved. Ineligible playlists are counted and excluded.
+- Review the displayed local paths before choosing **Import as new**. Relative paths resolve against the selected file's directory. The app checks each referenced file for a supported local audio header, then saves a new playlist under a fresh identifier. A missing file prevents that playlist from being saved. Closing the browser cancels the pending import. Importing neither copies the tracks nor changes a playing deck.
+- **Export M3U8** writes the selected saved playlist's name, ordered original paths and cue labels into a new UTF-8 file. Repeated entries remain separate. Tracks under the export folder use relative paths. **Other tracks use absolute paths, which can reveal usernames and folder names.** Review before sharing. M3U files omit trims, fades, processing, volume and playback options. No sound files are embedded. Choose a fresh destination name because existing files are never replaced.
+
+The import limit is 8 MiB, 256 playlists and 4096 tracks total per file. M3U supports `#PLAYLIST` and `#EXTINF` names. Duration hints do not change cue times. Streaming playlists, URLs, UNC paths, Windows mapped network drives, special devices, symbolic links, Windows reparse points and nested playlist references are rejected. Use trusted files on a local disk. A mounted remote filesystem on Unix can appear to be an ordinary directory.

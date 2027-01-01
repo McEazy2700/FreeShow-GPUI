@@ -4,8 +4,10 @@ use super::*;
 use freeshow_media::Control;
 #[path = "../api/playlist.rs"]
 mod api_playlist;
+mod browse;
 mod deck;
 mod effects;
+mod interchange;
 mod model;
 mod panel;
 #[cfg(test)]
@@ -34,6 +36,7 @@ fn read() -> Result<Lists> {
 #[derive(Clone, Copy, Debug)]
 enum Button {
     Import,
+    Browse(browse::Action),
     Fx(effects::Action),
     Switch(isize),
     New,
@@ -73,6 +76,7 @@ pub(super) struct Library {
     target: usize,
     selected: Option<usize>,
     effects: Option<effects::Panel>,
+    browser: Option<browse::Browser>,
     confirm: bool,
     load_error: Option<String>,
     name: Field,
@@ -118,6 +122,7 @@ impl Library {
             key,
             selected: None,
             effects: None,
+            browser: None,
             target: 0,
             confirm: false,
             load_error,
@@ -253,6 +258,7 @@ impl Desk {
             a.confirm = false;
         }
         match button {
+            Button::Browse(action) => return self.browse_playlists(action, w, cx),
             Button::Fx(op) => return self.cue_effect_action(op, w, cx),
             Button::Import => {
                 self.handle(Open("Audio"), w, cx);

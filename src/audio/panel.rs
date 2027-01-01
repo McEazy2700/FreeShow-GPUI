@@ -57,17 +57,31 @@ impl Desk {
                             .text_color(crate::theme::chrome(0xff58b3))
                             .child("Audio playlists"),
                     )
-                    .child(fill(format!("{} playlists", a.lists.len())))
-                    .child(button(cx, "New", Button::New))
-                    .child(button(
-                        cx,
-                        if a.confirm {
-                            "Confirm deletion"
-                        } else {
-                            "Delete"
-                        },
-                        Button::Delete,
-                    )),
+                    .child(fill(if a.lists.len() == 1 {
+                        "1 playlist".into()
+                    } else {
+                        format!("{} playlists", a.lists.len())
+                    }))
+                    .when(a.browser.is_none() && a.load_error.is_none(), |line| {
+                        line.child(button(cx, "Browse", Button::Browse(browse::Action::Open)))
+                            .child(button(cx, "New", Button::New))
+                            .child(button(
+                                cx,
+                                if a.confirm {
+                                    "Confirm deletion"
+                                } else {
+                                    "Delete"
+                                },
+                                Button::Delete,
+                            ))
+                    })
+                    .when(a.browser.is_some(), |line| {
+                        line.child(button(
+                            cx,
+                            "Close browser",
+                            Button::Browse(browse::Action::Close),
+                        ))
+                    }),
             );
         if let Some(error) = &a.load_error {
             return main
@@ -136,6 +150,9 @@ impl Desk {
                 );
             }
             page = page.child(strip);
+        }
+        if let Some(b) = &a.browser {
+            return main.child(page.child(b.view(a, cx)));
         }
         page = page
             .child(
