@@ -9,7 +9,7 @@ use gpui::{Div, ObjectFit, WindowTextSystem, canvas, div, img, prelude::*, px};
 type P = [f32; 2];
 type Rect = [f32; 4];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Anchor {
     Ratio(f32),
     Pixel(f32),
@@ -55,7 +55,7 @@ fn angle(s: &str) -> Option<f32> {
     None
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Rotation {
     degrees: f32,
     design: P,
@@ -106,8 +106,32 @@ fn has_ink(l: &Layer) -> bool {
 
 impl Rotation {
     pub(crate) fn read(style: &str, layer: &Layer) -> Option<Self> {
-        if !style.contains("rotat")
-            || layer.camera.is_some()
+        if !style.contains("rotat") {
+            return None;
+        }
+        let r = Self::editable(style, layer)?.visible()?;
+        if has_ink(layer) {
+            crate::animation::warm()
+        }
+        Some(r)
+    }
+
+    pub(crate) fn degrees(self) -> f32 {
+        self.degrees
+    }
+    pub(crate) fn visible(self) -> Option<Self> {
+        (0.01..359.995).contains(&self.degrees).then_some(self)
+    }
+    pub(crate) fn at(self, angle: f32) -> Self {
+        let degrees = (angle.rem_euclid(360.) * 100.).round() * 0.01;
+        Self {
+            degrees: degrees.rem_euclid(360.),
+            ..self
+        }
+    }
+
+    pub(crate) fn editable(style: &str, layer: &Layer) -> Option<Self> {
+        if layer.camera.is_some()
             || layer.video.is_some()
             || layer.crop.is_some()
             || layer.scrolling.is_some()
@@ -121,14 +145,15 @@ impl Rotation {
         {
             return None;
         }
-        let mut r = Self::parse(style)?;
+        let mut r = Self::simple(style)?;
         r.design = [layer.bounds[2], layer.bounds[3]];
-        if has_ink(layer) {
-            crate::animation::warm();
-        }
         Some(r)
     }
+    #[cfg(test)]
     fn parse(style: &str) -> Option<Self> {
+        Self::simple(style)?.visible()
+    }
+    fn simple(style: &str) -> Option<Self> {
         let mut degrees = angle(css(style, "rotate").unwrap_or("none"))?;
         if let Some(t) = css(style, "transform").filter(|s| *s != "none") {
             let (name, args) = t.strip_suffix(')')?.split_once('(')?;
@@ -138,9 +163,6 @@ impl Rotation {
             degrees += angle(args)?;
         }
         let degrees = degrees.rem_euclid(360.);
-        if !(0.01..359.99).contains(&degrees) {
-            return None;
-        }
         let mut parts = css(style, "transform-origin")
             .unwrap_or("center")
             .split_ascii_whitespace();

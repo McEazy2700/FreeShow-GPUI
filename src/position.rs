@@ -1,5 +1,6 @@
 //! Slide editor geometry is expressed in design pixels regardless of the
 //! operator's display scale. The editor owns its draft until Apply.
+mod angle;
 mod canvas;
 mod gesture;
 pub(crate) use gesture::Drag;
@@ -47,6 +48,7 @@ pub struct Group {
     pub(crate) discard_pending: bool,
     pub(super) ids: BTreeSet<usize>,
     moved: BTreeMap<usize, Rect>,
+    turns: BTreeMap<usize, crate::rotation::Rotation>,
 }
 impl Group {
     pub(super) fn clear_selection(&mut self) {
@@ -64,20 +66,21 @@ impl Group {
         !self.ids.is_empty()
     }
     pub fn changed(&self) -> bool {
-        !self.moved.is_empty()
+        !self.moved.is_empty() || !self.turns.is_empty()
     }
     pub fn preview(&self, layers: &mut [Layer]) {
         for l in layers {
+            l.rotation = self.rotation_of(l);
             if let Some(rect) = self.moved.get(&l.item) {
                 l.bounds = *rect;
             }
         }
     }
     pub fn commit(&self, items: &mut V) -> anyhow::Result<()> {
-        if self.moved.is_empty() {
+        if !self.changed() {
             return Ok(());
         }
-        for &i in self.moved.keys() {
+        for &i in self.moved.keys().chain(self.turns.keys()) {
             let item = &items[i];
             anyhow::ensure!(item.is_object(), "Item no longer exists");
             anyhow::ensure!(
@@ -89,6 +92,7 @@ impl Group {
                 "Unsupported item style"
             );
         }
+        self.commit_turns(items)?;
         for (&i, rect) in &self.moved {
             let style = &mut items[i]["style"];
             for (key, v) in ["left", "top", "width", "height"].into_iter().zip(rect) {
@@ -143,10 +147,11 @@ impl Hit {
 impl Editor {
     fn selection_turn(&self) -> Option<crate::rotation::Rotation> {
         if !self.position.active() {
-            return self.style.rotation;
+            return self.position.rotation_of(&self.style);
         }
         let single = self.position.single()?;
-        self.cue.layers.iter().find(|l| l.item == single)?.rotation
+        self.position
+            .rotation_of(self.cue.layers.iter().find(|l| l.item == single)?)
     }
     fn group_rects(&self) -> Vec<(usize, Rect)> {
         if !self.position.active() {
@@ -184,6 +189,7 @@ impl Editor {
         if self.position.changed() {
             self.position.checkpoint();
             self.position.moved.clear();
+            self.position.turns.clear();
         }
         self.position.clear_selection();
     }
@@ -407,6 +413,7 @@ impl Desk {
                     .border_color(rgb(if editable { 0xf0008c } else { 0xe1b971 })),
             );
             if editable {
+                view = self.turn_handle(view, [x, y, w, h], scale, cx);
                 for grip in Grip::ALL {
                     let [a, b] = grip.position([x, y, w, h], scale);
                     view = view.child(

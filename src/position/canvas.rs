@@ -95,7 +95,11 @@ pub(crate) fn remove(show: &mut Show, cue: &Cue, ids: &BTreeSet<usize>) -> Resul
     Ok(())
 }
 
-type Positions = BTreeMap<usize, Rect>;
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Positions {
+    pub(super) moved: BTreeMap<usize, Rect>,
+    pub(super) turns: BTreeMap<usize, crate::rotation::Rotation>,
+}
 
 #[derive(Default)]
 pub(super) struct History {
@@ -104,8 +108,25 @@ pub(super) struct History {
 }
 
 impl Group {
+    pub(super) fn snapshot(&self) -> Positions {
+        Positions {
+            moved: self.moved.clone(),
+            turns: self.turns.clone(),
+        }
+    }
+    pub(super) fn replace(&mut self, snapshot: Positions) -> Positions {
+        Positions {
+            moved: std::mem::replace(&mut self.moved, snapshot.moved),
+            turns: std::mem::replace(&mut self.turns, snapshot.turns),
+        }
+    }
     pub(super) fn checkpoint(&mut self) {
-        self.record(self.moved.clone());
+        self.record(self.snapshot());
+    }
+    pub(super) fn checkpoint_key(&mut self, repeat: bool) {
+        if !repeat || self.history.past.is_empty() || !self.history.future.is_empty() {
+            self.checkpoint()
+        }
     }
     pub(super) fn record(&mut self, previous: Positions) {
         if self.history.past.len() >= 64 {
@@ -119,16 +140,14 @@ impl Group {
             let Some(next) = self.history.future.pop() else {
                 return false;
             };
-            self.history
-                .past
-                .push_back(std::mem::replace(&mut self.moved, next));
+            let previous = self.replace(next);
+            self.history.past.push_back(previous);
         } else {
             let Some(prev) = self.history.past.pop_back() else {
                 return false;
             };
-            self.history
-                .future
-                .push(std::mem::replace(&mut self.moved, prev));
+            let current = self.replace(prev);
+            self.history.future.push(current);
         }
         true
     }
@@ -247,7 +266,15 @@ impl Desk {
             "down" => Some((1, step)),
             _ => None,
         };
-        if !m.alt
+        if m.alt && !primary && matches!(k, "right" | "left") {
+            let delta = if m.shift { 15. } else { 1. };
+            let result = self.turn_selection(
+                None,
+                if k == "left" { -delta } else { delta },
+                event.is_held,
+            );
+            self.status = result.err().map(|e| e.to_string()).unwrap_or_default();
+        } else if !m.alt
             && !m.shift
             && let Some((axis, amount)) = arrow
         {

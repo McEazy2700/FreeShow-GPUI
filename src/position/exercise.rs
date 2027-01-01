@@ -93,6 +93,7 @@ impl Desk {
         };
         self.handle(Cmd::Page("Edit"), w, cx);
         self.exercise_resize_history();
+        self.exercise_turn_controls(w, cx);
         let cue = self.selection.cue;
         let before = self.show().data.clone();
         let depth = self.undo.len();

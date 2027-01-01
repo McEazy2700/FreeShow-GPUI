@@ -14,7 +14,7 @@ A missing origin means the center. The renderer also accepts `rotateZ()`, the CS
 
 ## Editing
 
-Click a rotated item inside its tilted box. The empty corners of the surrounding rectangle pass clicks through to lower items. The eight handles on a single selection follow the outer bounds. Dragging a handle scales the item proportionally. Apply stores the updated source coordinates and retains the transform, including a custom origin. Undo restores the previous coordinates. Group placement, alignment tools, keyboard nudge limits and position fields still operate on source boxes. The editor preserves imported angles and does not yet offer a rotation handle.
+Click a rotated item inside its tilted box. The empty corners of the surrounding rectangle pass clicks through to lower items. The eight handles on a single selection follow the outer bounds. Dragging a handle scales the item proportionally. Apply stores the updated source coordinates and retains the transform, including a custom origin. Undo restores the previous coordinates. Group placement, alignment tools, keyboard nudge limits and position fields still operate on source boxes. Drag the orange rotation handle, type an angle in **Degrees**, or use Alt plus Left or Right. See [editing slide items](../position/README.md) for shortcuts and multiple selection. Angle edits use a single upstream-compatible `transform:rotate(...deg)` and preserve the original transform origin.
 
 ## Drawing and limits
 

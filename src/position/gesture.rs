@@ -1,12 +1,12 @@
 //! A gesture always measures from the initial pointer and layer boxes. Do not
 //! use the rounded last preview as input to the next event.
 use super::{H, Rect, W, enclosing, mapped};
+use super::{angle::Twist, canvas::Positions};
 use crate::{Desk, Editor, V, string};
 use gpui::{
     Context, CursorStyle, Div, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Window, prelude::*,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Grip {
@@ -103,7 +103,8 @@ pub(crate) struct Drag {
     transformed: bool,
     turn: Option<crate::rotation::Rotation>,
     pub(super) guides: [Option<f32>; 2],
-    before: Option<BTreeMap<usize, Rect>>,
+    before: Option<Positions>,
+    twist: Option<Twist>,
     pub(super) toggle_on_click: Option<usize>,
 }
 
@@ -130,12 +131,19 @@ impl Drag {
             turn: None,
             guides: [None; 2],
             before: None,
+            twist: None,
             toggle_on_click: None,
         })
     }
 
     fn collect(&mut self, e: &Editor, items: &V) {
-        self.transformed = self.rects.iter().any(|(id, _)| transformed(&items[*id]));
+        let changed = |id: usize| {
+            e.position
+                .turns
+                .get(&id)
+                .map_or_else(|| transformed(&items[id]), |turn| turn.visible().is_some())
+        };
+        self.transformed = self.rects.iter().any(|(id, _)| changed(*id));
         if self.transformed {
             self.turn = e.selection_turn();
             return;
@@ -146,7 +154,7 @@ impl Drag {
                 .rects
                 .binary_search_by_key(&l.item, |(id, _)| *id)
                 .is_ok()
-                || transformed(&items[l.item])
+                || changed(l.item)
             {
                 continue;
             }
@@ -339,16 +347,19 @@ impl Editor {
             return;
         }
         drag.toggle_on_click = None;
+        if let Some(twist) = &drag.twist {
+            drag.before.get_or_insert_with(|| self.position.snapshot());
+            twist.update(&mut self.position, pointer, mods);
+            return;
+        }
         let bounds = drag.apply(pointer, mods);
         if bounds == drag.bounds && drag.before.is_none() {
             return;
         }
-        let previous = drag
-            .before
-            .get_or_insert_with(|| self.position.moved.clone());
+        let previous = drag.before.get_or_insert_with(|| self.position.snapshot());
         for &(id, r) in &drag.rects {
             if bounds == drag.bounds {
-                if let Some(old) = previous.get(&id) {
+                if let Some(old) = previous.moved.get(&id) {
                     self.position.moved.insert(id, *old);
                 } else {
                     self.position.moved.remove(&id);
@@ -367,8 +378,8 @@ impl Editor {
         };
         if let Some(before) = drag.before {
             if cancel {
-                self.position.moved = before;
-            } else if self.position.moved != before {
+                self.position.replace(before);
+            } else if self.position.moved != before.moved || self.position.turns != before.turns {
                 self.position.record(before);
             }
         }
@@ -377,6 +388,13 @@ impl Editor {
 }
 
 impl Desk {
+    pub(super) fn start_turn(&mut self, ev: &MouseDownEvent, scale: f32, twist: Twist) {
+        self.start_gesture(ev, scale, Grip::Move, None);
+        if let Some(d) = &mut self.editor.drag {
+            d.twist = Some(twist)
+        }
+    }
+
     pub(super) fn start_gesture(
         &mut self,
         ev: &MouseDownEvent,
