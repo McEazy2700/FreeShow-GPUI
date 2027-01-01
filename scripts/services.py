@@ -35,7 +35,21 @@ def run(binary,folder):
             time.sleep(.8)
             settings=grab(desk,"services-settings")
             dy=settings.height-760
-            click(desk,(630,409+dy))
+            # Settings rows change as tools are added. Locate the visible
+            # Services label rather than relying on the number of rows.
+            def services_row():
+                shot=grab(desk,"services-settings")
+                left=shot.width//2-190
+                crop=shot.crop((left,201,left+380,491)).convert("L")
+                crop.resize((760,580)).point(lambda v:255-v).save(OUT/"services-options.png")
+                data=subprocess.check_output([
+                    "tesseract",str(OUT/"services-options.png"),"stdout","--psm","6","tsv"
+                ],text=True,stderr=subprocess.DEVNULL)
+                for row in data.splitlines():
+                    cells=row.split("\t")
+                    if len(cells)==12 and cells[-1].lower()=="services":
+                        return shot.width//2,201+int(cells[7])//2+int(cells[9])//4
+            click(desk,wait_for(services_row))
             time.sleep(.8)
             grab(desk,"services-start")
             click(desk,(465,291+dy))

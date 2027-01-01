@@ -11,6 +11,15 @@ use anyhow::{Context as _, Result};
 use gpui::{Context, KeyDownEvent, ScrollStrategy, UniformListScrollHandle, Window};
 use std::{collections::HashMap, sync::OnceLock};
 
+gpui::actions!(setup, [NextControl, PreviousControl]);
+
+pub(crate) fn bindings(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", NextControl, Some("Welcome")),
+        gpui::KeyBinding::new("shift-tab", PreviousControl, Some("Welcome")),
+    ]);
+}
+
 type Strings = [String; 9];
 fn labels(index: usize) -> &'static Strings {
     static LABELS: OnceLock<HashMap<String, Strings>> = OnceLock::new();

@@ -10,7 +10,7 @@ from startup import close_window
 from visual import OUT, grab, send, wait_for, window
 
 
-def run(binary, data, repeat):
+def run(binary, data, repeat, guide=False):
     profile = data / "FreeShow-GPUI"
     env = dict(os.environ, XDG_DATA_HOME=str(data), FREESHOW_FRAME_PROBE="1", LANG="C.UTF-8", LC_ALL="C.UTF-8")
     with (OUT / "welcome.log").open("ab") as log:
@@ -37,6 +37,20 @@ def run(binary, data, repeat):
                 time.sleep(.35)
                 grab(desk, "welcome-clock")
                 send("Escape")
+                if guide:
+                    send("g")
+                    wait_for(lambda: "GUIDE" in read("guide-intro"))
+                    send("Right")
+                    wait_for(lambda: "PROJECTS" in read("guide-projects"))
+                    # Verify each highlighted pane after presentation, since
+                    # software rendering may lag behind a burst of keys.
+                    for index in range(2, 15):
+                        send("Right")
+                        expected = {4:"DRAWER", 8:"CREATING", 11:"OUTPUT", 14:"EDITING"}
+                        if index in expected:
+                            wait_for(lambda: expected[index] in read("guide-" + str(index)))
+                    send("End")
+                    wait_for(lambda: "BASICS" in read("guide-end"))
                 send("Return")
                 wait_for(lambda: marker.exists())
             assert marker.read_text().strip() == "24"
@@ -63,3 +77,6 @@ if __name__ == "__main__":
         saved = run(exe, root, False)
         assert run(exe, root, True) == saved
         print("New profile, clock preference, keyboard setup and reopening verified")
+    with tempfile.TemporaryDirectory() as folder:
+        run(exe, Path(folder), False, guide=True)
+        print("Native guide, keyboard navigation and clean exit verified")
