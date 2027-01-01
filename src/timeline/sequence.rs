@@ -28,6 +28,7 @@ impl Scope {
             actions(&timeline).len() <= LIMIT,
             "Too many timeline events"
         );
+        super::edit::validate_edit(p, s, i, self, &timeline)?;
         match self {
             Self::Project => {
                 let prior = p
@@ -168,10 +169,11 @@ impl Plan {
             .map(|e| e.time + e.duration)
             .max()
             .unwrap_or(0)
+            .max(plan.end)
             .max(1000);
         Ok(plan)
     }
-    fn push(&mut self, time: u64, op: Operation, duration: u64) -> Result<()> {
+    pub(super) fn push(&mut self, time: u64, op: Operation, duration: u64) -> Result<()> {
         ensure!(
             self.events.len() < LIMIT && time <= MAX && duration <= MAX - time,
             "Timeline limit exceeded"
@@ -259,7 +261,15 @@ impl Plan {
                         .iter()
                         .position(|v| v == path)
                         .context("Import the timeline media into this project")?;
-                    let duration = (row["duration"].as_f64().unwrap_or(0.) * 1000.).round() as u64;
+                    ensure!(
+                        kind != "video" || crate::video::video(path),
+                        "Choose a video file"
+                    );
+                    let duration = row
+                        .get("duration")
+                        .map(super::commands::duration)
+                        .transpose()?
+                        .unwrap_or(0);
                     self.push(
                         time,
                         if kind == "audio" {
@@ -270,24 +280,7 @@ impl Plan {
                         duration,
                     )?;
                 }
-                "action" => {
-                    let names = data["triggers"]
-                        .as_array()
-                        .context("No triggers on action")?;
-                    ensure!(names.len() <= 64, "Too many triggers");
-                    for name in names {
-                        let name = string(name);
-                        ensure!(
-                            COMMANDS.contains(&name),
-                            "Unsupported timeline command {name}"
-                        );
-                        self.push(
-                            time,
-                            Operation::Command(name.into(), data["actionValues"][name].clone()),
-                            0,
-                        )?;
-                    }
-                }
+                "action" => self.commands(p, time, data)?,
                 _ => anyhow::bail!("Unsupported timeline event {kind}"),
             }
         }
@@ -360,6 +353,10 @@ pub const COMMANDS: &[&str] = &[
     "id_pause_timer",
     "name_start_timer",
     "name_pause_timer",
+    "name_stop_timer",
+    "id_select_overlay",
+    "name_select_overlay",
+    "clear_overlay",
     "index_select_overlay",
     "pause_timers",
 ];
