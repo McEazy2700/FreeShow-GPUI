@@ -77,7 +77,52 @@ pub(super) fn background(s: &str) -> Result<Option<(u32, u32)>> {
 pub(super) fn new_item(kind: &str) -> Result<V> {
     let mut item = ITEMS.get(kind).context("Unsupported effect layer")?.clone();
     item["type"] = json!(kind);
+    if kind == "cycle" {
+        let stops = [0.18, 0.25, 0.3, 0.7, 0.8, 0.88];
+        let colors = item["colors"].as_array().unwrap();
+        item["phases"] = V::Array(
+            stops
+                .iter()
+                .zip(colors)
+                .map(|(stop, color)| json!({"stop":stop,"color":color}))
+                .collect(),
+        );
+    }
     Ok(item)
+}
+
+/// FreeShow places mesh gradients inside a design-pixel inset. Drawing the
+/// lattice directly into this rectangle also bounds the number of paint calls.
+pub(super) fn mesh_rect(v: &V) -> Result<Option<[f32; 4]>> {
+    let crop = &v["cropped"];
+    if v["type"] != "mesh_gradient" || crop.is_null() {
+        return Ok(None);
+    }
+    ensure!(crop.is_object(), "Invalid gradient crop");
+    let inset = |k: &str, extent: f32| -> Result<f32> {
+        let Some(n) = crop.get(k) else { return Ok(0.) };
+        let n = n.as_f64().context("Use pixel insets for a gradient")? as f32;
+        ensure!((0.0..extent).contains(&n), "Invalid gradient inset");
+        Ok(n)
+    };
+    let x0 = inset("left", 1920.)?;
+    let y0 = inset("top", 1080.)?;
+    let x1 = 1920. - inset("right", 1920.)?;
+    let y1 = 1080. - inset("bottom", 1080.)?;
+    ensure!(x1 - x0 >= 1. && y1 - y0 >= 1., "Gradient crop is empty");
+    Ok(Some([x0, y0, x1, y1]))
+}
+
+pub(super) fn palette_stops(colors: &V) -> Result<V> {
+    let list = colors.as_array().context("Choose a color palette")?;
+    ensure!((2..=64).contains(&list.len()), "Choose 2 to 64 colors");
+    let last = (list.len() - 1) as f64;
+    Ok(V::Array(
+        list.iter()
+            .enumerate()
+            .map(|(i, color)| json!({"stop":i as f64/last,"color":color}))
+            .collect(),
+    ))
 }
 
 fn validate_number(k: &str, n: f64) -> Result<()> {
@@ -142,6 +187,9 @@ pub(super) fn layer(v: &V) -> Result<V> {
             parse_color(string(input))?;
         }
     }
+    if name == "cycle" && v.get("phases").is_none() && v.get("colors").is_none() {
+        item["phases"] = new_item("cycle")?["phases"].clone();
+    }
     if name == "cycle"
         && let Some(phases) = item.get("phases")
     {
@@ -160,6 +208,7 @@ pub(super) fn layer(v: &V) -> Result<V> {
             parse_color(string(&phase["color"]))?;
             prev = stop;
         }
+        item["colors"] = V::Array(list.iter().map(|p| p["color"].clone()).collect());
     }
     Ok(item)
 }
@@ -557,5 +606,31 @@ mod tests {
         assert!(once.animating());
         once.since -= Duration::from_secs(6);
         assert!(!once.animating());
+    }
+
+    #[test]
+    fn mesh_crop_uses_design_pixels_and_requires_a_nonempty_viewport() {
+        let mesh = |left: f64| json!({"type":"mesh_gradient","cropped":{"left":left,"top":20,"bottom":40,"right":600}});
+        assert_eq!(
+            super::mesh_rect(&mesh(420.)).unwrap(),
+            Some([420., 20., 1320., 1040.])
+        );
+        assert!(super::mesh_rect(&mesh(1320.)).is_err());
+        assert!(super::mesh_rect(&mesh(-1.)).is_err());
+        assert!(parse("bad", &json!({"name":"Test","items":[mesh(1321.)]})).is_err());
+    }
+    #[test]
+    fn color_cycle_compiles_free_show_alpha_stops_and_exports_a_revised_palette() {
+        let doc = json!({"name":"Sky","items":[{"type":"cycle","phases":[{"stop":0.2,"color":"#00ff0000"},{"stop":0.7,"color":"#018fff"}]}]});
+        let spec = parse("sky", &doc).unwrap();
+        assert_eq!(
+            spec.layers[0].stops,
+            [(0.2, (0x00ff00, 0.)), (0.7, (0x018fff, 1.))]
+        );
+        let native = super::palette_stops(&json!(["#f00", "#0f0", "#00f"])).unwrap();
+        assert_eq!(native[1], json!({"stop":0.5,"color":"#0f0"}));
+        let default = parse("day", &json!({"name":"Day","items":[{"type":"cycle"}]})).unwrap();
+        assert_eq!(default.layers[0].stops.first().unwrap().0, 0.18);
+        assert_eq!(default.layers[0].stops.last().unwrap().0, 0.88);
     }
 }

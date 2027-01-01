@@ -8,7 +8,7 @@ fn rotate(x: f32, y: f32, angle: f32) -> (f32, f32) {
     let (s, c) = angle.sin_cos();
     (x * c - y * s, x * s + y * c)
 }
-fn phase(stops: &[(f32, u32)], u: f32) -> u32 {
+fn phase(stops: &[(f32, (u32, f32))], u: f32) -> (u32, f32) {
     let i = stops.partition_point(|(at, _)| *at <= u);
     if i == 0 {
         return stops[0].1;
@@ -18,7 +18,8 @@ fn phase(stops: &[(f32, u32)], u: f32) -> u32 {
         return c;
     }
     let (b, d) = stops[i];
-    mix(c, d, ((u - a) / (b - a).max(f32::EPSILON)).clamp(0., 1.))
+    let k = ((u - a) / (b - a).max(f32::EPSILON)).clamp(0., 1.);
+    (mix(c.0, d.0, k), c.1 * (1. - k) + d.1 * k)
 }
 impl Paint<'_> {
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, a: f32) {
@@ -78,14 +79,10 @@ impl Paint<'_> {
         let color = |i: usize| l.palette[i % l.palette.len()];
         match string(&l.item["type"]) {
             "circle" | "triangle" | "rectangle" => self.shape(l, t),
-            "cycle" => self.rect(
-                0.,
-                0.,
-                1920.,
-                1080.,
-                phase(&l.stops, (t / 30.).rem_euclid(1.)),
-                1.,
-            ),
+            "cycle" => {
+                let (color, alpha) = phase(&l.stops, (t / 24.).rem_euclid(1.));
+                self.rect(0., 0., 1920., 1080., color, alpha);
+            }
             "bubbles" => {
                 let pulse = elapsed * l.f("pulseSpeed");
                 let variation = l.f("maxSizeVariation");
@@ -371,9 +368,9 @@ impl Paint<'_> {
 mod tests {
     #[test]
     fn phase_holds_endpoints_and_mixes_intermediate_colors() {
-        let points = [(0.25, 0), (0.75, 0xffffff)];
-        assert_eq!(super::phase(&points, 0.), 0);
-        assert_eq!(super::phase(&points, 0.8), 0xffffff);
-        assert_eq!(super::phase(&points, 0.5), 0x808080);
+        let points = [(0.25, (0, 0.)), (0.75, (0xffffff, 1.))];
+        assert_eq!(super::phase(&points, 0.), (0, 0.));
+        assert_eq!(super::phase(&points, 0.8), (0xffffff, 1.));
+        assert_eq!(super::phase(&points, 0.5), (0x808080, 0.5));
     }
 }
