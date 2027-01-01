@@ -15,7 +15,7 @@ import threading
 import time
 
 from gi.repository import Gio, GLib
-from desktop import count, fixture
+from desktop import count, fixture, open_captions
 from selection import click
 from startup import close_window
 from visual import OUT, display, grab, send, wait_for, window, x
@@ -207,10 +207,7 @@ def run(binary, folder):
 
             control(177)  # Pause
             control(215)  # −5 s, clamped at zero
-            send("Control_L+0")
-            time.sleep(.5)
-            control(148, 602)
-            time.sleep(.6)
+            open_captions(desk)
             load(0)
             target = show_output()
             sample("timed-srt-private", red)
