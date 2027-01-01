@@ -360,7 +360,9 @@ impl Desk {
                         },
                     ))
                     .child(btn(Reset, "Erase draft"))
-                    .child(btn(Reference, "Find scripture"))
+                    .when(!self.locked && !draft.trim().is_empty(), |line| {
+                        line.child(btn(Reference, "Find scripture"))
+                    })
                     .child(format!(
                         "Longest current timeout · {} s",
                         self.caption_timeout()
