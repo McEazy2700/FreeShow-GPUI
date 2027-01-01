@@ -20,6 +20,7 @@ mod displays;
 mod drawing;
 mod dynamic;
 mod effects;
+mod feeds;
 mod filters;
 mod formats;
 mod formatting;
@@ -267,6 +268,7 @@ enum Cmd {
     Performance(performance::Action),
     Stage(stage::Action),
     Plan(planning::Action),
+    Feed(feeds::Action),
     Variable(variables::Action),
     Page(&'static str),
     Language(usize),
@@ -651,6 +653,7 @@ struct Desk {
     timeline: timeline::Sequencer,
     designer: stage::Designer,
     planner: planning::Planner,
+    feeds: feeds::Panel,
     variables: variables::Panel,
     controls: controls::Panel,
     fonts: Arc<WindowTextSystem>,
@@ -733,6 +736,7 @@ impl Desk {
         let mut d = Self {
             profiles: None,
             performance: Default::default(),
+            feeds: Default::default(),
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
             microphone: Default::default(),
@@ -927,6 +931,7 @@ impl Desk {
                             last_tick = Instant::now();
                             d.performance_tick(cx);
                             d.weather_tick(cx);
+                            d.feed_tick(cx);
                             repaint |= d.poll_displays(cx);
                             repaint |= d.tick_plan(cx);
                             repaint |= d.refresh_values(false);
@@ -1047,6 +1052,7 @@ impl Desk {
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
         self.calendar_feed_guard();
+        self.feeds.guard(self.page == "Feeds", self.locked);
         self.weather_guard();
         self.guard_boxes();
         self.sync_marks();
@@ -1091,6 +1097,7 @@ impl Desk {
     fn clear_program(&mut self, cx: &mut Context<Self>) {
         self.stop_motion(cx);
         self.captions.stop();
+        self.feeds.stop();
         self.designer.clear_chat();
         self.screen = Screen::default();
         self.advance_on_end = false;
@@ -1402,6 +1409,7 @@ impl Desk {
                 self.plan(action, w, cx)?;
                 self.refresh_values(false);
             }
+            Feed(action) => self.feed_action(action, w, cx)?,
             Variable(action) => self.variable_action(action, w, cx)?,
             Tool(t) => self.tool = t,
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },

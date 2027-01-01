@@ -419,7 +419,13 @@ impl Desk {
             self.refresh_values(false);
         }
     }
+    pub(crate) fn refresh_feed_values(&mut self) {
+        self.refresh_snapshots(false, true);
+    }
     pub fn refresh_values(&mut self, first: bool) -> bool {
+        self.refresh_snapshots(first, false)
+    }
+    fn refresh_snapshots(&mut self, first: bool, force: bool) -> bool {
         if first {
             self.screen.dynamic = Source::new(
                 self.project(),
@@ -432,7 +438,7 @@ impl Desk {
         let Some(source) = &self.screen.dynamic else {
             return false;
         };
-        if !(source.current_dynamic || source.next_dynamic) || !first && !source.ticking {
+        if !(source.current_dynamic || source.next_dynamic) || !first && !force && !source.ticking {
             return false;
         }
         let now = Local::now();

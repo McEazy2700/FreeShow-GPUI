@@ -173,6 +173,11 @@ impl Resolver<'_> {
         if key.starts_with('$') || key.starts_with("variable_") || key.starts_with("#var:") {
             return self.variable(t);
         }
+        if (key.starts_with("txt_") || key.starts_with("rss_"))
+            && let Some(value) = self.desk.and_then(|d| d.feeds.resolve(key, t.slot))
+        {
+            return Some(value);
+        }
         if key.starts_with("interaction_") || key.starts_with("txt_") || key.starts_with("rss_") {
             return self.snapshot(key, t);
         }

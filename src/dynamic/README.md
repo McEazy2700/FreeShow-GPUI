@@ -19,6 +19,7 @@ Type a field inside braces in a text box, overlay message or custom stage label.
 | Named timer | `timer_walk_in` displays the full clock. `timer_m_walk_in` gives total minutes and `timer_s_walk_in` gives the seconds part. Use `mp` and `sp` for two digits. `timer_seconds_walk_in` gives signed total seconds. The live planner takes priority over a saved project timer. |
 | Project variables | `{$host}` and `{variable_host}` refer to the same value. Text may contain other fields. `{$team__name}` selects the active row and `{$team__name#2}` selects row two. Saved random draws support zero padding, `{variable_set_ticket}` and `{$ticket_history}`. |
 | Audio and video | `audio_time`, `audio_countdown`, `audio_duration`, `video_time`, `video_countdown`, `video_duration`, `audio_title`, `audio_volume`. Direct playback takes priority over playlist decks. Artist, album, subtitle, genre and year need saved audio metadata. |
+| [Text and RSS feeds](../feeds/README.md) | `{txt_venue_notices}` and `{rss_news#2}` resolve operator-approved session sources. A live field takes priority over saved data. |
 | Outputs | `active_layers`, `active_styles` (active template names), `output_windows_active`, `outputs_locked`, `stage_output_layout`, `log_song_usage`. |
 | Connected OBS | `stream_status`, `stream_duration`, `stream_recording_duration`, `stream_fps`, `stream_bitrate`. Bitrate is the average in kilobits per second computed from OBS bytes and elapsed time. |
 

@@ -953,6 +953,7 @@ impl Desk {
             "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
+            "Feeds" => self.text_feed_panel(main, cx),
             "Performance" => self.performance_panel(main, width, cx),
             "Profiles" => self.profiles_panel(main, cx),
             "Themes" => self.themes_panel(main, cx),
@@ -1191,6 +1192,7 @@ impl Desk {
             .child(button(cx, "settings", "FreeShow API", Page("API")))
             .child(button(cx, "folder", "S3 backups", Page("S3")))
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
+            .child(button(cx, "text", "Text and RSS feeds", Page("Feeds")))
             .child(self.profile_settings(cx))
             .child(button(cx, "paint", "Themes", Page("Themes")))
             .child(button(cx, "text", tr("Language"), Page("Language")))

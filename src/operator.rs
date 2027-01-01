@@ -467,7 +467,8 @@ fn operator_windows() {
                                     232..=234 => d.exercise_weather(step - 232, w, cx),
                                     235..=236 => d.exercise_filters(step - 235, w, cx),
                                     237..=241 => d.exercise_subscriptions(step - 237, w, cx),
-                                    242 => {
+                                    242..=247 => d.exercise_feeds(step - 242, w, cx),
+                                    248 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -477,7 +478,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 242 {
+                if step == 248 {
                     break;
                 }
                 if advance {
