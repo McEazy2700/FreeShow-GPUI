@@ -126,6 +126,8 @@ Available topics are `state`, `output`, `slide`, `next`, `selected`, `cleared`, 
 
 Enable the API, then open **Operator chat**. A count appears in the toolbar for unread messages. Operators can select one reply to a prompt, or type a message and press **Send** or Enter. Incoming names are supplied by clients. Verify the sender separately before acting on a request. Chat text is never interpreted as a command or link. It is absent from slides, stage feeds, subscriptions, LAN remotes and saved projects. The operator can clear the history. Stopping the API also clears the draft, history and pending replies.
 
+History sharing starts off. Choosing **Share history with API** in Operator chat lets authenticated clients request `get_chat_messages` for this session. The response lists messages from oldest to newest with read status, prompt choices and recorded replies. Sharing is unavailable during output lock or editing. Use **Stop sharing history** to revoke access. Clearing the log or stopping the API turns it off.
+
 Send `send_chat_message` as a Socket.IO `data` event, raw WebSocket JSON or authenticated REST POST.
 
 ```json

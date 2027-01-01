@@ -440,6 +440,13 @@ impl Desk {
             "get_cleared" => self.cleared(),
             "get_output_slide_text" => self.variable("slide_text"),
             "get_output_group_name" => self.variable("slide_group"),
+            "get_chat_messages" => {
+                ensure!(
+                    !self.locked && self.page != "Edit" && self.api.server.is_some(),
+                    "Operator chat unavailable"
+                );
+                self.api.chat.history()?
+            }
             "get_state" => {
                 json!({"output":self.output(),"cleared":self.cleared(),"locked":self.locked,"revision":self.writer.revision(),
                 "showId":label(&self.show().key),"index":self.selection.cue,"editing":self.page=="Edit",

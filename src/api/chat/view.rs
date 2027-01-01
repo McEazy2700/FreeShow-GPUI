@@ -8,6 +8,7 @@ pub(in crate::api) struct Chat {
     _events: Subscription,
     notice: String,
     clear: bool,
+    pub(in crate::api) sharing: bool,
     pending: bool,
 }
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +16,7 @@ enum Button {
     Send,
     Reply(u64, usize),
     Clear,
+    ShareHistory,
     Confirm,
     Cancel,
 }
@@ -41,8 +43,13 @@ impl Chat {
             _events: events,
             notice: String::new(),
             clear: false,
+            sharing: false,
             pending: false,
         }
+    }
+    pub(in crate::api) fn history(&self) -> Result<V> {
+        ensure!(self.sharing, "Enable history sharing in Operator chat");
+        Ok(self.log.history())
     }
     pub(in crate::api) fn unread(&self) -> usize {
         self.log.unread
@@ -128,7 +135,7 @@ fn card(entry: &Entry, locked: bool, cx: &Context<Desk>) -> Div {
                 .child(label),
         )
         .child(div().w_full().child(entry.text.clone()));
-    if let Some(answer) = &entry.response {
+    if let Some((answer, _)) = &entry.response {
         view = view.child(format!("You replied · {answer}"));
     } else if !entry.options.is_empty() {
         if entry.expired(Instant::now()) {
@@ -166,6 +173,10 @@ impl Desk {
                 chat.log
                     .respond(key, i, Instant::now(), |event| server.publish(event)),
             ),
+            Button::ShareHistory => {
+                chat.sharing = !chat.sharing;
+                None
+            }
             Button::Clear => {
                 chat.clear = true;
                 None
@@ -221,6 +232,25 @@ impl Desk {
                     .child(key(cx, Button::Send, "Send"))
                     .child(key(cx, Button::Clear, "Clear history")),
             );
+            panel = panel.child(
+                row()
+                    .gap_2()
+                    .flex_none()
+                    .child(key(
+                        cx,
+                        Button::ShareHistory,
+                        if chat.sharing {
+                            "Stop sharing history"
+                        } else {
+                            "Share history with API"
+                        },
+                    ))
+                    .child(div().text_xs().child(if chat.sharing {
+                        "All authenticated clients can read this session’s messages and replies."
+                    } else {
+                        "Sharing lets all authenticated clients read existing and future messages."
+                    })),
+            );
             if chat.clear {
                 panel = panel.child(
                     row()
@@ -267,7 +297,15 @@ impl Desk {
                 self.handle(Page("API"), w, cx);
             }
             1 => {
+                let data = json!({"action":"get_chat_messages"});
+                assert!(self.api_request(&data, w, cx).is_err());
                 self.handle(Page("Chat"), w, cx);
+                self.chat_action(Button::ShareHistory, w, cx);
+                let history = self.api_request(&data, w, cx).unwrap().unwrap();
+                assert_eq!(history["data"][0]["sender"], "Stage");
+                self.locked = true;
+                assert!(self.api_request(&data, w, cx).is_err());
+                self.locked = false;
                 self.api.chat.poll(true);
                 assert_eq!(self.api.chat.unread(), 0);
                 assert_eq!(self.api.chat.log.entries.len(), 1);
@@ -280,6 +318,7 @@ impl Desk {
             _ => {
                 self.chat_action(Button::Confirm, w, cx);
                 assert!(self.api.chat.log.entries.is_empty());
+                assert!(self.api.chat.history().is_err());
                 self.api.stop(w, cx);
                 self.handle(Page("Show"), w, cx);
             }

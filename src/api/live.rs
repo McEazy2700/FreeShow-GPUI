@@ -1,7 +1,7 @@
 //! Controls for live tools. Validate the entire request before starting a clock
 //! or advancing a question. These commands never open a network or audio device.
 use super::command::{lookup, text};
-use super::*;
+use crate::{Desk, Project, Result, Show, V, ensure};
 use anyhow::Context as _;
 use std::collections::BTreeSet;
 
@@ -115,10 +115,10 @@ fn counters<'a>(
             .overlays
             .iter()
             .find(|o| o.api_id() == key)
-            .map(|o| o.history_document().as_ref())
+            .map(|o| &o.history_document()["overlay"])
             .context("Overlay missing")
     })) {
-        for item in doc()?["items"]
+        for item in doc?["items"]
             .as_array()
             .into_iter()
             .flatten()
@@ -189,6 +189,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
     #[test]
     fn metronome_ranges_and_malformed_interaction_requests() {
         assert_eq!(
