@@ -52,10 +52,15 @@ fn local_put_receives_bounded_audio_and_end_on_disconnect() {
         let state = State::default();
         let mut io = target.connect(&state.stop).unwrap();
         let (tap, mut audio) = freeshow_media::broadcast::record::audio::channel(rate).unwrap();
-        let start = Instant::now() + Duration::from_millis(30);
-        assert!(tap.feed(start, 1, &[9000; 128]));
         let checks = std::cell::Cell::new(0);
-        let result = stream(&mut io, &mut audio, &state, || {
+        // Timestamp the synthetic callback relative to the actual stream
+        // origin. Slow Opus initialization must not turn it into pre-roll.
+        let ready = || {
+            let start = Instant::now();
+            assert!(tap.feed(start + Duration::from_millis(30), 1, &[9000; 128]));
+            start
+        };
+        let result = stream(&mut io, &mut audio, &state, ready, || {
             checks.set(checks.get() + 1);
             checks.get() <= 15
         });
@@ -90,6 +95,10 @@ fn local_put_receives_bounded_audio_and_end_on_disconnect() {
                 peak = peak.max(block.iter().map(|v| v.unsigned_abs()).max().unwrap());
             }
         }
-        assert!(data.is_empty() && peak > 1000);
+        assert!(data.is_empty(), "Unexpected trailing data at {rate} Hz");
+        assert!(
+            peak > 1000,
+            "Missing microphone pulse at {rate} Hz (peak {peak})"
+        );
     }
 }
