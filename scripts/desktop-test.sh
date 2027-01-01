@@ -19,6 +19,8 @@ timeout -k 5s 260s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/panes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/ink.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/effects.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/effects/desktop.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/shortcuts/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/words.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/inline/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/rich/desktop.py "$1" target/debug/freeshow-gpui
@@ -46,7 +48,7 @@ xvfb-run -a -s "-screen 0 1920x1280x24 -nolisten tcp" dbus-run-session -- bash s
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/rehearsal.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/arrangement.py "$1" target/debug/freeshow-gpui
-FREESHOW_PLAYBACK_TEST=1 /usr/bin/python3 scripts/live_api.py "$1" target/debug/freeshow-gpui
+FREESHOW_PLAYBACK_TEST=1 FREESHOW_REMOTE_TEST=1 /usr/bin/python3 scripts/live_api.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/project_home.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/project_rows.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/show_sources.py "$1" target/debug/freeshow-gpui

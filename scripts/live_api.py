@@ -227,7 +227,16 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
         assert query("get_show_layout",id="demo")==refs[:2]
         send_cmd("change_layout",showId="demo",layoutId="main")
         assert len(query("get_show_layout",id="demo"))==len(refs)+1
-        print("Arrangement edits and occurrence flags passed",flush=True)
+        before=query("get_show_layout",id="demo")
+        send_cmd("set_next_slide_timer",value=7)
+        timed=query("get_show_layout",id="demo")
+        assert [row["id"] for row in timed]==[row["id"] for row in before]
+        assert all(row["data"]["nextTimer"]==7 for row in timed)
+        assert timed[-1]["data"]["end"] and not any(r["data"]["end"] for r in timed[:-1])
+        assert max(hi for _,hi in grab(audience,"api-timed-layout").getextrema())==0
+        send_cmd("set_next_slide_timer",value=0)
+        assert query("get_show_layout",id="demo")==before
+        print("Arrangement edits, repeated timers, private output and occurrence flags passed",flush=True)
         send_cmd("start_scripture",id="Study",reference="John 3:1",play=False)
         time.sleep(1)
         assert max(hi for _,hi in grab(audience,"api-scripture-preview").getextrema())==0

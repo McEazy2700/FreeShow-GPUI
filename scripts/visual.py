@@ -33,7 +33,17 @@ def send(keys):
     time.sleep(.18)
 
 def window(name):
-    tree = subprocess.check_output(["xwininfo","-root","-tree"],text=True)
+    # Closing a GPUI window can destroy a drawable between XQueryTree
+    # and XGetGeometry. Retry only that race, never infer a closed output
+    # from a failed query or ignore an unavailable X server.
+    for attempt in range(5):
+        result = subprocess.run(["xwininfo","-root","-tree"], capture_output=True, text=True)
+        if result.returncode == 0:
+            tree = result.stdout
+            break
+        if attempt == 4 or not any(s in result.stderr for s in ("Bad Window", "Bad Drawable")):
+            result.check_returncode()
+        time.sleep(.05)
     matches = re.findall(r'(0x[0-9a-f]+) "'+re.escape(name)+'"',tree)
     return matches[0] if matches else None
 
