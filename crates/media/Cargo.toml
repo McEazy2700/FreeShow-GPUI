@@ -16,6 +16,7 @@ windows = { version = "0.61.3", features = [
     "Media_Capture_Frames", "Media_MediaProperties", "Devices_Enumeration", "Graphics_Imaging", "Storage_Streams",
     "Foundation", "Media_Core", "Media_Playback", "Graphics_DirectX_Direct3D11",
     "Win32_Graphics_Gdi", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_Speech", "Win32_Media_Audio", "Win32_Media_Multimedia",
     "Win32_System_WinRT_Direct3D11", "Win32_System_Com", "Win32_Media_MediaFoundation"
 ] }
 
