@@ -130,7 +130,12 @@ def run(profile, name, background, links, last):
         desk = get("FreeShow GPUI - Frame ready")
 
         def imported():
-            session = json.loads((profile / "session.json").read_bytes())
+            # Autosave publishes the initial service asynchronously. A clean
+            # profile can have a keymap and still have no session file.
+            try:
+                session = json.loads((profile / "session.json").read_bytes())
+            except (FileNotFoundError, PermissionError):
+                return False
             return any(s["data"]["name"] == show["name"] for s in session["shows"])
 
         wait(app, name + " import", imported)
