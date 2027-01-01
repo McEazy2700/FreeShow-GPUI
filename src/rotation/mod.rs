@@ -60,6 +60,9 @@ pub(crate) struct Rotation {
     degrees: f32,
     design: P,
     anchor: [Anchor; 2],
+    // Normalized visible rect relative to the original CSS box. The
+    // transform origin always belongs to that original, untrimmed box.
+    viewport: Rect,
 }
 
 #[derive(Clone, Copy)]
@@ -133,7 +136,6 @@ impl Rotation {
     pub(crate) fn editable(style: &str, layer: &Layer) -> Option<Self> {
         if layer.camera.is_some()
             || layer.video.is_some()
-            || layer.crop.is_some()
             || layer.scrolling.is_some()
             || layer.widget.is_some()
             || layer.button.is_some()
@@ -146,6 +148,11 @@ impl Rotation {
             return None;
         }
         let mut r = Self::simple(style)?;
+        if let Some(crop) = &layer.crop {
+            layer.image.as_ref()?;
+            // Invalid crops must not silently become fully visible.
+            r.viewport = crop.bounds([0., 0., 1., 1.])?;
+        }
         r.design = [layer.bounds[2], layer.bounds[3]];
         Some(r)
     }
@@ -177,6 +184,7 @@ impl Rotation {
         Some(Self {
             degrees,
             design: [0., 0.],
+            viewport: [0., 0., 1., 1.],
             anchor: [Anchor::read(x, true)?, Anchor::read(y, false)?],
         })
     }
@@ -184,14 +192,22 @@ impl Rotation {
     pub(crate) fn origin(self, w: f32, h: f32) -> [f32; 2] {
         [self.anchor[0].value(w, 1.), self.anchor[1].value(h, 1.)]
     }
+    fn visible_size(self, [w, h]: P) -> P {
+        [w * self.viewport[2], h * self.viewport[3]]
+    }
+
     pub(crate) fn bounds(self, [x, y, w, h]: Rect, scale: f32) -> Rect {
         let pivot = [
             self.anchor[0].value(w, scale),
             self.anchor[1].value(h, scale),
         ];
         let turn = Turn::new(self.degrees);
-        let [dx, dy] = turn.vector([w * 0.5 - pivot[0], h * 0.5 - pivot[1]]);
-        let [rw, rh] = turn.size([w, h]);
+        let size = self.visible_size([w, h]);
+        let [dx, dy] = turn.vector([
+            self.viewport[0] * w + size[0] * 0.5 - pivot[0],
+            self.viewport[1] * h + size[1] * 0.5 - pivot[1],
+        ]);
+        let [rw, rh] = turn.size(size);
         [
             x + pivot[0] + dx - rw * 0.5,
             y + pivot[1] + dy - rh * 0.5,
@@ -202,7 +218,8 @@ impl Rotation {
 
     pub(crate) fn contains(self, offset: P, size: P) -> bool {
         let [x, y] = Turn::new(-self.degrees).vector(offset);
-        x.abs() <= 0.5 * size[0] && y.abs() <= 0.5 * size[1]
+        let [w, h] = self.visible_size(size);
+        x.abs() <= 0.5 * w && y.abs() <= 0.5 * h
     }
 
     pub(crate) fn draw(
@@ -236,7 +253,7 @@ impl Rotation {
             frame = crate::shapes::rotated(
                 frame,
                 panel,
-                [rect[2], rect[3]],
+                self.visible_size([rect[2], rect[3]]),
                 scale,
                 Turn::new(self.degrees),
             );

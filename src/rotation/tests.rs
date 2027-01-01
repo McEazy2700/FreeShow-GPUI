@@ -82,7 +82,19 @@ fn reads_show_without_changing_bounds_and_keeps_crop_privacy() {
     );
     assert_eq!(obj, before);
     obj["cropping"] = json!({"left":35,"type":"clip"});
-    assert!(Layer::read(5, &obj).rotation.is_none());
+    let clipped = Layer::read(5, &obj);
+    let turn = clipped.rotation.unwrap();
+    // Clipping 287 px on the left moves the turned top edge, retaining
+    // the original center pivot, not the center of what remains.
+    close(turn.bounds(l.bounds, 1.), [320., 262., 480., 533.]);
+    assert!(turn.contains([0., 266.], [820., 480.]));
+    assert!(!turn.contains([0., 270.], [820., 480.]));
+    obj["cropping"]["type"] = json!("ppt");
+    let zoomed = Layer::read(5, &obj);
+    close(
+        zoomed.rotation.unwrap().bounds(l.bounds, 1.),
+        [320., -25., 480., 820.],
+    );
     obj["cropping"] = json!({"top":9999});
     assert!(Layer::read(5, &obj).rotation.is_none());
     obj["cropping"] = json!(null);
@@ -104,4 +116,65 @@ fn empty_multi_line_panel_does_not_require_glyph_outlines() {
         &json!({"style":"background:#00ff00;transform: rotate(30deg)","lines":[{"text":[{"value":" "}]},{"text":[]}]}),
     );
     assert!(l.rotation.is_some() && !super::has_ink(&l));
+}
+
+#[test]
+fn crop_rotation_retains_pixel_pivot_for_output_resize_and_inverse_hits() {
+    let l = Layer::read(
+        1,
+        &json!({
+            "src":"example.jpeg", "type":"media",
+            "style":"left:160px;top:240px;width:400px;height:200px;transform:rotate(-90deg);transform-origin:40px 75%",
+            "cropping":{"type":"clip","left":25,"right":12.5,"bottom":50,"top":10}
+        }),
+    );
+    let r = l.rotation.unwrap();
+    // Pivot [200,390]. The viewport spans [260,510] x [260,340].
+    close(r.bounds(l.bounds, 1.), [70., 80., 80., 250.]);
+    close(
+        r.bounds(l.bounds.map(|x| x * 0.25), 0.25),
+        [17.5, 20., 20., 62.5],
+    );
+    close(
+        r.bounds([160., 240., 800., 400.], 1.),
+        [-60., -120., 160., 500.],
+    );
+    assert_eq!(r.origin(400., 200.), [40., 150.]);
+    let d = r.at(45.);
+    for (point, hit) in [
+        ([124., 39.], true),
+        ([-124., -39.], true),
+        ([126., 0.], false),
+        ([0., 41.], false),
+    ] {
+        assert_eq!(d.contains(Turn::new(45.).vector(point), [400., 200.]), hit);
+    }
+}
+
+#[test]
+fn lock_out_unsafe_or_time_varying_cropped_inputs() {
+    let mut item =
+        json!({"src":"a.png", "type":"media", "cropping":{"left":10}, "style":"rotate:30deg"});
+    for src in ["a.webp", "a.gif", "a.mp4", "//host/example.jpeg"] {
+        item["src"] = json!(src);
+        // Inspect eligibility as a picture. Items with no eligible local
+        // image can still have a plain panel, but will never load pixels.
+        let layer = Layer::read(0, &item);
+        assert!(layer.rotation.is_none() || layer.image.is_none());
+    }
+    item["src"] = json!("a.png");
+    item["button"] = json!({"press":"go"});
+    assert!(Layer::read(0, &item).rotation.is_none());
+    item["button"] = json!(null);
+    for bad in [
+        json!({"type":"other","left":10}),
+        json!({"type":"clip","top":50,"bottom":50}),
+        json!({"top":"NaN"}),
+        json!({"left":-1}),
+    ] {
+        item["cropping"] = bad;
+        let layer = Layer::read(0, &item);
+        assert!(layer.rotation.is_none());
+        assert!(Rotation::editable("", &layer).is_none());
+    }
 }

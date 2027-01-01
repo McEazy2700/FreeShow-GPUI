@@ -11,6 +11,9 @@ pub(crate) struct Raster {
     // Store finite float bits so cache keys preserve exact authored bounds.
     geometry: [u32; 3],
     fit: Fit,
+    // Expanded media bounds relative to the cropped viewport. Two
+    // opposing cuts of equal size must never share a cached texture.
+    inner: [u32; 4],
     padding: [u32; 4],
     corners: [u32; 4],
 }
@@ -37,8 +40,14 @@ impl Raster {
         {
             size = rotation.design;
         }
+        let size = rotation.visible_size(size);
+        let inner = match &l.crop {
+            Some(crop) => crop.inner().unwrap_or([0.; 4]),
+            None => [0., 0., 1., 1.],
+        };
         Self {
             geometry: [size[0], size[1], rotation.degrees].map(f32::to_bits),
+            inner: inner.map(f32::to_bits),
             fit: l.fit,
             padding: padding.map(f32::to_bits),
             corners: corners.map(f32::to_bits),
@@ -46,10 +55,14 @@ impl Raster {
     }
     fn grid(&self) -> Option<(u32, u32)> {
         let [w, h, a] = self.geometry.map(f32::from_bits);
+        let [_, _, zoom_x, zoom_y] = self.inner.map(f32::from_bits);
+        if zoom_x <= 0. || zoom_y <= 0. {
+            return None;
+        }
         let [rw, rh] = Turn::new(a).size([w, h]);
         if ![rw, rh]
             .iter()
-            .all(|n| n.is_finite() && *n >= 0.5 && *n < 8192.)
+            .all(|n| n.is_finite() && *n > 0. && *n < 8192.)
         {
             return None;
         }
@@ -85,9 +98,16 @@ impl Raster {
         let [t, r, b, l] = self.padding.map(f32::from_bits);
         let corners = self.corners.map(f32::from_bits);
         let [inner_w, inner_h] = [(w - r - l).max(0.), (h - t - b).max(0.)];
-        let [fw, fh] = fitted(self.fit, [inner_w.max(0.01), inner_h.max(0.01)], native);
-        let [cw, ch] = [inner_w.min(fw) * 0.5, inner_h.min(fh) * 0.5];
-        let [sx, sy] = [native[0] / fw, native[1] / fh];
+        // Apply object-fit to the expanded media element before clipping.
+        // Even a 99% cut only allocates the final visible, turned image.
+        let [ox, oy, zoom_x, zoom_y] = self.inner.map(f32::from_bits);
+        let [fw, fh] = fitted(
+            self.fit,
+            [(inner_w * zoom_x).max(0.01), (inner_h * zoom_y).max(0.01)],
+            native,
+        );
+        let horizontal = Axis::new(inner_w, fw, native[0], ox, zoom_x);
+        let vertical = Axis::new(inner_h, fh, native[1], oy, zoom_y);
         let [step_x, step_y] = [rw / width as f32, rh / height as f32];
         let mut out = RgbaImage::new(width, height);
         for (x, y, pixel) in out.enumerate_pixels_mut() {
@@ -114,15 +134,65 @@ impl Raster {
                 continue;
             }
             let (u, v) = (u + (r - l) * 0.5, v + (b - t) * 0.5);
-            if u.abs() >= cw || v.abs() >= ch {
+            let (Some(x), Some(y)) = (horizontal.source(u), vertical.source(v)) else {
                 continue;
-            }
-            let x = (u + fw * 0.5) * sx - 0.5;
-            let y = (v + fh * 0.5) * sy - 0.5;
+            };
             pixel.0 = sample(bytes, iw, ih, x, y);
         }
         let size = out.as_raw().len();
         Some((Arc::new(RenderImage::new([Frame::new(out)])), size))
+    }
+}
+
+/// Inverse mapping on one image axis, in unrotated coordinates relative
+/// to the viewport center. The crop window and the fit can both add clipping.
+struct Axis {
+    start: f32,
+    end: f32,
+    origin: f32,
+    scale: f32,
+    first: f32,
+    last: f32,
+}
+
+impl Axis {
+    fn new(view: f32, fitted: f32, pixels: f32, offset: f32, expansion: f32) -> Self {
+        let center = view * (offset + 0.5 * expansion - 0.5);
+        let origin = center - 0.5 * fitted;
+        let start = origin.max(-0.5 * view);
+        let end = (center + 0.5 * fitted).min(0.5 * view);
+        let scale = pixels / fitted;
+        // Bilinear taps must not borrow hidden texels across a crop edge
+        // when an image is enlarged. For a sub-texel sliver the nearest
+        // texel at its midpoint is the only available sample.
+        let mut first = ((start - origin) * scale - 0.5).ceil().max(0.);
+        let mut last = ((end - origin) * scale - 0.5).floor().min(pixels - 1.);
+        if expansion == 1. && offset == 0. {
+            // No crop on this axis. Keep ordinary cover/contain interpolation.
+            first = 0.;
+            last = pixels - 1.;
+        } else if first > last {
+            first = ((0.5 * (start + end) - origin) * scale)
+                .floor()
+                .clamp(0., pixels - 1.);
+            last = first;
+        }
+        Self {
+            start,
+            end,
+            origin,
+            scale,
+            first,
+            last,
+        }
+    }
+
+    #[inline]
+    fn source(&self, local: f32) -> Option<f32> {
+        if local <= self.start || local >= self.end {
+            return None;
+        }
+        Some(((local - self.origin) * self.scale - 0.5).clamp(self.first, self.last))
     }
 }
 
@@ -172,6 +242,10 @@ fn sample(bytes: &[u8], w: usize, h: usize, x: f32, y: f32) -> [u8; 4] {
 }
 
 #[cfg(test)]
+#[path = "crops.rs"]
+mod crops;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -184,6 +258,7 @@ mod tests {
         let raster = Raster {
             geometry: [3., 2., 90.].map(f32::to_bits),
             fit: Fit::Fill,
+            inner: [0., 0., 1., 1.].map(f32::to_bits),
             padding: [0; 4],
             corners: [0; 4],
         };
@@ -240,6 +315,7 @@ mod tests {
         let raster = Raster {
             geometry: [3840., 2160., 45.].map(f32::to_bits),
             fit: Fit::Fill,
+            inner: [0., 0., 1., 1.].map(f32::to_bits),
             padding: [0; 4],
             corners: [0; 4],
         };
