@@ -85,7 +85,7 @@ impl OutlineBuilder for Trace {
 struct Key {
     text: String,
     runs: Vec<TextRun>,
-    metrics: Option<Vec<[f32; 2]>>,
+    metrics: Option<Vec<[f32; 4]>>,
     size: f32,
     w: f32,
     h: f32,
@@ -148,8 +148,10 @@ fn build(key: &Key, fonts: &mut FontSystem) -> Option<Plan> {
             .style(style)
             .metadata(i);
         let attrs = if let Some(metrics) = &key.metrics {
-            let [size, _] = *metrics.get(i)?;
-            attrs.metrics(Metrics::new(size, size * 1.16))
+            let [size, _, line, letter] = *metrics.get(i)?;
+            attrs
+                .metrics(Metrics::new(size, size * line))
+                .letter_spacing(letter / size)
         } else {
             attrs
         };

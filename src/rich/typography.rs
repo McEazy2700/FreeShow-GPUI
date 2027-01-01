@@ -1,7 +1,7 @@
 //! GPUI text runs support multiple fonts but only one point size per shaped
 //! line. Lay out mixed-size runs at design resolution, then draw at the
 //! actual window scale. Runs on the same row share a baseline.
-use super::{Layer, Rich, css};
+use super::{Layer, Rich, css, spacing::Spacing};
 use gpui::{Div, SharedString, TextRun, WindowTextSystem, canvas, div, point, prelude::*, px};
 use std::sync::{Arc, OnceLock};
 
@@ -9,9 +9,10 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct Metric {
     pub(super) points: f32,
     pub(super) align: f32,
+    pub(super) spacing: Spacing,
 }
 impl Metric {
-    pub(super) fn new(layer: &Layer, style: &str, align: &str) -> Self {
+    pub(super) fn new(layer: &Layer, style: &str, align: &str, base: &str, gap: f32) -> Self {
         let points = css(style, "font-size")
             .and_then(|s| s.trim_end_matches("px").parse::<f32>().ok())
             .filter(|x| x.is_finite())
@@ -22,7 +23,11 @@ impl Metric {
             "right" | "end" => 1.,
             _ => 0.5,
         };
-        Self { points, align }
+        Self {
+            points,
+            align,
+            spacing: Spacing::read(style, base, points, gap),
+        }
     }
 }
 #[derive(Debug)]
@@ -45,6 +50,7 @@ struct Piece {
     points: f32,
     x: f32,
     baseline: f32,
+    spacing: Spacing,
 }
 #[derive(Debug, Default)]
 struct Layout {
@@ -65,16 +71,18 @@ impl Layout {
         let mut first = 0;
         let mut width = 0f32;
         let mut height = 0f32;
+        let mut leading = 0f32;
         let mut align = 0.5;
-        let finish = |result: &mut Self, first: usize, width: f32, height: f32, align: f32| {
-            let x = (max_width - width) * align;
-            for piece in &mut result.pieces[first..] {
-                piece.x += x;
-                piece.baseline = result.height + height * 0.93;
-            }
-            result.width = result.width.max(width);
-            result.height += height * 1.2;
-        };
+        let finish =
+            |result: &mut Self, first: usize, width: f32, height: f32, leading: f32, align: f32| {
+                let x = (max_width - width) * align;
+                for piece in &mut result.pieces[first..] {
+                    piece.x += x;
+                    piece.baseline = result.height + height * 0.33 + leading * 0.5;
+                }
+                result.width = result.width.max(width);
+                result.height += leading;
+            };
         let mut can_break = false;
         for (style, m) in styles.iter().zip(metrics) {
             let span = &source.text[offset..offset + style.len];
@@ -86,8 +94,15 @@ impl Layout {
                         first,
                         width,
                         if height == 0. { m.points } else { height },
+                        if leading == 0. {
+                            m.points * m.spacing.line
+                        } else {
+                            leading
+                        },
                         align,
                     );
+                    result.height += m.spacing.gap;
+                    leading = 0.;
                     first = result.pieces.len();
                     height = 0.;
                     width = 0.;
@@ -102,36 +117,40 @@ impl Layout {
                         len: token.len(),
                         ..style.clone()
                     };
-                    let shape = fonts.shape_line(
+                    let mut shape = fonts.shape_line(
                         text.clone(),
                         px(m.points),
                         std::slice::from_ref(&style),
                         None,
                     );
+                    m.spacing.apply(&mut shape, 1.);
                     let size = f32::from(shape.width);
-                    if can_break && width + size > max_width && width > 0. {
-                        finish(&mut result, first, width, height, align);
+                    if !m.spacing.nowrap && can_break && width + size > max_width && width > 0. {
+                        finish(&mut result, first, width, height, leading, align);
                         first = result.pieces.len();
                         height = 0.;
+                        leading = 0.;
                         width = 0.;
                     }
                     if first == result.pieces.len() {
                         align = m.align;
                     }
                     height = height.max(m.points);
+                    leading = leading.max(m.points * m.spacing.line);
                     result.pieces.push(Piece {
                         text,
                         style,
                         points: m.points,
                         x: width,
                         baseline: 0.,
+                        spacing: m.spacing,
                     });
                     width += size;
                     can_break = token.ends_with(char::is_whitespace);
                 }
             }
         }
-        finish(&mut result, first, width, height, align);
+        finish(&mut result, first, width, height, leading, align);
         result
     }
 }
@@ -174,12 +193,13 @@ impl Rich {
                                 px((height - plan.height * scale) * vertical),
                             );
                         for piece in &plan.pieces {
-                            let face = win.text_system().shape_line(
+                            let mut face = win.text_system().shape_line(
                                 piece.text.clone(),
                                 px((scale * piece.points).max(0.5)),
                                 std::slice::from_ref(&piece.style),
                                 None,
                             );
+                            piece.spacing.apply(&mut face, scale);
                             let line_height = face.ascent + face.descent;
                             let pos = origin
                                 + point(

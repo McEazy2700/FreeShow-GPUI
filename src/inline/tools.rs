@@ -11,6 +11,7 @@ pub(crate) enum Tools {
     Colors {
         ink: Entity<ColorPickerState>,
         marker: Entity<ColorPickerState>,
+        spacing: [Field; 3],
         _listeners: [Subscription; 2],
     },
     Fonts {
@@ -114,6 +115,7 @@ impl Desk {
             self.editor.type_tools = Some(Tools::Colors {
                 ink,
                 marker,
+                spacing: ["Letter px", "Word px", "Line em"].map(|hint| field("", hint, 1, w, cx)),
                 _listeners: [a, b],
             });
         }
@@ -151,8 +153,14 @@ impl Desk {
     }
     pub(crate) fn typography_panel(&self, cx: &Context<Self>) -> Option<Div> {
         match self.editor.type_tools.as_ref()? {
-            Tools::Colors { ink, marker, .. } => Some(
+            Tools::Colors {
+                ink,
+                marker,
+                spacing,
+                ..
+            } => Some(
                 col()
+                    .flex_none()
                     .gap_1()
                     .child(
                         ColorPicker::new(ink)
@@ -181,7 +189,23 @@ impl Desk {
                         "",
                         "Clear highlight",
                         Cmd::InlinePaint(true, "transparent".into()),
-                    )),
+                    ))
+                    .children(
+                        spacing
+                            .iter()
+                            .zip(["letter-spacing", "word-spacing", "line-height"])
+                            .map(|(input, key)| {
+                                row()
+                                    .child(div().flex_1().min_w_0().child(Input::new(input)))
+                                    .child(ui::button(cx, "", "Set", Cmd::Format(key)))
+                            }),
+                    )
+                    .child(
+                        row().flex_wrap().children(
+                            [("Wrap", "normal"), ("No wrap", "nowrap")]
+                                .map(|(label, key)| ui::button(cx, "", label, Cmd::Format(key))),
+                        ),
+                    ),
             ),
             Tools::Fonts { query, matches, .. } => {
                 let list = uniform_list(

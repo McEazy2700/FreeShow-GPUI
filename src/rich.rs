@@ -3,6 +3,7 @@
 mod case;
 #[path = "styles/runs.rs"]
 mod output_runs;
+mod spacing;
 mod typography;
 use crate::show::{Layer, css, string};
 use case::{Case, Plan};
@@ -73,18 +74,21 @@ impl Rich {
     pub(crate) fn animation_runs(&self) -> &[TextRun] {
         &self.runs
     }
-    pub(crate) fn animation_metrics(&self) -> Option<Vec<[f32; 2]>> {
-        self.typography
-            .as_ref()
-            .map(|t| t.metrics.iter().map(|m| [m.points, m.align]).collect())
+    pub(crate) fn animation_metrics(&self) -> Option<Vec<[f32; 4]>> {
+        self.typography.as_ref().map(|t| {
+            t.metrics
+                .iter()
+                .map(|m| [m.points, m.align, m.spacing.line, m.spacing.letter])
+                .collect()
+        })
     }
-    pub(crate) fn animation_metrics_match(&self, candidate: Option<&[[f32; 2]]>) -> bool {
+    pub(crate) fn animation_metrics_match(&self, candidate: Option<&[[f32; 4]]>) -> bool {
         match (&self.typography, candidate) {
             (None, None) => true,
             (Some(info), Some(old)) => info
                 .metrics
                 .iter()
-                .map(|m| [m.points, m.align])
+                .map(|m| [m.points, m.align, m.spacing.line, m.spacing.letter])
                 .eq(old.iter().copied()),
             _ => false,
         }
@@ -199,10 +203,22 @@ impl Rich {
         let mut metrics = Vec::new();
         let mut cases = Vec::new();
         let inherited = Case::read(string(&item["style"]), Case::Original);
-        let default = Metric::new(layer, "", "");
+        let base = string(&item["style"]);
+        let gap = item["specialStyle"]["lineGap"]
+            .as_f64()
+            .or_else(|| string(&item["specialStyle"]["lineGap"]).parse().ok())
+            .filter(|n| n.is_finite())
+            .unwrap_or(0.)
+            .clamp(0., 500.) as f32;
+        let default = Metric::new(layer, "", "", "", 0.);
+        let newline = if gap == 0. && !base.contains("line-height") {
+            default
+        } else {
+            Metric::new(layer, "", "", base, gap)
+        };
         for (i, line) in item["lines"].as_array().into_iter().flatten().enumerate() {
             if i > 0 {
-                metrics.push(default);
+                metrics.push(newline);
                 if !cases.is_empty() {
                     cases.push(Case::Original);
                 }
@@ -220,6 +236,8 @@ impl Rich {
                         layer,
                         string(&span["style"]),
                         string(&line["align"]),
+                        base,
+                        gap,
                     ));
                     runs.push(run(layer, string(&span["style"]), len));
                 }

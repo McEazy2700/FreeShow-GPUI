@@ -157,7 +157,10 @@ fn style_ranges(item: &mut V, base: &Layer, selected: Range<usize>, style: Chang
     // The first run is also the fallback for unstyled runs on import.
     // When it changes, freeze the old inherited value everywhere else.
     if selected.start == 0
-        && !matches!(k, "text-decoration" | "background-color" | "text-transform")
+        && matches!(
+            k,
+            "color" | "font-weight" | "font-style" | "font-family" | "font-size"
+        )
     {
         let prior = fallback(k, base);
         for line in lines {
@@ -246,6 +249,25 @@ impl Desk {
             Cmd::Format(
                 mode @ ("uppercase" | "lowercase" | "capitalize" | "capitalize-line" | "none"),
             ) => Change::Set("text-transform", (*mode).to_owned()),
+            Cmd::Format(style @ ("normal" | "nowrap")) => {
+                Change::Set("white-space", (*style).into())
+            }
+            Cmd::Format(key @ ("letter-spacing" | "word-spacing" | "line-height")) => {
+                let Some(tools::Tools::Colors { spacing, .. }) = &e.type_tools else {
+                    anyhow::bail!("Open the text controls")
+                };
+                let (index, lo, hi, unit) = match *key {
+                    "letter-spacing" => (0, -300., 100., "px"),
+                    "word-spacing" => (1, -100., 200., "px"),
+                    _ => (2, 0.1, 5., "em"),
+                };
+                let amount = value(&spacing[index], cx)
+                    .trim()
+                    .parse::<f32>()
+                    .context("Enter a spacing value")?;
+                ensure!((lo..=hi).contains(&amount), "Use {lo} to {hi} {unit}");
+                Change::Set(key, format!("{amount}{unit}"))
+            }
             Cmd::Format("bold") => Change::Weight,
             Cmd::Format("italic") => Change::Italic,
             Cmd::Format("underline") => Change::Underline,
@@ -268,45 +290,17 @@ impl Desk {
             }
             _ => return Ok(false),
         };
+        let layer_default = matches!(
+            cmd,
+            Cmd::Color(_) | Cmd::Format("bold" | "italic" | "+" | "-")
+        );
         if e.chord_mode {
-            ensure!(
-                !matches!(
-                    cmd,
-                    Cmd::Format(
-                        "underline"
-                            | "strike"
-                            | "points"
-                            | "family"
-                            | "uppercase"
-                            | "lowercase"
-                            | "capitalize"
-                            | "capitalize-line"
-                            | "none"
-                    )
-                ),
-                "Return to lyrics to format selected text"
-            );
+            ensure!(layer_default, "Return to lyrics to format selected text");
             return Ok(false);
         }
         let text = value(&e.body, cx);
         if text.is_empty() {
-            ensure!(
-                !matches!(
-                    cmd,
-                    Cmd::Format(
-                        "underline"
-                            | "strike"
-                            | "points"
-                            | "family"
-                            | "uppercase"
-                            | "lowercase"
-                            | "capitalize"
-                            | "capitalize-line"
-                            | "none"
-                    )
-                ),
-                "Enter slide text first"
-            );
+            ensure!(layer_default, "Enter slide text first");
             return Ok(false);
         }
         let utf16 = e

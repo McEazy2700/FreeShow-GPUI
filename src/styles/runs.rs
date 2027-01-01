@@ -40,6 +40,7 @@ impl Rich {
         let typography = self.typography.as_ref().map(|info| {
             let mut metrics = info.metrics.clone();
             for m in &mut metrics {
+                m.spacing.scaled(scale);
                 m.points = (m.points * scale).clamp(6., 400.);
                 if center {
                     m.align = 0.5;
