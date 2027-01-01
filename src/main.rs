@@ -88,6 +88,7 @@ mod video_item;
 mod views;
 mod visualizer;
 mod weather;
+mod welcome;
 mod widget;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -211,7 +212,8 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                 #[cfg(target_os = "linux")]
                 x11::ensure_first_frame(w, cx);
                 w.set_window_title("FreeShow GPUI");
-                let view = cx.new(|cx| Desk::new(w, cx));
+                let first_run = args.is_empty() && profiles::empty_home();
+                let view = cx.new(|cx| Desk::new(first_run, w, cx));
                 frame_milestone("desk initialized");
                 if !args.is_empty() {
                     view.update(cx, |d, cx| {
@@ -699,6 +701,7 @@ struct Selection {
 }
 struct Desk {
     profiles: Option<profiles::Panel>,
+    welcome: welcome::Welcome,
     usage: usage::Panel,
     performance: performance::Panel,
     broadcast: broadcast::Panel,
@@ -788,9 +791,10 @@ struct Desk {
     remote: Option<remote::Remote>,
 }
 impl Desk {
-    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(first_run: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         locale::init();
         let (project, writer, status) = session::Writer::open(&home());
+        let welcome = welcome::Welcome::init(first_run && writer.fresh);
         let status = profiles::initial_status(status);
         let saved = writer.position(&project);
         let (show, cue) = saved.unwrap_or_else(|| if writer.fresh { (1, 0) } else { (0, 0) });
@@ -809,6 +813,7 @@ impl Desk {
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
             profiles: None,
+            welcome,
             usage: Default::default(),
             performance: Default::default(),
             feeds: Default::default(),
@@ -1375,6 +1380,9 @@ impl Desk {
         self.sync(cx);
     }
     fn execute(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if self.welcome.active() && !matches!(cmd, Quit) {
+            return Ok(());
+        }
         if self.discard_canvas(&cmd, w, cx) {
             return Ok(());
         }

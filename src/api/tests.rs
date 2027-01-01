@@ -211,7 +211,7 @@ fn rejects_file_camera_external_and_destructive_commands() {
         "start_screen",
         "play_audio",
         "send_rest_command",
-        "start_output_recording",
+        "start_microphone",
         "delete_project",
         "set_show",
         "delete_show",
@@ -798,6 +798,9 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     call.reply.send(None).unwrap();
     response(socket, 204);
 }
+
+#[path = "../recording/transport.rs"]
+mod recording_transport;
 
 #[path = "../obs/transport.rs"]
 mod obs_transport;

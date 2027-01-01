@@ -7,6 +7,7 @@ mod api_playlist;
 #[path = "../api/playback/mod.rs"]
 mod playback;
 pub(crate) use playback::{Access as PlaybackAccess, Start as PlaybackStart};
+pub(crate) use playback::Stamp as LocalMedia;
 mod browse;
 mod deck;
 mod effects;

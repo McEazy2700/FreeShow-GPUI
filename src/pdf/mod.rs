@@ -23,6 +23,9 @@ use std::{
     },
 };
 mod limits;
+pub(crate) fn preflight_thumbnail(pdf: &Pdf) -> Result<()> {
+    limits::preflight(pdf)
+}
 use limits::MIB;
 #[cfg(test)]
 mod tests;

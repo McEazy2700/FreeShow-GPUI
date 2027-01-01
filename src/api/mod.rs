@@ -2,6 +2,7 @@
 //! the listener. A request comes from one live connection, never a document.
 use super::*;
 pub(crate) mod archive;
+mod thumbnails;
 mod arrangement;
 mod change_variable;
 mod chat;
@@ -22,6 +23,7 @@ pub(super) struct Panel {
     chat: chat::Chat,
     pub(crate) obs_session: std::sync::Arc<()>,
     pub(crate) playback: crate::audio::PlaybackAccess,
+    thumbnails: thumbnails::State,
     archive: archive::State,
     projects: projects::Queue,
     port: Field,
@@ -39,6 +41,7 @@ impl Panel {
             chat: chat::Chat::new(w, cx),
             obs_session: Default::default(),
             playback: Default::default(),
+            thumbnails: thumbnails::State::default(),
             archive: archive::State::default(),
             projects: projects::Queue::default(),
             port: field("5505", "WebSocket port", 1, w, cx),
@@ -55,6 +58,7 @@ impl Panel {
         self.chat = chat::Chat::new(w, cx);
         self.obs_session = Default::default();
         self.playback = Default::default();
+        self.thumbnails.stop(w);
         self.archive = archive::State::default();
         self.server = None;
         self.generation = self.generation.wrapping_add(1);
@@ -143,6 +147,10 @@ impl Desk {
             if Instant::now() >= call.deadline {
                 continue;
             }
+            if thumbnails::handles(&call.data) {
+                self.queue_thumbnail_request(call, w, cx);
+                break;
+            }
             if archive::handles(&call.data) {
                 self.queue_archive_request(call, w, cx);
                 break;
@@ -167,7 +175,7 @@ impl Desk {
                         })
                 }
             } else {
-                self.api_request(&call.data, w, cx)
+                self.dispatch_request(&call.data, Some(call.queued_at()), w, cx)
             };
             let answer = match result {
                 Ok(v) => v,
@@ -198,9 +206,20 @@ impl Desk {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn api_request(
         &mut self,
         data: &V,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<V>> {
+        self.dispatch_request(data, None, w, cx)
+    }
+
+    fn dispatch_request(
+        &mut self,
+        data: &V,
+        queued: Option<Instant>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Option<V>> {
@@ -225,7 +244,7 @@ impl Desk {
             return Ok(Some(envelope));
         }
         let cmd = command::parse(data, self.project(), self.selection.show)?;
-        self.dispatch_api(cmd, w, cx)?;
+        self.dispatch_api(cmd, queued, w, cx)?;
         Ok(None)
     }
 }

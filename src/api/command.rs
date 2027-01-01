@@ -1,6 +1,6 @@
 //! Translate a deliberately limited transport API into the same commands used
 //! by the MIDI/OSC inputs. No arbitrary paths, URLs, project deletion, new
-//! device connections, program launches or unrestricted external control.
+//! unreviewed devices, program launches or unrestricted external control.
 use super::*;
 use freeshow_controls::Action as A;
 use freeshow_media::Control as Media;
@@ -38,6 +38,7 @@ pub(super) enum Command {
     Scene(String),
     ClearScene(Option<String>),
     Jump(String),
+    Recording(crate::recording::ApiRequest),
     Obs(crate::obs::ApiRequest),
     StartPlayback(crate::audio::PlaybackStart),
     Audio(Option<String>, Track),
@@ -257,6 +258,13 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         }
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
+        }
+        "start_output_recording"
+        | "stop_output_recording"
+        | "start_microphone"
+        | "stop_microphone"
+        | "toggle_audio_recording" => {
+            return Ok(Command::Recording(crate::recording::ApiRequest::parse(data)?));
         }
         "obs_set_scene"
         | "obs_start_livestream"
@@ -533,6 +541,7 @@ impl Desk {
     pub(super) fn dispatch_api(
         &mut self,
         command: Command,
+        queued: Option<Instant>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -609,6 +618,11 @@ impl Desk {
                     .api_seek_timer(&mut self.screen, id.as_deref(), seconds, relative)?
             }
             Command::Video(c) => self.execute(Playback(true, c), w, cx)?,
+            Command::Recording(request) => self.api_recording(
+                request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+                cx,
+            )?,
             Command::Obs(request) => self.api_obs_request(request)?,
             Command::StartPlayback(request) => self.api_start_playback(request, cx)?,
             Command::Audio(channel, track) => {

@@ -6,6 +6,7 @@ use std::{collections::HashMap, io::Read, path::Path};
 
 #[path = "pdf/mod.rs"]
 mod pdf;
+pub(crate) use pdf::preflight_thumbnail;
 #[path = "pptx/mod.rs"]
 mod pptx;
 pub(crate) use pptx::export::write as export_powerpoint;

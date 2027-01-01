@@ -1049,7 +1049,8 @@ impl Desk {
                         row()
                             .gap_2()
                             .child(button(cx, "back", tr("Settings"), Page("Settings")))
-                            .child(title("Language")),
+                            .child(title("Language"))
+                            .child(self.welcome_settings(cx)),
                     )
                     .child(
                         row().flex_wrap().gap_1().children(
@@ -1795,7 +1796,9 @@ impl Render for Desk {
             .capture_key_down(cx.listener(Self::inline_key))
             .on_key_down(cx.listener(Self::shortcut_key))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
-                s.import(paths.paths().to_vec(), "Shows", w, cx)
+                if !s.welcome.active() {
+                    s.import(paths.paths().to_vec(), "Shows", w, cx)
+                }
             }))
             .child(head)
             .child(self.top(side, width, cx))
@@ -1944,6 +1947,7 @@ impl Render for Desk {
                         })),
                 );
         }
-        self.render_context(root, width, view.height.into(), cx)
+        let root = self.render_context(root, width, view.height.into(), cx);
+        self.welcome_view(root, width, view.height.into(), cx)
     }
 }

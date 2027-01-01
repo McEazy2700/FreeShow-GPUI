@@ -115,6 +115,7 @@ impl Desk {
                         .child(ui::button(cx, "", "Operator chat", Page("Chat"))),
                 );
             panel = panel.child(self.playback_panel(cx));
+            panel = panel.child(self.thumbnail_panel(cx));
             if let Some(port) = server.rest_port {
                 panel = panel.child(format!("REST • http://127.0.0.1:{port}/"));
             }

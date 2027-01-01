@@ -164,7 +164,7 @@ impl Desk {
         self.catalog_init(w, cx);
         self.catalog_worker(|| load(None), w, cx);
     }
-    fn catalog_init(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn catalog_init(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.catalog.initialized = true;
         self.catalog.title = Some(field("", "New library name", 1, w, cx));
         let input = field("", "Find title, author, number or opening words", 1, w, cx);

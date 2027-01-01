@@ -51,6 +51,11 @@ pub(super) struct Call {
     pub deadline: Instant,
     pub reply: SyncSender<Option<V>>,
 }
+impl Call {
+    pub(super) fn queued_at(&self) -> Instant {
+        self.deadline - WAIT
+    }
+}
 #[derive(Default)]
 struct Shared {
     chat: chat_bus::Bus,
