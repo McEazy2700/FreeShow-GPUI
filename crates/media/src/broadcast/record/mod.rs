@@ -204,6 +204,9 @@ fn run(
                     std::thread::park_timeout(Duration::from_millis(15));
                     continue;
                 }
+                if let Some(audio) = &mut mic {
+                    audio.discard_preroll();
+                }
                 clock = Some(Instant::now());
             }
             if stop.load(Ordering::Acquire) {

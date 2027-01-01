@@ -370,7 +370,12 @@ fn run(
             std::thread::park_timeout(Duration::from_millis(15));
             continue;
         }
-        let origin = *clock.get_or_insert_with(Instant::now);
+        let origin = *clock.get_or_insert_with(|| {
+            if let Some((audio, _)) = &mut codecs.sound {
+                audio.discard_preroll();
+            }
+            Instant::now()
+        });
         let (time, duration) = timing(tick, fps);
         if stop.load(Ordering::Acquire) {
             break;
