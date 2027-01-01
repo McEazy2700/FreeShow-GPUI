@@ -311,3 +311,23 @@ impl Desk {
         }
     }
 }
+
+#[test]
+fn excessive_small_json_nodes_and_linked_storage_are_rejected_before_loading() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("many.json");
+    fs::write(&file, format!("[{}0]", "0,".repeat(100_000))).unwrap();
+    assert!(storage::read(&file).is_err());
+    let quoted = serde_json::to_vec(&json!({"text":"[,\"".repeat(100_000)})).unwrap();
+    fs::write(&file, &quoted).unwrap();
+    assert_eq!(storage::read(&file).unwrap(), quoted);
+    #[cfg(unix)]
+    {
+        let folder = dir.path().join("usage");
+        fs::create_dir(&folder).unwrap();
+        let link = folder.join("history.json");
+        std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
+        assert!(Writer::open(dir.path()).is_err());
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+    }
+}

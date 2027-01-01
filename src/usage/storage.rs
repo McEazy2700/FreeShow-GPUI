@@ -17,8 +17,9 @@ pub(super) fn local(path: &Path) -> Result<()> {
         crate::show::local_file(path) && !s.contains("://") && !s.chars().any(char::is_control),
         "Use a local file"
     );
-    let mut path = Some(path);
-    while let Some(p) = path {
+    // Inspect parents first so querying the leaf cannot traverse a saved
+    // junction or linked folder before we've checked that folder.
+    for p in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if let Ok(m) = p.symlink_metadata() {
             #[cfg(windows)]
             {
@@ -30,7 +31,6 @@ pub(super) fn local(path: &Path) -> Result<()> {
             }
             ensure!(!m.is_symlink(), "Avoid linked files");
         }
-        path = p.parent();
     }
     Ok(())
 }
@@ -42,6 +42,21 @@ pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
     const CAP: u64 = 32 * 1024 * 1024;
     File::open(path)?.take(CAP + 1).read_to_end(&mut buf)?;
     ensure!(buf.len() as u64 <= CAP, "Usage log exceeds 32 MiB");
+    // A byte cap alone permits millions of tiny JSON elements. Limit
+    // structural tokens before deserializing, ignoring quoted punctuation.
+    let (mut quoted, mut escaped, mut tokens) = (false, false, 0usize);
+    for &b in &buf {
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' && quoted {
+            escaped = true;
+        } else if b == b'"' {
+            quoted = !quoted;
+        } else if !quoted && matches!(b, b'[' | b'{' | b',') {
+            tokens += 1;
+            ensure!(tokens <= 100_000, "Too many usage fields");
+        }
+    }
     Ok(buf)
 }
 
@@ -76,6 +91,7 @@ impl Writer {
         local(&folder)?;
         fs::create_dir_all(&folder)?;
         let path = folder.join("history.json");
+        local(&path)?;
         let guard = folder.join(".lock");
         local(&guard)?;
         if let Ok(m) = guard.symlink_metadata() {
