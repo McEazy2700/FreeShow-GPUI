@@ -90,8 +90,8 @@ impl Screen {
     pub(crate) fn restore_slide_keys(&mut self) {
         if let Some(track) = &mut self.slide_animation {
             // A reveal or dynamic substitution supplies a fresh, unscaled
-            // version of the text. Keep it for the duration of font tracks.
-            if track.styles.scales_text() {
+            // version of the text. Keep font ratios and the original rotation anchor across keyframes.
+            if track.styles.uses_source() {
                 track.source = self.current.clone();
             }
             track.apply(&mut self.current);

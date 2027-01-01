@@ -13,17 +13,21 @@ impl Render for Marker {
 
 const ACCENT: u32 = 0xc60876;
 const PANEL: u32 = 0x2f3542;
-fn strip() -> Div {
+pub(super) fn strip() -> Div {
     row().flex_wrap().gap_1().flex_none()
 }
-fn label(text: impl Into<SharedString>) -> Div {
+pub(super) fn label(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     div()
         .text_color(crate::theme::chrome(0xbcbccc))
         .text_sm()
         .child(text)
 }
-fn button(cx: &Context<Desk>, name: impl crate::locale::ButtonLabel, cmd: Button) -> Stateful<Div> {
+pub(super) fn button(
+    cx: &Context<Desk>,
+    name: impl crate::locale::ButtonLabel,
+    cmd: Button,
+) -> Stateful<Div> {
     let name = name.localized();
     row()
         .id(SharedString::from(format!("timeline-{cmd:?}")))
@@ -166,7 +170,7 @@ impl Desk {
         }
         let tracks: &[&str] = match scope {
             Scope::Show => &["slide", "action", "audio", "video"],
-            Scope::Project => &["show", "action", "audio"],
+            Scope::Project => &["show", "action", "audio", "video"],
             Scope::Slide => style::PROPERTIES,
         };
         let left = t.pos / t.span * t.span;
@@ -242,13 +246,19 @@ impl Desk {
                 .take(256)
             {
                 let x = (at(event) - left) as f32 / t.span as f32 * track_width;
-                let name = string(&event["name"]).to_owned();
+                let name = string(&event["name"]).chars().take(100).collect::<String>();
+                let length = if matches!(string(&event["type"]), "audio" | "video") {
+                    let ms = commands::duration(&event["duration"]).unwrap_or_default() as f32;
+                    (ms / t.span as f32 * track_width).clamp(28., track_width)
+                } else {
+                    73.
+                };
                 lane = lane.child(
                     div()
                         .id(("block", i))
                         .absolute()
                         .left(px(x))
-                        .w(px(73.))
+                        .w(px(length))
                         .top(px(3.))
                         .h(px(27.))
                         .px_1()
@@ -301,15 +311,13 @@ impl Desk {
                     .child(div().w(px(132.)).child(Input::new(&t.time)))
                     .child(button(cx, "Seek", Button::Seek))
                     .child(label("Number"))
-                    .child(div().w(px(61.)).child(Input::new(&t.target)))
-                    .when(scope != Scope::Project, |d| {
-                        d.child(label(if scope == Scope::Slide {
-                            "Value"
-                        } else {
-                            "Interval"
-                        }))
-                        .child(div().w(px(74.)).child(Input::new(&t.amount)))
-                    }),
+                    .child(div().w(px(88.)).child(Input::new(&t.target)))
+                    .child(label(if scope == Scope::Slide {
+                        "Value"
+                    } else {
+                        "Seconds"
+                    }))
+                    .child(div().w(px(74.)).child(Input::new(&t.amount))),
             );
         let mut add = strip();
         if scope == Scope::Slide {
@@ -317,8 +325,32 @@ impl Desk {
                 add = add.child(button(cx, format!("+ {key}"), Button::Add(key)));
             }
             body = body.child(label(
-                "Enter the item number and the keyframe value in pixels.",
+                "Items 1,2,…   ·   Position and size in px   ·   Rotation in degrees   ·   Opacity 0–1 or %"
             ));
+            if let Some(sample) = t.sample.as_ref().filter(|s| s.current(self)) {
+                let preview_width = (width - 80.).clamp(96., 288.);
+                body = body.child(
+                    strip()
+                        .child(
+                            div()
+                                .relative()
+                                .overflow_hidden()
+                                .w(px(preview_width))
+                                .h(px(preview_width * 9. / 16.))
+                                .child(crate::screen::slide(
+                                    Some(&sample.cue),
+                                    preview_width,
+                                    false,
+                                    false,
+                                    &self.fonts,
+                                )),
+                        )
+                        .child(label("Preview only")),
+                );
+            }
+            if let Some(curve) = t.curve.as_ref().filter(|c| c.current(self)) {
+                body = body.child(curve.panel(cx));
+            }
         } else {
             if scope == Scope::Show {
                 add = add
@@ -326,15 +358,74 @@ impl Desk {
                     .child(button(cx, "+ All slides", Button::Fill))
                     .child(button(cx, "+ Video", Button::Add("video")));
             } else {
-                add = add.child(button(cx, "+ Show", Button::Add("show")));
+                add = add
+                    .child(button(cx, "+ Show", Button::Add("show")))
+                    .child(button(cx, "+ Video", Button::Add("video")));
             }
             add = add
                 .child(button(cx, "+ Audio", Button::Add("audio")))
                 .child(button(cx, "+ Clear all", Button::Add("clear_all")))
-                .child(button(cx, "+ Timer", Button::Add("start_timer")));
-            body = body.child(label(
-                "Numbers start at 1. All slides uses the interval in seconds.",
-            ));
+                .child(button(cx, "+ Timer", Button::Add("start_timer")))
+                .child(
+                    button(cx, "Actions", Button::More)
+                        .when(t.more, |v| v.bg(crate::theme::chrome(ACCENT))),
+                );
+            body = body.child(label(if scope==Scope::Show {
+                "Numbers start at 1. Enter 3:2 for slide 3, reveal 2. Seconds sets the slide interval or clip length."
+            }else{"Numbers start at 1. Set Seconds and click Length on a clip. Zero plays to the end."}));
+            if t.more {
+                let mut choices = strip();
+                for (name, action) in [
+                    ("Next slide", "next_slide"),
+                    ("Previous slide", "previous_slide"),
+                    ("Clear text", "clear_slide"),
+                    ("Clear background", "clear_background"),
+                    ("Clear audio", "clear_audio"),
+                    ("Clear drawing", "clear_drawing"),
+                    ("Clear overlays", "clear_overlays"),
+                    ("Show overlay", "id_select_overlay"),
+                    ("Hide overlay", "clear_overlay"),
+                    ("Start timer", "id_start_timer"),
+                    ("Pause timer", "id_pause_timer"),
+                    ("Stop timer", "id_stop_timer"),
+                    ("Pause timers", "pause_timers"),
+                    ("Stop timers", "stop_timers"),
+                ] {
+                    choices = choices.child(button(cx, name, Button::Add(action)));
+                }
+                body = body.child(choices);
+                for (name, list) in [
+                    (
+                        "Timers",
+                        self.planner
+                            .timer_choices()
+                            .map(|(_, name)| name)
+                            .take(12)
+                            .collect::<Vec<_>>(),
+                    ),
+                    (
+                        "Overlays",
+                        self.project()
+                            .overlays
+                            .iter()
+                            .map(|c| c.name())
+                            .take(12)
+                            .collect::<Vec<_>>(),
+                    ),
+                ] {
+                    if !list.is_empty() {
+                        let names = list
+                            .iter()
+                            .enumerate()
+                            .map(|(i, n)| {
+                                format!("{} {}", i + 1, n.chars().take(30).collect::<String>())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("   ");
+                        body = body.child(label(format!("{name}   {names}")));
+                    }
+                }
+            }
         }
         body = body
             .child(add)
@@ -349,11 +440,25 @@ impl Desk {
                         range
                             .filter_map(|i| {
                                 let v = rows.get(i)?;
-                                let name = if v["type"] == "style" {
-                                    format!("{} • {}", string(&v["name"]), v["data"]["value"])
-                                } else {
-                                    string(&v["name"]).to_owned()
-                                };
+                                let mut name =
+                                    string(&v["name"]).chars().take(128).collect::<String>();
+                                let media = matches!(string(&v["type"]), "audio" | "video");
+                                let style =
+                                    v["type"] == "style" && d.timeline.scope == Scope::Slide;
+                                if style {
+                                    let value = &v["data"]["value"];
+                                    let value = if let Some(num) = value.as_f64() {
+                                        num.to_string()
+                                    } else {
+                                        string(value).chars().take(32).collect()
+                                    };
+                                    name.push_str(&format!(" • {value}"));
+                                } else if media
+                                    && let Ok(ms) = commands::duration(&v["duration"])
+                                    && ms > 0
+                                {
+                                    name.push_str(&format!(" • {} s", ms as f64 / 1000.));
+                                }
                                 Some(
                                     row()
                                         .id(("event", i))
@@ -362,6 +467,13 @@ impl Desk {
                                         .gap_1()
                                         .child(button(cx, clock(at(v)), Button::Jump(at(v))))
                                         .child(div().min_w_0().flex_1().truncate().child(name))
+                                        .when(style, |v| {
+                                            v.child(button(cx, "Set", Button::Value(i)))
+                                                .child(button(cx, "Curve", Button::Curve(i)))
+                                        })
+                                        .when(media, |v| {
+                                            v.child(button(cx, "Length", Button::ClipDuration(i)))
+                                        })
                                         .child(button(cx, "Move", Button::MoveTo(i)))
                                         .child(button(cx, "Copy", Button::Duplicate(i)))
                                         .child(button(cx, "Remove", Button::Remove(i))),

@@ -5,7 +5,73 @@ use super::{
 };
 use anyhow::Context;
 use std::collections::BTreeMap;
-pub const PROPERTIES: &[&str] = &["left", "top", "width", "height", "font-size"];
+pub const PROPERTIES: &[&str] = &[
+    "left",
+    "top",
+    "width",
+    "height",
+    "font-size",
+    "rotate",
+    "opacity",
+];
+const FONT: usize = 4;
+const ROTATE: usize = 5;
+const OPACITY: usize = 6;
+
+/// Unitless values match FreeShow. The editor additionally accepts explicit
+/// slide units, including percentages for opacity and design dimensions.
+pub(super) fn number(property: &str, token: &str) -> Option<f64> {
+    let token = token.trim();
+    let (num, scale) = if let Some(percent) = token.strip_suffix('%') {
+        (
+            percent,
+            match property {
+                "left" | "width" => 19.2,
+                "top" | "height" => 10.8,
+                "opacity" => 0.01,
+                _ => return None,
+            },
+        )
+    } else {
+        let unit = match property {
+            "rotate" => "deg",
+            "opacity" => "%",
+            _ => "px",
+        };
+        (token.strip_suffix(unit).unwrap_or(token), 1.)
+    };
+    let value = num.trim().parse::<f64>().ok()? * scale;
+    (value.is_finite() && value.abs() <= 1_000_000.).then_some(value)
+}
+
+pub(super) fn handles(row: &V) -> [f64; 4] {
+    let e = &row["easing"];
+    let get = |name: &str, default: f64, x: bool| {
+        let value = e[name].as_f64().unwrap_or(default);
+        if x {
+            value.clamp(0., 1.)
+        } else {
+            value.clamp(-2., 2.)
+        }
+    };
+    [
+        get("x1", 0.58, true),
+        get("y1", 1., false),
+        get("x2", 0.42, true),
+        get("y2", 0., false),
+    ]
+}
+
+/// Use only native vectors for moving rotations. A new raster for each
+/// angle would repeatedly decode photographs on the projection path.
+pub(super) fn rotation(layer: &crate::Layer) -> Option<crate::rotation::Rotation> {
+    if layer.image.is_some() {
+        return None;
+    }
+    layer
+        .rotation
+        .or_else(|| crate::rotation::Rotation::editable("", layer))
+}
 
 #[derive(Debug)]
 struct Frame {
@@ -49,20 +115,10 @@ impl Styles {
             );
             let value = d["value"]
                 .as_f64()
-                .or_else(|| {
-                    let token = d["value"].as_str()?.trim();
-                    token.strip_suffix("px").unwrap_or(token).parse().ok()
-                })
+                .or_else(|| number(PROPERTIES[key], d["value"].as_str()?))
                 .filter(|n| n.is_finite() && n.abs() <= 1_000_000.)
                 .context("Expected a numeric keyframe")?;
-            let e = &a["easing"];
-            let get = |name: &str, default: f64| e[name].as_f64().unwrap_or(default).clamp(0., 1.);
-            let curve = [
-                get("x1", 0.58),
-                get("y1", 1.),
-                get("x2", 0.42),
-                get("y2", 0.),
-            ];
+            let curve = handles(a);
             let default = [V::from(0)];
             let indexes = if d["indexes"].is_null() {
                 default.as_slice()
@@ -102,8 +158,8 @@ impl Styles {
     pub fn end(&self) -> u64 {
         self.1
     }
-    pub fn scales_text(&self) -> bool {
-        self.0.keys().any(|&(_, key)| key == 4)
+    pub fn uses_source(&self) -> bool {
+        self.0.keys().any(|&(_, key)| key == FONT || key == ROTATE)
     }
     pub fn apply(&self, slide: &mut Arc<Cue>, time: u64, source: Option<&Cue>) -> bool {
         let mut changed = false;
@@ -123,7 +179,42 @@ impl Styles {
                 a.value * (1. - k) + b.value * k
             } as f32;
             let current = &slide.layers[index];
-            let old = if key == 4 {
+            if key == ROTATE {
+                let authored = source
+                    .and_then(|cue| {
+                        cue.layers
+                            .get(index)
+                            .filter(|l| l.item == item)
+                            .or_else(|| cue.layers.iter().find(|l| l.item == item))
+                    })
+                    .unwrap_or(current);
+                let Some(base) = rotation(authored) else {
+                    continue;
+                };
+                let angle = base.at(value).visible();
+                if angle != current.rotation {
+                    if angle.is_some() && !current.text.is_empty() {
+                        crate::animation::warm();
+                    }
+                    Arc::make_mut(&mut Arc::make_mut(slide).layers)[index].rotation = angle;
+                    changed = true;
+                }
+                continue;
+            }
+            if key == OPACITY {
+                let opacity = value.clamp(0., 1.);
+                if current.panel.as_ref().map_or(1., |p| p.opacity) != opacity {
+                    let layer = &mut Arc::make_mut(&mut Arc::make_mut(slide).layers)[index];
+                    let panel = layer.panel.get_or_insert_with(|| {
+                        crate::decoration::Panel::read("opacity:1;", layer.bounds)
+                            .expect("constant opacity panel")
+                    });
+                    Arc::make_mut(panel).opacity = opacity;
+                    changed = true;
+                }
+                continue;
+            }
+            let old = if key == FONT {
                 current.size
             } else {
                 current.bounds[key]
@@ -137,7 +228,7 @@ impl Styles {
                 changed = true;
                 let layers = Arc::make_mut(&mut Arc::make_mut(slide).layers);
                 let layer = &mut layers[index];
-                if key == 4 {
+                if key == FONT {
                     // Scaling the previous frame compounds rounding and the
                     // minimum/maximum point size clamps on mixed-size runs.
                     let base = source
@@ -173,7 +264,10 @@ impl Styles {
     }
 }
 
-fn ease(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+pub(super) fn ease(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    if t <= 0. || t >= 1. || (x1 == y1 && x2 == y2) {
+        return t.clamp(0., 1.);
+    }
     let bezier = |u: f64, a: f64, b: f64| {
         3. * (1. - u).powi(2) * u * a + 3. * (1. - u) * u * u * b + u.powi(3)
     };

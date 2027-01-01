@@ -2,6 +2,9 @@
 //! paths. No timer is scheduled until the operator starts play or recording.
 use super::*;
 use freeshow_media::Control as MediaControl;
+mod commands;
+mod curve;
+mod edit;
 mod live;
 mod panel;
 #[path = "../api/transition.rs"]
@@ -35,6 +38,13 @@ enum Button {
     Duplicate(usize),
     Loop,
     Fill,
+    More,
+    ClipDuration(usize),
+    Curve(usize),
+    SaveCurve,
+    CloseCurve,
+    Preset(bool),
+    Value(usize),
 }
 pub(super) struct Sequencer {
     timecode: timecode::Bridge,
@@ -43,6 +53,9 @@ pub(super) struct Sequencer {
     time: Field,
     target: Field,
     amount: Field,
+    curve: Option<curve::Draft>,
+    more: bool,
+    sample: Option<edit::Sample>,
     span: u64,
     pos: u64,
     origin: Option<(Instant, u64)>,
@@ -72,6 +85,9 @@ impl Sequencer {
             time: field("00:00:00;00", "Time", 1, w, cx),
             target: field("1", "Number", 1, w, cx),
             amount: field("5", "Value", 1, w, cx),
+            curve: None,
+            more: false,
+            sample: None,
             span: 30_000,
             pos: 0,
             origin: None,
@@ -196,20 +212,40 @@ impl Desk {
     }
     fn new_event(&self, kind: &str, cx: &App) -> Result<V> {
         let time = parse(&value(&self.timeline.time, cx))?;
-        let n = value(&self.timeline.target, cx)
-            .trim()
-            .parse::<usize>()?
-            .checked_sub(1)
-            .ok_or_else(|| anyhow::anyhow!("Numbers start at 1"))?;
+        let targets = value(&self.timeline.target, cx);
+        if kind == "slide" {
+            return edit::slide_event(self.show(), &targets, time);
+        }
+        if style::PROPERTIES.contains(&kind) {
+            return edit::keyframe(
+                self.cue(),
+                kind,
+                &targets,
+                &value(&self.timeline.amount, cx),
+                time,
+            );
+        }
+        let n = if matches!(
+            kind,
+            "show"
+                | "audio"
+                | "video"
+                | "id_start_timer"
+                | "id_stop_timer"
+                | "id_pause_timer"
+                | "id_select_overlay"
+                | "clear_overlay"
+        ) {
+            targets
+                .trim()
+                .parse::<usize>()?
+                .checked_sub(1)
+                .ok_or_else(|| anyhow::anyhow!("Numbers start at 1"))?
+        } else {
+            0
+        };
         let mut row = json!({"id":id(),"name":kind,"time":time,"type":kind});
         match kind {
-            "slide" => {
-                ensure!(
-                    self.show().cues.get(n).is_some_and(|c| !c.disabled),
-                    "Choose an enabled slide number"
-                );
-                return Ok(sequence::slide(self.show(), n, time));
-            }
             "show" => {
                 let doc = self
                     .project()
@@ -232,21 +268,7 @@ impl Desk {
                 row["name"] = json!(path.file_name().unwrap_or_default().to_string_lossy());
                 row["data"] = json!({"path":path});
             }
-            key if style::PROPERTIES.contains(&key) => {
-                ensure!(
-                    self.cue().layers.iter().any(|l| l.item == n),
-                    "Item number unavailable"
-                );
-                let v = value(&self.timeline.amount, cx).trim().parse::<f64>()?;
-                ensure!(v.is_finite(), "Enter a number");
-                row["type"] = json!("style");
-                row["data"] = json!({"indexes":[n],"key":key,"type":if key=="font-size"{"text"}else{"item"},"value":v});
-            }
-            action => {
-                ensure!(sequence::COMMANDS.contains(&action), "Unknown action");
-                row["type"] = json!("action");
-                row["data"] = json!({"triggers":[action],"actionValues":{}});
-            }
+            action => self.timeline_action(&mut row, action, n)?,
         }
         Ok(row)
     }
@@ -257,6 +279,10 @@ impl Desk {
                 w,
                 cx,
             );
+        }
+        if matches!(b, Button::More) {
+            self.timeline.more = !self.timeline.more;
+            return Ok(());
         }
         if let Button::Zoom(inward) = b {
             self.timeline.span = if inward {
@@ -273,6 +299,8 @@ impl Desk {
                 self.timeline.scope = scope;
             }
             self.timeline.set_time(0, w, cx);
+            self.timeline.curve = None;
+            self.sample_keyframes();
             return Ok(());
         }
         ensure!(
@@ -349,6 +377,16 @@ impl Desk {
             return self.timeline_tick(w, cx);
         }
         ensure!(self.timeline.origin.is_none(), "Pause the timeline to edit");
+        if let Button::Preset(linear) = b {
+            if let Some(curve) = self.timeline.curve.as_mut() {
+                curve.preset(linear);
+            }
+            return Ok(());
+        }
+        if matches!(b, Button::CloseCurve) {
+            self.timeline.curve = None;
+            return Ok(());
+        }
         let pos = self.timeline.pos;
         self.cancel_timeline(cx);
         self.timeline.pos = pos;
@@ -370,8 +408,48 @@ impl Desk {
             }
             Button::Add(kind) => {
                 let event = self.new_event(kind, cx)?;
+                let time = at(&event);
+                self.update_timeline(true, |rows| edit::insert(rows, event))?;
+                if self.timeline.scope == Scope::Slide {
+                    self.timeline.pos = time;
+                }
+            }
+            Button::Curve(i) => {
+                let draft = curve::Draft::new(self, i)?;
+                self.timeline.pos = draft.start;
+                self.timeline.curve = Some(draft);
+                self.timeline.set_time(self.timeline.pos, w, cx);
+            }
+            Button::SaveCurve => {
+                let draft = self
+                    .timeline
+                    .curve
+                    .as_ref()
+                    .filter(|c| c.current(self))
+                    .ok_or_else(|| anyhow::anyhow!("Select the segment again"))?
+                    .clone();
+                self.update_timeline(true, |rows| draft.apply(rows))?;
+                self.timeline.curve = None;
+            }
+            Button::ClipDuration(i) => {
+                let ms = parse(&value(&self.timeline.amount, cx))?;
                 self.update_timeline(true, |rows| {
-                    rows.push(event);
+                    edit::clip_duration(
+                        rows.get_mut(i)
+                            .ok_or_else(|| anyhow::anyhow!("Clip unavailable"))?,
+                        ms,
+                    )
+                })?;
+            }
+            Button::Value(i) => {
+                let input = value(&self.timeline.amount, cx);
+                self.update_timeline(true, |rows| {
+                    let row = rows
+                        .get_mut(i)
+                        .ok_or_else(|| anyhow::anyhow!("Keyframe unavailable"))?;
+                    ensure!(row["type"] == "style", "Select a keyframe");
+                    let amount = edit::amount(string(&row["data"]["key"]), &input)?;
+                    row["data"]["value"] = json!(amount);
                     Ok(())
                 })?;
             }
@@ -425,6 +503,7 @@ impl Desk {
             }
             _ => {}
         }
+        self.sample_keyframes();
         Ok(())
     }
     fn start_timeline_task(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -631,11 +710,10 @@ impl Desk {
                         "next_slide" => Move(1),
                         "previous_slide" => Move(-1),
                         "start_timer" => StartTimer,
-                        "index_select_overlay" => {
-                            let n = data["index"].as_u64().unwrap_or(u64::MAX) as usize;
-                            ensure!(n < self.project().overlays.len(), "Overlay unavailable");
-                            Overlay(n)
-                        }
+                        "index_select_overlay"
+                        | "name_select_overlay"
+                        | "id_select_overlay"
+                        | "clear_overlay" => return self.timeline_overlay(data),
                         _ => {
                             return self.planner.remote(
                                 &mut self.screen,

@@ -484,3 +484,170 @@ fn mixed_font_keyframes_restore_ratios_after_the_minimum_size() {
     assert_eq!(restored.size, size);
     assert_eq!(format!("{:?}", restored.rich), original);
 }
+
+#[test]
+fn free_show_waits_are_relative_local_offsets_and_colon_trigger_ids_are_distinct() {
+    let mut p = project();
+    let raw = json!({"actions":[
+        {"type":"action","time":100,"data":{"triggers":["id_start_timer:0","wait:1","id_start_timer:1","wait:2","id_stop_timer"],"actionValues":{
+            "id_start_timer:0":{"id":"a"},"id_start_timer:1":{"id":"b"},"id_stop_timer":{"id":"a"},
+            "wait:1":{"number":0.75},"wait:2":{"number":1.5}}}},
+        {"type":"action","time":500,"data":{"triggers":["clear_drawing"]}}
+    ]});
+    Scope::Show.write(&mut p, 0, 0, raw.clone()).unwrap();
+    let mut plan = Plan::build(&p, 0, 0, Scope::Show).unwrap();
+    assert_eq!(
+        plan.events.iter().map(|e| e.time).collect::<Vec<_>>(),
+        [100, 500, 850, 2350]
+    );
+    assert_eq!(
+        plan.events[2].op,
+        Operation::Command("id_start_timer".into(), json!({"id":"b"}))
+    );
+    assert_eq!(plan.due(849), 0..2);
+    assert_eq!(plan.due(850), 2..3);
+    assert_eq!(plan.due(851), 3..3);
+    assert!(plan.seek(1000).is_empty());
+    assert_eq!(plan.due(2400), 3..4);
+    for invalid in [
+        json!({"triggers":["wait","clear_all"],"actionValues":{"wait":{"number":86400}}}),
+        json!({"triggers":["wait"],"actionValues":{"wait":{"number":-1}}}),
+        json!({"triggers":["id_start_timer"]}),
+        json!({"triggers":["open_file:1"]}),
+        json!({"triggers":["clear_slide"],"conditions":{"clear_slide":{"test":false}}}),
+        json!({"triggers":["next_slide"],"actionValues":{"next_slide":{"outputId":"other"}}}),
+    ] {
+        let mut bad = raw.clone();
+        bad["actions"][0]["data"] = invalid;
+        Scope::Show.write(&mut p, 0, 0, bad).unwrap();
+        assert!(Plan::build(&p, 0, 0, Scope::Show).is_err());
+    }
+}
+
+#[test]
+fn overlay_actions_bind_stable_keys_and_reject_missing_references() {
+    let mut p = project();
+    p.overlays = vec!["Zulu".into(), "Alpha".into()];
+    let alpha = p.overlays[1].key.clone();
+    let data = json!({"triggers":["index_select_overlay","name_select_overlay","id_select_overlay","clear_overlay"],"actionValues":{
+        "index_select_overlay":{"index":0},"name_select_overlay":{"value":"Alpha"},
+        "id_select_overlay":{"id":alpha,"value":true},"clear_overlay":{"id":alpha}}});
+    let raw = json!({"actions":[{"time":12,"type":"action","data":data}]});
+    Scope::Project.write(&mut p, 0, 0, raw).unwrap();
+    let plan = Plan::build(&p, 0, 0, Scope::Project).unwrap();
+    for (i, event) in plan.events.iter().enumerate() {
+        let Operation::Command(_, args) = &event.op else {
+            panic!()
+        };
+        assert_eq!(args["id"], alpha);
+        assert_eq!(
+            args["value"].as_bool(),
+            [None, None, Some(true), Some(false)][i]
+        );
+    }
+    p.overlays.pop();
+    assert!(Plan::build(&p, 0, 0, Scope::Project).is_err());
+}
+
+#[test]
+fn opacity_rotation_group_and_curve_interpolation_preserve_source_and_extension_data() {
+    use super::{curve::Segment, edit};
+    let mut show = Show::new("Motion", &[("A", "Layer")]);
+    let id = show.cues[0].id.clone();
+    let mut layer = crate::show::make_item("Second");
+    layer["style"] = json!("left:20px;top:40px;opacity:0.8;background-color:#cc4499;rotate:25deg;");
+    show.data["slides"][&id]["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(layer);
+    show.compile().unwrap();
+    let cue = &show.cues[0];
+    let amount = |key, items, s, time| edit::keyframe(cue, key, items, s, time).unwrap();
+    let mut rows = vec![
+        amount("rotate", "1,2", "0deg", 0),
+        amount("opacity", "2,1", "0%", 0),
+        amount("rotate", "1,2", "180", 1000),
+        amount("opacity", "1,2", "100%", 1000),
+    ];
+    rows[0]["easing"] = json!({"x1":0.73,"extension":42});
+    rows[2]["easing"] = json!({"y2":-1.2});
+    let mut seg = Segment::new(&rows, 2).unwrap();
+    assert_eq!(seg.points, [0.42, 0., 0.58, 1.]);
+    seg.set(0, -8., 1.7);
+    seg.set(1, 8., 9.);
+    assert_eq!(seg.points, [0., 1.7, 1., 2.]);
+    seg.apply(&mut rows).unwrap();
+    assert_eq!(rows[0]["easing"]["extension"], 42);
+    assert_eq!(rows[0]["easing"]["x1"], 0.73);
+    assert_eq!(rows[2]["easing"]["y2"], -1.2);
+    let mut current = cue.clone();
+    Styles::build(&rows)
+        .unwrap()
+        .apply(&mut current, 500, Some(cue));
+    assert!(current.layers[0].rotation.unwrap().degrees() > 180.);
+    seg.points = [0.5; 4];
+    seg.apply(&mut rows).unwrap();
+    let track = Styles::build(&rows).unwrap();
+    for t in [1000, 0, 500] {
+        track.apply(&mut current, t, Some(cue));
+    }
+    for l in current.layers.iter() {
+        assert_eq!(l.rotation.unwrap().degrees(), 90.);
+        assert!((l.panel.as_ref().unwrap().opacity - 0.5).abs() < 0.001);
+    }
+    assert_eq!(cue.layers[1].rotation.unwrap().degrees(), 25.);
+    assert_eq!(cue.layers[1].panel.as_ref().unwrap().opacity, 0.8);
+    assert!(current.layers[1].panel.as_ref().unwrap().fill.is_some());
+    let original_id = rows[2]["id"].clone();
+    edit::insert(&mut rows, amount("rotate", "2,1", "360", 1000)).unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[2]["id"], original_id);
+    assert_eq!(rows[2]["easing"]["y2"], -1.2);
+    assert_eq!(rows[2]["data"]["value"], 360.);
+    for bad in ["", "0", "1,1", "2,3", "3", "-1", "1,"] {
+        assert!(edit::keyframe(cue, "rotate", bad, "0", 0).is_err());
+    }
+    assert!(edit::amount("rotate", "20px").is_err());
+    assert!(edit::amount("opacity", "101%").is_err());
+    assert!(edit::amount("width", "NaN").is_err());
+    assert_eq!(edit::amount("height", "50%").unwrap(), 540.);
+}
+
+#[test]
+fn timeline_edits_obey_locked_repeats_locked_layers_and_project_locks() {
+    let mut p = project();
+    let frame = super::edit::keyframe(&p.shows[0].cues[0], "top", "1", "200", 500).unwrap();
+    let raw = json!({"actions":[frame]});
+    let s = Arc::make_mut(&mut p.shows[0]);
+    let id = s.cues[0].id.clone();
+    s.data["slides"][&id]["items"][0]["locked"] = json!(true);
+    assert!(Scope::Slide.write(&mut p, 0, 0, raw.clone()).is_err());
+    let s = Arc::make_mut(&mut p.shows[0]);
+    s.data["slides"][&id]["items"][0]["locked"] = json!(false);
+    s.order().push(json!({"id":id,"readOnly":true}));
+    s.compile().unwrap();
+    assert!(Scope::Slide.write(&mut p, 0, 0, raw.clone()).is_err());
+    p.interchange_data = Some(Arc::new(json!({"manifest":{"project":{"locked":true}}})));
+    for scope in [Scope::Show, Scope::Project, Scope::Slide] {
+        assert!(scope.write(&mut p, 0, 0, raw.clone()).is_err());
+    }
+}
+
+#[test]
+fn authored_slide_reveals_and_clip_lengths_use_upstream_units() {
+    let mut show = Show::new("Line test", &[("A", "First\nSecond")]);
+    let id = show.cues[0].id.clone();
+    show.data["slides"][&id]["items"][0]["lineReveal"] = json!(true);
+    show.compile().unwrap();
+    let event = super::edit::slide_event(&show, "1:2", 125).unwrap();
+    assert_eq!(event["data"]["line"], 2);
+    assert_eq!(event["data"]["index"], 0);
+    assert!(super::edit::slide_event(&show, "1:3", 125).is_err());
+    let mut clip = json!({"time":123,"type":"video","data":{"path":"local-example.mp4"}});
+    super::edit::clip_duration(&mut clip, 1510).unwrap();
+    assert_eq!(clip["duration"], 1.51);
+    assert!(super::edit::clip_duration(&mut clip, MAX).is_err());
+    super::edit::clip_duration(&mut clip, 0).unwrap();
+    assert!(clip.get("duration").is_none());
+    assert_eq!(clip["data"]["path"], "local-example.mp4");
+}
