@@ -74,6 +74,24 @@ impl Rich {
             .as_ref()
             .map(|t| t.metrics.iter().map(|m| [m.points, m.align]).collect())
     }
+    pub(crate) fn animation_metrics_match(&self, candidate: Option<&[[f32; 2]]>) -> bool {
+        match (&self.typography, candidate) {
+            (None, None) => true,
+            (Some(info), Some(old)) => info
+                .metrics
+                .iter()
+                .map(|m| [m.points, m.align])
+                .eq(old.iter().copied()),
+            _ => false,
+        }
+    }
+    pub(crate) fn animation_size(&self, layer: &Layer, fonts: &WindowTextSystem) -> f32 {
+        self.size
+            .get()
+            .copied()
+            .unwrap_or_else(|| self.label(layer, fonts).0)
+            .max(1.)
+    }
     // Substitutions inherit the style of the opening brace, even when a
     // placeholder crosses a run boundary. Walk the run lengths only once.
     pub fn substitute(

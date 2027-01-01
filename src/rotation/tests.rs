@@ -96,3 +96,12 @@ fn interactive_output_buttons_do_not_rotate_away_from_their_action_regions() {
     let l = Layer::read(3, &obj);
     assert!(l.button.is_some() && l.rotation.is_none());
 }
+
+#[test]
+fn empty_multi_line_panel_does_not_require_glyph_outlines() {
+    let l = Layer::read(
+        0,
+        &json!({"style":"background:#00ff00;transform: rotate(30deg)","lines":[{"text":[{"value":" "}]},{"text":[]}]}),
+    );
+    assert!(l.rotation.is_some() && !super::has_ink(&l));
+}

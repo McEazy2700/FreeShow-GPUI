@@ -95,6 +95,15 @@ impl Turn {
     }
 }
 
+fn has_ink(l: &Layer) -> bool {
+    l.image.is_none()
+        && !l.text.is_empty()
+        && (!l.text.trim().is_empty()
+            || l.rich.animation_runs().iter().any(|s| {
+                s.underline.is_some() || s.strikethrough.is_some() || s.background_color.is_some()
+            }))
+}
+
 impl Rotation {
     pub(crate) fn read(style: &str, layer: &Layer) -> Option<Self> {
         if !style.contains("rotat")
@@ -114,7 +123,7 @@ impl Rotation {
         }
         let mut r = Self::parse(style)?;
         r.design = [layer.bounds[2], layer.bounds[3]];
-        if !layer.text.is_empty() {
+        if has_ink(layer) {
             crate::animation::warm();
         }
         Some(r)
@@ -180,7 +189,7 @@ impl Rotation {
         animation: f32,
         fonts: &WindowTextSystem,
     ) -> Option<Div> {
-        let text = if layer.image.is_none() && !layer.text.is_empty() {
+        let text = if has_ink(layer) {
             Some(crate::animation::rotated(
                 layer,
                 scale,

@@ -275,21 +275,35 @@ pub fn rotated(layer: &Layer, scale: f32, degrees: f32, fonts: &WindowTextSystem
     warm();
     let system = FONTS.get()?;
     let [top, right, bottom, left] = layer.panel.as_ref().map_or([0.; 4], |p| p.padding);
-    let key = Key {
-        text: layer.text.clone(),
-        runs: layer.rich.animation_runs().to_vec(),
-        metrics: layer.rich.animation_metrics(),
-        size: layer.rich.label(layer, fonts).0.max(1.),
-        w: (layer.bounds[2] - left - right).max(1.),
-        h: (layer.bounds[3] - top - bottom).max(1.),
-        align: layer.align.clone(),
-        vertical: layer.vertical.clone(),
-    };
+    let size = layer.rich.animation_size(layer, fonts);
+    let w = (layer.bounds[2] - left - right).max(1.);
+    let h = (layer.bounds[3] - top - bottom).max(1.);
     let plan = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some((_, plan)) = cache.iter().find(|(candidate, _)| *candidate == key) {
+        // Compare borrowed text and style runs first. At rest, painting a
+        // repeated slide or thumbnail should not clone an entire label.
+        if let Some((_, plan)) = cache.iter().find(|(key, _)| {
+            key.size == size
+                && key.w == w
+                && key.h == h
+                && key.text == layer.text
+                && key.align == layer.align
+                && key.vertical == layer.vertical
+                && key.runs.as_slice() == layer.rich.animation_runs()
+                && layer.rich.animation_metrics_match(key.metrics.as_deref())
+        }) {
             return plan.clone();
         }
+        let key = Key {
+            text: layer.text.clone(),
+            runs: layer.rich.animation_runs().to_vec(),
+            metrics: layer.rich.animation_metrics(),
+            size,
+            w,
+            h,
+            align: layer.align.clone(),
+            vertical: layer.vertical.clone(),
+        };
         let mut fs = system.try_lock().ok()?;
         let plan = build(&key, &mut fs);
         if cache.len() == 8 {
