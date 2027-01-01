@@ -620,8 +620,15 @@ fn items_with_camera(
         x += w * (pose.left + center);
         y += canvas.height(w) * (pose.top + center);
         for (dx, dy, opacity) in crate::animation::samples(pose, w / 1920.) {
-            let x = x + dx;
-            let y = y + dy;
+            let original = [x + dx, y + dy, width, height];
+            let [x, y, width, height] = if let Some(crop) = layer.crop.as_deref() {
+                let Some(visible) = crop.bounds(original) else {
+                    continue;
+                };
+                visible
+            } else {
+                original
+            };
             let hidden = if layer.image.is_some() || layer.camera.is_some() {
                 hide_bg
             } else {
@@ -653,16 +660,7 @@ fn items_with_camera(
             }
             if let Some(path) = &layer.image {
                 if !hide_bg {
-                    view = view.child(
-                        container.child(
-                            img(crate::filters::still(
-                                path.clone().into(),
-                                layer.adjustment.as_ref(),
-                            ))
-                            .size_full()
-                            .object_fit(layer.fit.mode()),
-                        ),
-                    );
+                    view = view.child(crate::crop::draw(container, layer, path));
                 }
                 continue;
             }

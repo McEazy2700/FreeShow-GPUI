@@ -361,3 +361,42 @@ fn centre_crop_and_contain_export_distinct_picture_placements() {
     assert_eq!(imported.cues[0].layers[0].bounds, [40., 0., 200., 200.]);
     assert_eq!(imported.cues[0].layers[1].bounds, [300., 50., 200., 100.]);
 }
+
+#[test]
+fn manual_clip_and_zoom_export_the_visible_image_and_combine_with_fit() {
+    let folder = tempfile::tempdir().unwrap();
+    let src = folder.path().join("sample.png");
+    image::RgbImage::from_pixel(320, 180, image::Rgb([40u8, 140, 20]))
+        .save(&src)
+        .unwrap();
+    let path = folder.path().join("Crop.pptx");
+    let mut show = Show::new("Crop", &[("First", "")]);
+    show.data["slides"][&show.cues[0].id]["items"] = json!([
+        {"type":"media","src":src,"fit":"fill","style":"left:120px;top:60px;width:320px;height:180px;",
+            "cropping":{"type":"clip","left":25,"right":25,"bottom":50}},
+        {"type":"media","src":src,"fit":"cover","style":"left:480px;top:180px;width:200px;height:120px;",
+            "cropping":{"type":"ppt","left":25,"right":25}},
+        {"type":"media","src":src,"fit":"fill","style":"width:500px;height:200px;",
+            "cropping":{"type":"unsupported","left":25}}
+    ]);
+    show.compile().unwrap();
+    assert!(
+        write(&show, &path)
+            .unwrap()
+            .contains("invalid image crop omitted")
+    );
+    let package = futures::executor::block_on(Package::open(&path)).unwrap();
+    let slide = package.xml("ppt/slides/slide1.xml").unwrap();
+    let crops = slide
+        .descendants()
+        .filter(|n| n.has_tag_name("srcRect"))
+        .collect::<Vec<_>>();
+    assert_eq!(crops.len(), 2);
+    assert_eq!(crops[0].attribute("l"), Some("25000"));
+    assert_eq!(crops[0].attribute("b"), Some("50000"));
+    assert_eq!(crops[1].attribute("l"), Some("25000"));
+    assert_eq!(crops[1].attribute("t"), Some("23333"));
+    let imported = convert(&path, &folder.path().join("again")).unwrap();
+    assert_eq!(imported.cues[0].layers[0].bounds, [200., 60., 160., 90.]);
+    assert_eq!(imported.cues[0].layers[1].bounds, [480., 180., 200., 120.]);
+}

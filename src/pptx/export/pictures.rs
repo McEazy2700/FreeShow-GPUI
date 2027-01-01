@@ -26,40 +26,55 @@ impl Image {
             &format!("../media/image{}.{}", self.index, self.ext),
         )
     }
-    /// Express the centre crop as DrawingML percentages. Contained images
-    /// remain centred with their original aspect ratio.
-    pub fn picture(self, id: usize, mut bounds: [f32; 4], fit: Fit, opacity: f32) -> String {
-        let (w, h) = (self.w as f32, self.h as f32);
-        let sx = bounds[2] / w;
-        let sy = bounds[3] / h;
-        let mut crop = String::new();
-        match fit {
-            Fit::Fill => {}
-            Fit::Cover => {
-                let scale = sx.max(sy);
-                let margin =
-                    |s: f32| ((1. - s / scale) * 50_000.).round().clamp(0., 49_999.) as u32;
-                let (x, y) = (margin(sx), margin(sy));
-                crop = format!(r#"<a:srcRect l="{x}" t="{y}" r="{x}" b="{y}"/>"#);
+    /// Intersect the fitted source with the visible box. This composes
+    /// FreeShow's manual clip/zoom with cover, contain or scale-down in
+    /// one DrawingML source rectangle without another raster conversion.
+    pub fn picture(
+        self,
+        id: usize,
+        mut bounds: [f32; 4],
+        fit: Fit,
+        opacity: f32,
+        inner: Option<[f32; 4]>,
+    ) -> Option<String> {
+        let inner = inner.unwrap_or([0., 0., 1., 1.]);
+        let size = [self.w as f32, self.h as f32];
+        let sx = bounds[2] * inner[2] / size[0];
+        let sy = bounds[3] * inner[3] / size[1];
+        let uniform = match fit {
+            Fit::Cover => sx.max(sy),
+            Fit::Contain => sx.min(sy),
+            Fit::Down => sx.min(sy).min(1.),
+            Fit::None | Fit::Fill => 1.,
+        };
+        let mut margins = [0u32; 4];
+        for j in 0..2 {
+            let box_size = bounds[j + 2];
+            let unscaled = inner[j + 2] * box_size;
+            let painted = if matches!(fit, Fit::Fill) {
+                unscaled
+            } else {
+                size[j] * uniform
+            };
+            let start = inner[j] * box_size + (unscaled - painted) * 0.5;
+            let end = start + painted;
+            let visible_start = start.max(0.);
+            let visible_end = end.min(box_size);
+            if visible_end <= visible_start || painted <= 0. {
+                return None;
             }
-            Fit::Contain | Fit::Down | Fit::None => {
-                let scale = match fit {
-                    Fit::None => 1.,
-                    Fit::Down => sx.min(sy).min(1.),
-                    _ => sx.min(sy),
-                };
-                for (j, source) in [w, h].into_iter().enumerate() {
-                    let visible = (scale * source).min(bounds[j + 2]);
-                    bounds[j] += (bounds[j + 2] - visible) * 0.5;
-                    bounds[j + 2] = visible.max(1.);
-                }
-                if matches!(fit, Fit::None) {
-                    let x = ((1. - sx).max(0.) * 50_000.).round() as u32;
-                    let y = ((1. - sy).max(0.) * 50_000.).round() as u32;
-                    crop = format!(r#"<a:srcRect l="{x}" t="{y}" r="{x}" b="{y}"/>"#);
-                }
-            }
+            let to_pct = |v: f32| (v / painted * 100_000.).round().clamp(0., 99_999.) as u32;
+            margins[j] = to_pct(visible_start - start);
+            margins[j + 2] = to_pct(end - visible_end).min(99_999 - margins[j]);
+            bounds[j] += visible_start;
+            bounds[j + 2] = (visible_end - visible_start).max(1.);
         }
+        let [l, t, r, b] = margins;
+        let crop = if margins == [0; 4] {
+            String::new()
+        } else {
+            format!(r#"<a:srcRect l="{l}" t="{t}" r="{r}" b="{b}"/>"#)
+        };
         let transform = xfrm(bounds);
         let alpha = if opacity < 1. {
             format!(
@@ -69,13 +84,13 @@ impl Image {
         } else {
             String::new()
         };
-        format!(
+        Some(format!(
             r#"<p:pic>
 <p:nvPicPr><p:cNvPr id="{id}" name="Picture {id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
 <p:blipFill><a:blip r:embed="rId{id}">{alpha}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>
 <p:spPr><a:xfrm>{transform}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln><a:noFill/></a:ln></p:spPr>
 </p:pic>"#
-        )
+        ))
     }
 }
 

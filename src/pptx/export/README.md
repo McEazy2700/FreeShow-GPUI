@@ -11,7 +11,7 @@ The status line reports the number of slides exported and flags content that nee
 - Static column, line, pie and doughnut charts include [editable PowerPoint chart data](../charts/README.md). The generated worksheet carries only labels and numeric data.
 - Rectangular grids become editable PowerPoint tables with weighted columns and rows, cell text, headings, colors and borders.
 - Box, oval, triangle, star, speech bubble, diamond, arrows, hexagon, chevron, pentagon and parallelogram presets use native PowerPoint shapes. Preset gradients, solid fills, opacity and common line styles carry over. Corner radii, gradients, border patterns and custom outlines may look different.
-- Local PNG, JPEG, GIF and WebP pictures are embedded. Background images use a centered cover crop. Pictures use the item's fit setting. A repeated picture shares its embedded file. Animated images export as still frames. QR codes become static pictures.
+- Local PNG, JPEG, GIF and WebP pictures are embedded. Background images use a centered cover crop. Pictures combine the item’s fit and crop settings. Crops remain editable in PowerPoint, so the underlying photo is still embedded. Remove sensitive pixels in a separate file before sharing. A repeated picture shares its embedded file. Animated images export as still frames. QR codes become static pictures.
 
 ## Privacy and limitations
 

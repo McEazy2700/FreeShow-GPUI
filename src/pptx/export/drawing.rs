@@ -255,7 +255,13 @@ fn shape(
     }
     let preset = geometry(string(&item["gpuiShape"]), style, layer, work);
     let textbox = u8::from(text && fill.is_none() && stroke.is_none());
-    let transform = xfrm(layer.bounds);
+    let transform = xfrm(
+        layer
+            .crop
+            .as_deref()
+            .and_then(|c| c.bounds(layer.bounds))
+            .unwrap_or(layer.bounds),
+    );
     let fill = fill.unwrap_or_else(|| "<a:noFill/>".into());
     let line = if let Some((width, ink)) = stroke {
         let dash = match css(style, "border-style") {
@@ -288,11 +294,19 @@ struct Slide {
     id: usize,
 }
 impl Slide {
-    fn picture(&mut self, pic: pictures::Image, bounds: [f32; 4], fit: Fit, opacity: f32) {
-        self.links.push_str(&pic.link(self.id));
-        self.xml
-            .push_str(&pic.picture(self.id, bounds, fit, opacity));
-        self.id += 1;
+    fn picture(
+        &mut self,
+        pic: pictures::Image,
+        bounds: [f32; 4],
+        fit: Fit,
+        opacity: f32,
+        inner: Option<[f32; 4]>,
+    ) {
+        if let Some(xml) = pic.picture(self.id, bounds, fit, opacity, inner) {
+            self.links.push_str(&pic.link(self.id));
+            self.xml.push_str(&xml);
+            self.id += 1;
+        }
     }
 }
 
@@ -320,7 +334,7 @@ impl Deck<'_> {
         if let Some(path) = cue.image.as_deref()
             && let Some(image) = self.image(path, dest).await?
         {
-            page.picture(image, [0., 0., 1920., 1080.], Fit::Cover, 1.);
+            page.picture(image, [0., 0., 1920., 1080.], Fit::Cover, 1., None);
         }
         if cue.motion.is_some() {
             self.work.warn("video omitted");
@@ -364,6 +378,15 @@ impl Deck<'_> {
             if layer.text.contains('{') && layer.text.contains('}') {
                 self.work.warn("literal dynamic fields");
             }
+            let (viewport, inner) = if let Some(crop) = layer.crop.as_deref() {
+                let Some(rect) = crop.bounds(layer.bounds) else {
+                    self.work.warn("invalid image crop omitted");
+                    continue;
+                };
+                (rect, crop.inner())
+            } else {
+                (layer.bounds, None)
+            };
             let visible_text =
                 layer.editable && layer.image.is_none() && source["type"] != "variable";
             if let Some(xml) = shape(
@@ -379,7 +402,7 @@ impl Deck<'_> {
             }
             if let Some(path) = layer.image.as_deref() {
                 if let Some(image) = self.image(path, dest).await? {
-                    page.picture(image, layer.bounds, layer.fit, opacity);
+                    page.picture(image, viewport, layer.fit, opacity, inner);
                 }
             } else if let Some(widget) = layer.widget.as_deref() {
                 match widget {
@@ -410,7 +433,7 @@ impl Deck<'_> {
                         bg,
                     } => {
                         let pic = self.qr(*size, spans, *fg, *bg).await?;
-                        page.picture(pic, layer.bounds, Fit::Contain, opacity);
+                        page.picture(pic, layer.bounds, Fit::Contain, opacity, None);
                     }
                     _ => self.work.warn("live or custom widgets omitted"),
                 }

@@ -291,23 +291,35 @@ impl Desk {
                                     }
                                 };
                                 line = line.child(
-                                    button(cx, "", "", Image(Some(i)))
-                                        .px_0()
+                                    col()
                                         .w(px(176.))
-                                        .h(px(102.))
+                                        .flex_none()
                                         .child(
-                                            col()
-                                                .w(px(172.))
-                                                .items_center()
+                                            button(cx, "", "", Image(Some(i)))
+                                                .px_0()
+                                                .w_full()
+                                                .h(px(77.))
+                                                .overflow_hidden()
+                                                .child(content),
+                                        )
+                                        .child(
+                                            row()
+                                                .w_full()
                                                 .child(
-                                                    div()
-                                                        .w(px(172.))
-                                                        .h(px(77.))
-                                                        .flex_none()
-                                                        .overflow_hidden()
-                                                        .child(content),
+                                                    div().flex_1().min_w_0().truncate().child(name),
                                                 )
-                                                .child(div().w_full().truncate().child(name)),
+                                                .child(
+                                                    button(
+                                                        cx,
+                                                        "add",
+                                                        "Item",
+                                                        Cmd::Crop(crate::crop::Action::Add(
+                                                            path.clone(),
+                                                        )),
+                                                    )
+                                                    .px_1()
+                                                    .h(px(26.)),
+                                                ),
                                         ),
                                 );
                             }
