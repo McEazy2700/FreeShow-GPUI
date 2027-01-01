@@ -2,7 +2,7 @@
 //! No client-supplied path is ever passed to filesystem or codec APIs.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{ImageFormat, codecs::jpeg::JpegEncoder};
+use image::ImageFormat;
 const MAX_URL_BYTES: usize = 480 * 1024;
 const MAX_RESIZED: usize = 8;
 
@@ -102,14 +102,15 @@ impl Job {
         } else {
             ImageFormat::Jpeg
         };
-        let mut scaled = vec![];
+        let scaled;
         let bytes = if w < page.width || h < page.height {
             let raster = image::load_from_memory_with_format(&page.bytes, format)?.thumbnail(w, h);
-            if png {
-                raster.write_to(&mut std::io::Cursor::new(&mut scaled), format)?;
+            let rgba = raster.into_rgba8();
+            scaled = if png {
+                crate::raster::png(&rgba)?
             } else {
-                JpegEncoder::new_with_quality(&mut scaled, 82).encode_image(&raster)?;
-            }
+                crate::raster::jpeg(&rgba, 82)?
+            };
             &scaled
         } else {
             &page.bytes

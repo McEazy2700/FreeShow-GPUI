@@ -113,7 +113,7 @@ fn start(_: &Review, _: &mut Context<Desk>) -> Result<Recording> {
 }
 
 impl Desk {
-    fn record_target(&self, index: usize, cx: &App) -> Option<Audience> {
+    pub(crate) fn record_target(&self, index: usize, cx: &App) -> Option<Audience> {
         self.outputs
             .get(index)
             .copied()

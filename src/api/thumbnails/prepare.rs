@@ -8,12 +8,8 @@ use hayro::{
     hayro_syntax::Pdf,
     vello_cpu::color::palette::css::WHITE,
 };
-use image::{DynamicImage, Frame, ImageFormat, RgbaImage, codecs::jpeg::JpegEncoder};
-use std::{
-    fs::File,
-    io::{Cursor, Read},
-    path::Path,
-};
+use image::{DynamicImage, Frame, RgbaImage};
+use std::{fs::File, io::Read, path::Path};
 
 pub(super) struct Budget {
     pub stop: Arc<AtomicBool>,
@@ -74,8 +70,7 @@ impl Review {
             "Invalid preview dimensions"
         );
         let png = self.snapshot.kind == Kind::Image;
-        let mut bytes = Vec::new();
-        if png {
+        let bytes = if png {
             // Prevent hidden RGB values under fully transparent pixels from
             // becoming a second, invisible image in an exported PNG.
             for pixel in image.pixels_mut() {
@@ -83,10 +78,10 @@ impl Review {
                     pixel.0 = [0; 4];
                 }
             }
-            image.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?;
+            crate::raster::png(&image)?
         } else {
-            JpegEncoder::new_with_quality(&mut bytes, 84).encode_image(&image)?;
-        }
+            crate::raster::jpeg(&image, 84)?
+        };
         ensure!(
             bytes.len() <= MAX_PAGE && self.snapshot.bytes() + bytes.len() <= MAX_DOCUMENT,
             "This document exceeds the thumbnail storage limit"

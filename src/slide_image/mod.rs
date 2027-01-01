@@ -8,10 +8,9 @@ use crate::{Desk, Show};
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui::{Context, RenderImage, Window};
-use image::{DynamicImage, Frame, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
+use image::{Frame, imageops::FilterType};
 use serde_json::Value as V;
 use std::{
-    io::Cursor,
     path::PathBuf,
     sync::{Arc, Weak},
     time::Instant,
@@ -83,22 +82,21 @@ fn validate(show: &Show, index: usize) -> Result<()> {
 }
 fn prepare(show: Arc<Show>, index: usize) -> Result<Still> {
     validate(&show, index)?;
-    let frame = DynamicImage::ImageRgba8(render::draw(&show.cues[index])?);
-    let mut png = Cursor::new(Vec::new());
-    frame.write_to(&mut png, ImageFormat::Png)?;
-    let half = frame.resize_exact(960, 540, FilterType::Triangle);
-    let mut data = Vec::new();
-    JpegEncoder::new_with_quality(&mut data, 86).encode_image(&half.to_rgb8())?;
+    let frame = render::draw(&show.cues[index])?;
+    let png = crate::raster::png(&frame)?;
+    let half = image::imageops::resize(&frame, 960, 540, FilterType::Triangle);
+    drop(frame);
+    let data = crate::raster::jpeg(&half, 86)?;
     let jpeg = (data.len() <= 350 * 1024)
         .then(|| format!("data:image/jpeg;base64,{}", STANDARD.encode(data)));
-    let mut display = half.into_rgba8();
+    let mut display = half;
     for pixel in display.pixels_mut() {
         pixel.0.swap(0, 2)
     }
     Ok(Still {
         show: Arc::downgrade(&show),
         index,
-        png: png.into_inner().into(),
+        png: png.into(),
         jpeg,
         preview: Arc::new(RenderImage::new([Frame::new(display)])),
     })

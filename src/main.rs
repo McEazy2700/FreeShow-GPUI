@@ -58,6 +58,8 @@ mod reveal;
 mod rich;
 mod rotation;
 mod routing;
+mod raster;
+mod rtmp;
 mod s3;
 mod scenes;
 mod screen;
@@ -275,6 +277,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 cx.notify();
                                 return false;
                             }
+                            d.rtmp.stop();
                             d.icecast.stop();
                             d.captions.close_speech();
                             if let Err(e) = d.recording.close().and_then(|_| d.microphone.close()) {
@@ -723,6 +726,7 @@ struct Desk {
     recording: recording::Panel,
     microphone: microphone::Panel,
     icecast: icecast::Panel,
+    rtmp: rtmp::Panel,
     captions: captions::Panel,
     macros: macros::Deck,
     api: api::Panel,
@@ -841,6 +845,7 @@ impl Desk {
             recording: Default::default(),
             microphone: Default::default(),
             icecast: icecast::Panel::new(w, cx),
+            rtmp: rtmp::Panel::new(w, cx),
             captions: captions::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
             themes: theme::Manager::load(w),
@@ -951,6 +956,7 @@ impl Desk {
                         d.tick_recording(cx);
                         d.tick_microphone(cx);
                         repaint |= d.tick_icecast();
+                        repaint |= d.tick_rtmp(cx);
                         let visual_motion = d.tick_visualizers(cx);
                         let visual_motion = visual_motion | d.metronome_motion(cx);
                         d.tick_preview(cx);
@@ -1186,6 +1192,7 @@ impl Desk {
         self.weather_guard();
         self.guard_midi(cx);
         self.tick_icecast();
+        self.guard_rtmp(cx);
         self.tick_spotify();
         self.stream_guard();
         self.guard_source();
@@ -1744,6 +1751,7 @@ impl Desk {
                 self.check_scene_draft(cx)?;
                 self.usage.flush()?;
                 self.writer.flush()?;
+                self.rtmp.stop();
                 self.icecast.stop();
                 self.captions.close_speech();
                 self.recording.close()?;

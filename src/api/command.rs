@@ -46,6 +46,7 @@ pub(super) enum Command {
     Speech(crate::captions::SpeechRequest),
     AudioStream(crate::audio::StreamRequest),
     LiveSource(crate::live::SourceRequest),
+    Rtmp(crate::rtmp::Request),
     Icecast(Option<bool>),
     Spotify(crate::spotify::Action),
     Midi(freeshow_controls::MidiRequest),
@@ -301,6 +302,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         }
         "spotify_play" | "spotify_pause" | "spotify_previous" | "spotify_next"
         | "spotify_fade_out" => return Ok(Command::Spotify(crate::spotify::Action::parse(data)?)),
+        "start_rtmp_stream" | "stop_rtmp_stream" => {
+            return Ok(Command::Rtmp(crate::rtmp::Request::parse(data)?));
+        }
         "toggle_icecast" => {
             ensure!(
                 data.as_object()
@@ -718,6 +722,11 @@ impl Desk {
                 cx,
             )?,
             Command::LiveSource(request) => self.api_source(
+                request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+                cx,
+            )?,
+            Command::Rtmp(request) => self.api_rtmp(
                 request,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
                 cx,

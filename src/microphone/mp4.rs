@@ -41,19 +41,26 @@ impl Permission {
     }
     #[cfg(any(windows, test))]
     pub(crate) fn attach(&self) -> Result<Audio> {
-        self.bind(false)
+        self.bind(|s| &s.mp4)
     }
     pub(crate) fn attach_stream(&self) -> Result<Audio> {
-        self.bind(true)
+        self.bind(|s| &s.icecast)
     }
-    fn bind(&self, stream: bool) -> Result<Audio> {
+    pub(crate) fn rate(&self) -> u32 {
+        self.rate
+    }
+    #[cfg(any(windows, test))]
+    pub(crate) fn attach_rtmp(&self) -> Result<Audio> {
+        self.bind(|s| &s.rtmp)
+    }
+    fn bind(&self, select: fn(&Control) -> &Bridge) -> Result<Audio> {
         let source = self.input.upgrade().context("Microphone closed")?;
         ensure!(
             self.active() && source.state.load(Acquire) & (MUTE | PAUSE) == 0,
             "Microphone unavailable. Check the input and review again."
         );
         let (tap, audio) = audio::channel(self.rate)?;
-        let bridge = if stream { &source.icecast } else { &source.mp4 };
+        let bridge = select(&source);
         *bridge
             .tap
             .lock()
@@ -120,6 +127,8 @@ mod tests {
         assert!(panel.mp4_input().is_none() && permit.attach().is_err());
         c.change(MUTE);
         let mut audio = permit.attach().unwrap();
+        let mut broadcast = permit.attach_rtmp().unwrap();
+        let mut radio = permit.attach_stream().unwrap();
         let mut feed = signal::capture::<f32>(c.clone(), 1, None, None);
         let start = Instant::now() - Duration::from_millis(15);
         feed(&[0.25; 480]);
@@ -134,6 +143,16 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        for track in [&mut broadcast, &mut radio] {
+            let mut copy = Vec::new();
+            track
+                .write_until(start, 600_000, |p, _, _| {
+                    copy.extend_from_slice(p);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(pcm, copy);
+        }
         assert_eq!(pcm.iter().filter(|&&s| s == 8192).count(), 960);
         assert!(pcm.iter().all(|s| matches!(*s, 0 | 8192)));
         c.stop.store(true, Release);
