@@ -140,6 +140,10 @@ impl Take {
                 Arc::make_mut(c).layers = Default::default();
             }
         }
+        if !l.background || !l.slides {
+            out.video_items = Default::default();
+            out.old_video_items = Default::default();
+        }
         if !l.background {
             out.motion = None;
             out.camera_item = None;
@@ -173,6 +177,10 @@ impl Bus {
             .and_then(|s| s.style.as_ref())
             .unwrap_or(base)
             .clone()
+    }
+    pub(crate) fn slide_media(&self, i: usize) -> bool {
+        self.get(i)
+            .is_none_or(|s| s.layers.program && s.layers.background && s.layers.slides)
     }
     pub fn motion(&self, i: usize, on_air: bool) -> bool {
         self.get(i).is_none_or(|s| s.motion(on_air))

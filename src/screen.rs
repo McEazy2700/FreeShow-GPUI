@@ -22,6 +22,8 @@ pub struct Screen {
     was_hidden: [bool; 2],
     pub motion: Option<Arc<RenderImage>>,
     pub camera_item: Option<Arc<RenderImage>>,
+    pub(crate) video_items: crate::video_item::Frames,
+    pub(crate) old_video_items: crate::video_item::Frames,
     pub current: Option<Arc<Cue>>,
     pub reveal: Option<crate::reveal::Reveal>,
     pub next: Option<Arc<Cue>>,
@@ -53,6 +55,12 @@ impl Screen {
             self.item_clock = Some(Instant::now());
         }
         self.previous = self.current.take().filter(|_| !same);
+        // Freeze only the frame that was actually visible on this take.
+        self.old_video_items = if same {
+            Default::default()
+        } else {
+            std::mem::take(&mut self.video_items)
+        };
         self.previous_scripture = self.scripture;
         self.scripture = s.data["origin"] == "scripture";
         self.was_hidden = [self.hide_text, self.hide_bg];
@@ -120,6 +128,7 @@ impl Screen {
         self.stage_labels = Default::default();
         self.change = None;
         self.previous = None;
+        self.old_video_items = Default::default();
         true
     }
     pub fn clock(&self) -> String {
@@ -176,6 +185,7 @@ impl Screen {
         if !change.active() {
             self.change = None;
             self.previous = None;
+            self.old_video_items = Default::default();
             return true;
         }
         change.item_end > 0 && self.in_motion(change)
@@ -201,6 +211,7 @@ impl Screen {
                 self.hide_bg,
                 self.motion.clone(),
                 self.camera_item.as_ref(),
+                Some(&self.video_items),
                 fonts,
                 Some(&self.overlay_layers),
                 self.effect.as_ref(),
@@ -230,6 +241,7 @@ impl Screen {
                 self.hide_bg,
                 self.motion.clone(),
                 self.camera_item.as_ref(),
+                Some(&self.video_items),
                 fonts,
                 Some(&self.overlay_layers),
                 self.effect.as_ref(),
@@ -271,7 +283,7 @@ impl Screen {
         }
         view = self.overlay_layers.draw(view, true, w, canvas, fonts);
         if change.between {
-            view = view.child(items(
+            view = view.child(items_with_media(
                 old,
                 w,
                 canvas,
@@ -280,9 +292,11 @@ impl Screen {
                 fonts,
                 Some((change, ms, false)),
                 self.previous_clock,
+                None,
+                Some(&self.old_video_items),
             ));
         }
-        view = view.child(items_with_camera(
+        view = view.child(items_with_media(
             new,
             w,
             canvas,
@@ -292,6 +306,7 @@ impl Screen {
             Some((change, ms, true)),
             self.item_clock,
             self.camera_item.as_ref(),
+            Some(&self.video_items),
         ));
         view
     }
@@ -472,6 +487,7 @@ pub fn slide(
         hide_bg,
         None,
         None,
+        None,
         fonts,
         None,
         None,
@@ -486,6 +502,7 @@ fn render_slide(
     hide_bg: bool,
     motion: Option<Arc<RenderImage>>,
     camera: Option<&Arc<RenderImage>>,
+    videos: Option<&crate::video_item::Frames>,
     fonts: &WindowTextSystem,
     overlays: Option<&crate::overlays::Stack>,
     effect: Option<&crate::effects::Running>,
@@ -507,8 +524,8 @@ fn render_slide(
         view = overlays.draw(view, true, w, canvas, fonts);
     }
     if let Some(c) = c {
-        view = view.child(items_with_camera(
-            c, w, canvas, hide_text, hide_bg, fonts, None, clock, camera,
+        view = view.child(items_with_media(
+            c, w, canvas, hide_text, hide_bg, fonts, None, clock, camera, videos,
         ));
     }
     view
@@ -581,11 +598,20 @@ pub(crate) fn items(
     progress: Option<(Change, u32, bool)>,
     clock: Option<Instant>,
 ) -> Div {
-    items_with_camera(
-        c, w, canvas, hide_text, hide_bg, fonts, progress, clock, None,
+    items_with_media(
+        c,
+        w,
+        canvas,
+        hide_text,
+        hide_bg,
+        fonts,
+        progress,
+        clock,
+        None,
+        Some(&Default::default()),
     )
 }
-fn items_with_camera(
+fn items_with_media(
     c: &Cue,
     w: f32,
     canvas: OutputCanvas,
@@ -595,6 +621,7 @@ fn items_with_camera(
     progress: Option<(Change, u32, bool)>,
     clock: Option<Instant>,
     camera: Option<&Arc<RenderImage>>,
+    videos: Option<&crate::video_item::Frames>,
 ) -> Div {
     let mut view = plane(w, canvas);
     let global = progress.map_or(Some(Pose::REST), |(change, ms, enter)| {
@@ -629,7 +656,8 @@ fn items_with_camera(
             } else {
                 original
             };
-            let hidden = if layer.image.is_some() || layer.camera.is_some() {
+            let hidden = if layer.image.is_some() || layer.camera.is_some() || layer.video.is_some()
+            {
                 hide_bg
             } else {
                 hide_text
@@ -655,6 +683,12 @@ fn items_with_camera(
             if let Some(plate) = &layer.camera {
                 if !hide_bg {
                     view = view.child(plate.draw(container, layer.fit.mode(), camera));
+                }
+                continue;
+            }
+            if layer.video.is_some() {
+                if !hide_bg {
+                    view = view.child(crate::video_item::draw(container, layer, videos));
                 }
                 continue;
             }
@@ -720,6 +754,7 @@ pub struct Output {
     pub viewport: [f32; 2],
     pub snapshot: Option<crate::stage::Snapshot>,
     pub presented: video::Presented,
+    pub(crate) item_frames: crate::video_item::Tracker,
     pub scene: Screen,
     pub stage: bool,
     pub focus: FocusHandle,
@@ -727,6 +762,7 @@ pub struct Output {
 impl Render for Output {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         crate::performance::frames::output(self.stage);
+        self.item_frames.update(&self.scene, window);
         if !self.stage || self.snapshot.as_ref().is_some_and(|v| v.has_output()) {
             self.presented.update(self.scene.program_frame(), window);
             self.scene.animate(window);

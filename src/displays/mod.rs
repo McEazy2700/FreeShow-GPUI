@@ -169,6 +169,8 @@ impl Hidden {
         if copy.hide_bg {
             copy.motion = None;
             copy.camera_item = None;
+            copy.video_items = Default::default();
+            copy.old_video_items = Default::default();
         }
         if self.message {
             copy.effect = None;
@@ -211,6 +213,8 @@ impl Desk {
             stage.camera_item = None;
             if stage.hide_bg || !self.designer.uses_motion(target) {
                 stage.motion = None;
+                stage.video_items = Default::default();
+                stage.old_video_items = Default::default();
             }
             stage
         } else {
@@ -243,6 +247,9 @@ impl Desk {
                     // on a frame tick, without a separate operator command.
                     o.scene.hide_bg = false;
                     o.scene.motion = self.screen.motion.clone();
+                    if o.stage || self.screen.scenes.slide_media(i) {
+                        o.scene.video_items = self.screen.video_items.clone();
+                    }
                     if !o.stage {
                         o.scene.camera_item = self.screen.camera_item.clone();
                     }
@@ -356,6 +363,7 @@ impl Desk {
                         viewport: [0.; 2],
                         snapshot,
                         presented: Default::default(),
+                        item_frames: Default::default(),
                         scene,
                         stage,
                         focus,

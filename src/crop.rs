@@ -79,7 +79,7 @@ fn relative_to(bounds: [f32; 4], relative: [f32; 4]) -> [f32; 4] {
 impl Crop {
     pub(crate) fn read(item: &V) -> Option<Arc<Self>> {
         if item["cropping"].is_null()
-            || !item["src"].as_str().is_some_and(|p| image(p.as_ref()))
+            || !item["src"].as_str().is_some_and(|p| croppable(p.as_ref()))
             || crate::camera_item::input(item)
         {
             return None;
@@ -125,12 +125,16 @@ pub(crate) enum Action {
     Add(PathBuf),
     Step(usize, usize, i8),
     Clip(usize, bool),
+    LoopVideo(usize, bool),
     Fit(usize, &'static str),
     Reset(usize),
     Remove(usize),
 }
 
-fn image(path: &std::path::Path) -> bool {
+fn croppable(path: &std::path::Path) -> bool {
+    if crate::video::video(path) {
+        return crate::video_item::eligible(path);
+    }
     local_file(path) && matches!(ext(path).as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp")
 }
 
@@ -152,8 +156,8 @@ pub(crate) fn edit(show: &mut Show, cue: &Cue, action: Action) -> Result<()> {
     let index = match action {
         Add(path) => {
             ensure!(
-                image(&path) && path.to_str().is_some(),
-                "Choose a local image"
+                croppable(&path) && path.to_str().is_some(),
+                "Choose a local image or video"
             );
             if items.is_null() {
                 *items = json!([]);
@@ -162,25 +166,35 @@ pub(crate) fn edit(show: &mut Show, cue: &Cue, action: Action) -> Result<()> {
                 .as_array_mut()
                 .context("Invalid slide items")?
                 .push(json!({
-                    "id":id(),"type":"media","mediaType":"image","src":path,"fit":"contain",
+                    "id":id(),"type":"media","mediaType":if crate::video::video(&path) {"file"} else {"image"},"src":path,"fit":"contain",
                     "style":"left:480px;top:270px;width:960px;height:540px;"
                 }));
             return Ok(());
         }
-        Step(i, ..) | Clip(i, _) | Fit(i, _) | Reset(i) | Remove(i) => i,
+        Step(i, ..) | Clip(i, _) | LoopVideo(i, _) | Fit(i, _) | Reset(i) | Remove(i) => i,
     };
-    let item = items.get_mut(index).context("Image no longer exists")?;
+    let item = items
+        .get_mut(index)
+        .context("Media item no longer exists")?;
     ensure!(
         !crate::camera_item::input(item)
             && item["src"]
                 .as_str()
-                .is_some_and(|path| image(path.as_ref())),
-        "Choose an image item"
+                .is_some_and(|path| croppable(path.as_ref())),
+        "Choose an image or video item"
     );
     ensure!(
         item["locked"] != true && item["readOnly"] != true,
-        "This image is locked"
+        "This media item is locked"
     );
+    if let LoopVideo(_, repeat) = action {
+        ensure!(
+            crate::video_item::Source::read(item).is_some(),
+            "Choose a video item"
+        );
+        item["loop"] = json!(repeat);
+        return Ok(());
+    }
     if let Remove(_) = action {
         ensure!(
             item["lines"].is_null()
@@ -198,7 +212,7 @@ pub(crate) fn edit(show: &mut Show, cue: &Cue, action: Action) -> Result<()> {
     if let Fit(_, mode) = action {
         ensure!(
             matches!(mode, "contain" | "cover" | "fill"),
-            "Unknown image fit"
+            "Unknown media fit"
         );
         item["fit"] = json!(mode);
         return Ok(());
@@ -215,7 +229,7 @@ pub(crate) fn edit(show: &mut Show, cue: &Cue, action: Action) -> Result<()> {
             }
         }
         item.as_object_mut()
-            .context("Invalid image")?
+            .context("Invalid media item")?
             .remove("cropping");
         return Ok(());
     }
@@ -239,14 +253,12 @@ impl Desk {
         use Action::*;
         let mut panel = col().gap_1().flex_none();
         let selected = self.editor.position.single();
-        let images = self
-            .cue()
-            .layers
-            .iter()
-            .filter(|l| l.image.is_some() && selected.is_none_or(|i| i == l.item));
+        let images = self.cue().layers.iter().filter(|l| {
+            (l.image.is_some() || l.video.is_some()) && selected.is_none_or(|i| i == l.item)
+        });
         // Avoid creating a full control panel per photo on large collages.
         if selected.is_none() && images.clone().nth(2).is_some() {
-            return panel.child("Select an image in the preview to crop it.");
+            return panel.child("Select an image or video to crop it.");
         }
         let action = |label: &'static str, op| button(cx, "", label, Cmd::Crop(op)).px_1();
         let mode =
@@ -254,7 +266,15 @@ impl Desk {
         for layer in images {
             let i = layer.item;
             let item = &self.show().data["slides"][&self.cue().id]["items"][i];
-            let title = div().flex_1().child(format!("Image {} • Crop", i + 1));
+            let title = div().flex_1().child(format!(
+                "{} {} • Crop",
+                if layer.video.is_some() {
+                    "Video"
+                } else {
+                    "Image"
+                },
+                i + 1
+            ));
             if item["locked"] == true || item["readOnly"] == true {
                 panel = panel.child(row().child(title).child("Locked"));
                 continue;
@@ -264,8 +284,20 @@ impl Desk {
                     && matches!(crate::string(&item["type"]), "media" | "image" | ""),
                 |d| d.child(button(cx, "delete", "", Cmd::Crop(Remove(i)))),
             ));
+            if layer.video.is_some() {
+                panel = panel.child(
+                    row()
+                        .gap_1()
+                        .child(mode("Loop", LoopVideo(i, true), item["loop"] != false))
+                        .child(mode(
+                            "Play once",
+                            LoopVideo(i, false),
+                            item["loop"] == false,
+                        )),
+                );
+            }
             let Some(edges) = Edges::read(&item["cropping"]) else {
-                panel = panel.child("Invalid crop. Image hidden until reset.");
+                panel = panel.child("Invalid crop. Reset it to show this item.");
                 continue;
             };
             panel = panel.child(

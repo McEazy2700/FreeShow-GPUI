@@ -62,6 +62,7 @@ pub struct Layer {
     pub fit: crate::decoration::Fit,
     pub(crate) crop: Option<Arc<crate::crop::Crop>>,
     pub camera: Option<Arc<crate::camera_item::Plate>>,
+    pub(crate) video: Option<Arc<crate::video_item::Source>>,
     pub adjustment: Option<Arc<crate::filters::Plan>>,
     pub click_reveal: bool,
     pub line_reveal: bool,
@@ -89,6 +90,7 @@ impl Layer {
         let binding = crate::variables::linked_item(source);
         let source = binding.as_ref().unwrap_or(source);
         let input = crate::camera_item::input(source);
+        let video = crate::video_item::Source::read(source);
         let box_style = string(&source["style"]);
         let first = &source["lines"][0];
         let style = string(&first["text"][0]["style"]);
@@ -140,7 +142,8 @@ impl Layer {
             } else {
                 None
             },
-            editable: !input
+            editable: video.is_none()
+                && !input
                 && source["lines"].is_array()
                 && !matches!(
                     string(&source["type"]),
@@ -157,6 +160,7 @@ impl Layer {
                         | "weather"
                         | "events"
                 ),
+            video,
             panel: crate::decoration::Panel::read(box_style, bounds),
             fit: crate::decoration::Fit::read(source),
             crop: crate::crop::Crop::read(source),
@@ -431,6 +435,7 @@ impl Show {
                         .filter_map(|(j, it)| {
                             let l = Layer::read(j, it);
                             (l.camera.is_some()
+                                || l.video.is_some()
                                 || l.image.is_some()
                                 || l.panel.is_some()
                                 || l.editable

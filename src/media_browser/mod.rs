@@ -270,6 +270,17 @@ impl Desk {
                                                     button(
                                                         cx,
                                                         "",
+                                                        "Item",
+                                                        Cmd::Crop(crate::crop::Action::Add(
+                                                            path.clone(),
+                                                        )),
+                                                    )
+                                                    .px_1(),
+                                                )
+                                                .child(
+                                                    button(
+                                                        cx,
+                                                        "",
                                                         "Clip",
                                                         Attach(bindings::Binding::Video(i, false)),
                                                     )
