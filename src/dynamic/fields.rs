@@ -300,12 +300,7 @@ impl Resolver<'_> {
                 }
                 names.join(", ")
             }
-            "log_song_usage" => self
-                .source
-                .metadata
-                .as_ref()
-                .is_some_and(|v| v["manifest"]["special"]["logSongUsage"] == true)
-                .to_string(),
+            "log_song_usage" => self.desk.is_some_and(|d| d.usage.enabled()).to_string(),
             _ => return None,
         })
     }

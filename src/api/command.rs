@@ -28,6 +28,7 @@ pub(super) enum Command {
     DrawZoom(f32, f32, f32),
     Variable(V),
     Played(Option<bool>),
+    Usage(Option<bool>),
     UnmarkAll,
     EditTimer(crate::planning::TimerEdit),
     Group(String),
@@ -308,6 +309,7 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             return Ok(Command::DrawZoom(size as f32, x as f32, y as f32));
         }
         "mark_active_as_played" => return Ok(Command::Played(toggle(data)?)),
+        "toggle_log_song_usage" => return Ok(Command::Usage(crate::usage::parse_toggle(data)?)),
         "unmark_all_as_played" => return Ok(Command::UnmarkAll),
         "change_variable" => return Ok(Command::Variable(data.clone())),
         "edit_timer" => return Ok(Command::EditTimer(crate::planning::TimerEdit::parse(data)?)),
@@ -551,6 +553,7 @@ impl Desk {
             Command::DrawZoom(size, x, y) => self.api_draw_zoom(size, x, y, w, cx)?,
             Command::Variable(data) => self.api_change_variable(&data)?,
             Command::Played(value) => self.mark_active_as_played(value, w, cx)?,
+            Command::Usage(state) => self.toggle_api_usage(state)?,
             Command::UnmarkAll => self.unmark_all_as_played(w, cx)?,
             Command::EditTimer(edit) => self.api_edit_timer(edit, w, cx)?,
             Command::Scene(key) => self.api_take_scene(&key, w, cx)?,

@@ -73,6 +73,7 @@ fn parse_query(query: &str) -> Checked<V> {
         "change_variable"
             | "edit_timer"
             | "mark_active_as_played"
+            | "toggle_log_song_usage"
             | "unmark_all_as_played"
             | "start_scripture"
             | "scripture_next"

@@ -1031,6 +1031,7 @@ impl Desk {
             "Record" => self.recording_panel(main, cx),
             "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
+            "Usage" => self.usage_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
             "Interaction" => self.interaction_panel(main, cx),
             "Feeds" => self.text_feed_panel(main, cx),
@@ -1309,6 +1310,7 @@ impl Desk {
             .child(button(cx, "settings", "MIDI and OSC", Page("Controls")))
             .child(button(cx, "text", "Text and RSS feeds", Page("Feeds")))
             .child(button(cx, "text", "Interactions", Page("Interaction")))
+            .child(button(cx, "calendar", "Song usage", Page("Usage")))
             .child(button(
                 cx,
                 "calendar",
@@ -1763,6 +1765,7 @@ impl Render for Desk {
         head = self.macro_badge(head, cx);
         head = self.broadcast_badge(head, cx);
         head = self.api_badge(head, cx);
+        head = self.usage_badge(head, cx);
         head = self.profile_badge(head, cx);
         if !self.status.is_empty() {
             head = head.child(

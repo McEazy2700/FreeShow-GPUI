@@ -44,6 +44,7 @@ mod operator;
 mod organization;
 mod overlays;
 mod panes;
+mod usage;
 mod performance;
 mod planning;
 mod position;
@@ -251,6 +252,11 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 cx.notify();
                                 return false;
                             }
+                            if let Err(e) = d.usage.flush() {
+                                d.status = e.to_string();
+                                cx.notify();
+                                return false;
+                            }
                             if let Err(e) = d.writer.flush() {
                                 d.status = format!("{e} • Export a project copy before exiting.");
                                 cx.notify();
@@ -283,6 +289,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
 #[derive(Clone, Debug)]
 enum Cmd {
     Profile(profiles::Action),
+    Usage(usage::Action),
     Performance(performance::Action),
     Stage(stage::Action),
     Plan(planning::Action),
@@ -686,6 +693,7 @@ struct Selection {
 }
 struct Desk {
     profiles: Option<profiles::Panel>,
+    usage: usage::Panel,
     performance: performance::Panel,
     broadcast: broadcast::Panel,
     recording: recording::Panel,
@@ -795,6 +803,7 @@ impl Desk {
         let displays = displays::Manager::new(prefs.display, w, cx);
         let mut d = Self {
             profiles: None,
+            usage: Default::default(),
             performance: Default::default(),
             feeds: Default::default(),
             interaction: Default::default(),
@@ -1193,6 +1202,7 @@ impl Desk {
         cx.notify();
     }
     fn clear_program(&mut self, cx: &mut Context<Self>) {
+        self.usage.boundary();
         self.stop_slide_videos();
         self.stop_motion(cx);
         self.captions.stop();
@@ -1279,6 +1289,7 @@ impl Desk {
                 n,
                 &self.timeline,
             );
+            self.stage_usage(n);
             self.overlay_cue(n);
             self.metronome_take(n);
             self.planner.slide(
@@ -1486,6 +1497,7 @@ impl Desk {
                 locale::select(&lang.0, w, cx)?;
             }
             Profile(action) => self.profile_action(action, w, cx)?,
+            Usage(action) => self.usage_action(action, w, cx)?,
             Performance(action) => self.performance.command(action),
             Page(p) => {
                 if p != "Show" {
@@ -1496,6 +1508,9 @@ impl Desk {
                 }
                 if p == "S3" && self.s3.is_none() && !self.locked {
                     self.s3 = Some(s3::Panel::new(w, cx));
+                }
+                if p == "Usage" {
+                    self.open_usage(w, cx);
                 }
                 if p == "Profiles" {
                     self.open_profiles(w, cx);
@@ -1678,6 +1693,7 @@ impl Desk {
             Quit => {
                 self.check_quick_edit(cx)?;
                 self.check_scene_draft(cx)?;
+                self.usage.flush()?;
                 self.writer.flush()?;
                 self.recording.close()?;
                 self.microphone.close()?;

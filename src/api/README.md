@@ -31,6 +31,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | [Transitions and slide animation](../timeline/API.md) | `change_transition`, `change_slide_timeline_speed` |
 | Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout` |
 | [Live questions, effects and clocks](LIVE.md) | `id_start_effect`, `interaction_start`, `interaction_stop`, `interaction_next`, `interaction_previous`, `start_metronome`, `start_slide_timers` |
+| [Song usage](../usage/README.md) | `toggle_log_song_usage` with separate session permission, `log_song_usage` status |
 | Played marks | `mark_active_as_played`, `unmark_all_as_played` |
 | Show timeline | `start_timeline`, `pause_timeline`, `stop_timeline`, `set_timeline_time` |
 | Drawing | `change_draw_zoom` |

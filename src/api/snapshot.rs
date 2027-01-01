@@ -324,6 +324,7 @@ impl Desk {
                 .as_ref()
                 .map(|c| label(&c.group).to_owned())
                 .unwrap_or_default(),
+            "log_song_usage" => self.usage.enabled().to_string(),
             "project_items_count" => self.project().shows.len().to_string(),
             "project_item_number" => (self.selection.show + 1).to_string(),
             "timer" => self.screen.clock(),

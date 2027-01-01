@@ -210,6 +210,7 @@ impl Renderer {
         let mut frame = scene.frame(w, fonts);
         if let Some(desk) = desk {
             frame = crate::macros::output::hit_regions(frame, scene, w, desk);
+            frame = crate::usage::observe(frame, scene, w, desk);
         }
         container.child(
             frame

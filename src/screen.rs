@@ -8,6 +8,7 @@ use crate::drawing::Stroke;
 use crate::styles::Canvas as OutputCanvas;
 #[derive(Clone, Default)]
 pub struct Screen {
+    pub(crate) usage: Option<Arc<crate::usage::Ticket>>,
     pub(crate) effect: Option<crate::effects::Running>,
     pub dynamic: Option<Arc<crate::dynamic::Source>>,
     stage_labels: Arc<std::sync::OnceLock<[Layer; 3]>>,
@@ -59,6 +60,7 @@ impl Screen {
         defaults: crate::timeline::Defaults,
     ) {
         self.stage_labels = Default::default();
+        self.usage = None;
         self.dynamic = None;
         let next = &s.cues[index];
         let same = self
