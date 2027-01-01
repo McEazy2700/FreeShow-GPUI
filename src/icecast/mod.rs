@@ -219,7 +219,7 @@ impl Desk {
         }
         Ok(())
     }
-    pub(crate) fn api_icecast(&mut self, queued: Instant) -> Result<()> {
+    pub(crate) fn api_icecast(&mut self, requested: Option<bool>, queued: Instant) -> Result<()> {
         let grant = self
             .icecast
             .grant
@@ -232,6 +232,10 @@ impl Desk {
             queued,
             Instant::now(),
         )?;
+        ensure!(
+            requested.is_none_or(|v| v == start),
+            "Review the correct Icecast operation"
+        );
         if start {
             ensure!(
                 self.icecast
