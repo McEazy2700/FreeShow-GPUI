@@ -1,14 +1,17 @@
 //! Video preview and the presentation use distinct render images. A manual
 //! take switches at a fresh frame boundary so an old preview is never aired.
 //! Capture state belongs to the operator window. Nothing is persisted.
+mod api;
 #[path = "../camera_item/live.rs"]
 mod boxes;
 mod ndi;
+mod request;
 use super::*;
 use freeshow_media::{
     Frame as PixelsFrame,
     camera::{self, Camera, Device},
 };
+pub(crate) use request::SourceRequest;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Default, PartialEq, Eq, Debug)]
@@ -45,6 +48,9 @@ impl Kind {
 }
 #[derive(Debug, Clone, Copy)]
 enum Button {
+    ReviewRoute(usize),
+    AllowRoute,
+    CancelRoute,
     Scan,
     #[cfg(windows)]
     ScanMonitors,
@@ -62,6 +68,8 @@ enum Button {
 
 #[derive(Default)]
 pub(super) struct Live {
+    access: api::Access,
+    serial: u64,
     ndi: ndi::Input,
     scan: Option<Receiver<Result<Vec<Device>>>>,
     devices: Vec<Device>,
@@ -92,6 +100,7 @@ impl Live {
             self.selected = 0;
             self.kind = Kind::Camera;
         }
+        self.access = api::Access::default();
         self.mode = Mode::Idle;
         self.ndi = ndi::Input::default();
         self.dropped = 0;
@@ -116,7 +125,8 @@ impl Live {
         }
     }
     pub(super) fn retire(&mut self, w: &Window) {
-        self.presented.update(&self.preview, w);
+        let frame = self.panel_frame().clone();
+        self.presented.update(&frame, w);
     }
     fn scan(&mut self, scan: fn() -> Result<Vec<Device>>, kind: Kind) -> Result<()> {
         ensure!(
@@ -180,8 +190,14 @@ fn button(cx: &Context<Desk>, label: &'static str, b: Button) -> Stateful<Div> {
 
 impl Desk {
     fn camera_command(&mut self, b: Button) -> Result<()> {
+        if matches!(b, Button::ReviewRoute(_) | Button::AllowRoute) {
+            return self.source_permission(b);
+        }
         let live = &mut self.live;
+        live.cancel_approval();
         match b {
+            Button::CancelRoute => return Ok(()),
+            Button::ReviewRoute(_) | Button::AllowRoute => unreachable!(),
             Button::Scan => live.scan(camera::devices, Kind::Camera)?,
             #[cfg(windows)]
             Button::ScanMonitors => live.scan(camera::monitors, Kind::Monitor)?,
@@ -255,7 +271,7 @@ impl Desk {
                     live.devices.push(chosen);
                     live.selected = 0;
                 }
-                live.mode = Mode::Preview;
+                live.preview_started();
                 live.message = "Waiting for a video frame…".into();
             }
             Button::Take | Button::TakeBoxes => {
@@ -283,7 +299,7 @@ impl Desk {
                 live.message = "Waiting for the next frame…".into();
             }
             Button::Stop | Button::Emergency => {
-                if live.on_air() {
+                if live.on_air() && !live.routed() {
                     self.screen.motion = None;
                     self.screen.camera_item = None;
                 }
@@ -295,6 +311,10 @@ impl Desk {
     // Return true only when the audience video layer changed. An operator-only
     // preview does not repaint or publish anything to any other window.
     pub(super) fn poll_live(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.guard_source() {
+            self.sync_displays(cx);
+            cx.notify();
+        }
         self.poll_ndi_scan(cx);
         if self.live.guard_window(self.page == "Camera", self.locked) {
             cx.notify();
@@ -332,7 +352,7 @@ impl Desk {
             }
             Err(e) => {
                 let air = self.live.on_air();
-                if air {
+                if air && !self.live.routed() {
                     self.screen.motion = None;
                     self.screen.camera_item = None;
                 }
@@ -385,17 +405,21 @@ impl Desk {
                 live.mode = Mode::Preview;
                 live.message = "Take canceled".into();
             } else {
-                self.decoder = None;
-                self.linked_motion = None;
-                self.advance_on_end = false;
-                self.screen.hide_bg = false;
+                if !live.routed() {
+                    self.decoder = None;
+                    self.linked_motion = None;
+                    self.advance_on_end = false;
+                    self.screen.hide_bg = false;
+                }
                 live.preview = None;
                 live.mode = Mode::OnAir;
                 live.message.clear();
             }
         }
         if live.on_air() {
-            if live.boxes {
+            if live.routed() {
+                live.publish_routed(rendered);
+            } else if live.boxes {
                 ensure!(live.local_camera(), "Camera source changed");
                 self.screen.motion = None;
                 self.screen.camera_item = Some(rendered);
@@ -490,10 +514,10 @@ impl Desk {
         if l.ndi.visible() {
             return self.ndi_panel(main, width, height, cx);
         }
-        let frame = if l.on_air() {
+        let frame = if l.on_air() && !l.routed() {
             self.screen.program_frame()
         } else {
-            &l.preview
+            l.panel_frame()
         };
         let name = l
             .devices
@@ -699,7 +723,10 @@ impl Desk {
                     "Minimizing, resizing, closing or changing the window title ends capture.",
                 ));
         }
-        panel = panel.child(view).child(actions);
+        panel = panel
+            .child(view)
+            .child(actions)
+            .child(self.source_controls(cx));
         if !l.message.is_empty() {
             panel = panel.child(div().text_color(rgb(0xffcb78)).child(l.message.clone()));
         }

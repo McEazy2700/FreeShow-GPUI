@@ -118,7 +118,7 @@ impl Desk {
                     .ok_or_else(|| anyhow::anyhow!("Choose a source first"))?;
                 n.stream = Some(Stream::open(source)?);
                 n.state = State::Receiving;
-                l.mode = Mode::Preview;
+                l.preview_started();
                 l.message = "Waiting for a video frame…".into();
             }
             _ => anyhow::bail!("Review the network source before starting"),
@@ -282,10 +282,10 @@ impl Desk {
                     let size = (width - 42.)
                         .min((height - 260.) * 16. / 9.)
                         .clamp(200., 960.);
-                    let frame = if l.on_air() {
+                    let frame = if l.on_air() && !l.routed() {
                         &self.screen.motion
                     } else {
-                        &l.preview
+                        l.panel_frame()
                     };
                     let view = row()
                         .w(px(size))
@@ -303,7 +303,7 @@ impl Desk {
                     } else {
                         view.child("Starting preview…")
                     };
-                    body = body.child(view).child(HELP);
+                    body = body.child(view).child(self.source_controls(cx)).child(HELP);
                 }
             }
             _ => {}

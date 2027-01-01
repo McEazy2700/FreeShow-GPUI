@@ -12,3 +12,5 @@ Windows uses the system MediaCapture API. If preview fails, check **Settings →
 The worker publishes only the latest frame and samples up to about 30 frames per second. Video is capped at 1280 × 720. No frame is recorded to disk. Use **Take to boxes** for [positioned camera items](../camera_item/README.md) on the current slide. A saved camera identifier never starts a device.
 
 Run `cargo test -p freeshow-media camera::` for worker and frame validation. Linux also exercises generated color bars through GStreamer. The operator test injects synthetic images to verify preview isolation, lock and stop. Rehearse with the actual camera before a live event.
+
+For a one-time controller take to a single reviewed audience window, see [Local API video permissions](API.md).
