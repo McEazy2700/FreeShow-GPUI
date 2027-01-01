@@ -1480,11 +1480,11 @@ impl Desk {
                 let (head, content) = self.live_tray(cx);
                 controls = controls
                     .child(button(cx, "", "Microphone", Page("Microphone")))
+                    .child(button(cx, "text", "Captions", Page("Captions")))
                     .child(button(cx, "", "Icecast", Page("Icecast")))
                     .when(cfg!(windows), |d| {
                         d.child(button(cx, "", "RTMP / WebRTC", Page("RTMP")))
                     })
-                    .child(button(cx, "text", "Captions", Page("Captions")))
                     .child(head);
                 body = body.child(content);
             }
