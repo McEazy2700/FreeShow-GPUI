@@ -72,7 +72,29 @@ def pro_examples():
     yield "Meeting.pro", binary, ["SCHEDULE", "CLOSING", "SCHEDULE"]
 
 
+def portable_examples():
+    from io import BytesIO
+    easy="""<EasiSlides><Item><Title1>Campus guide</Title1><Contents>[1]LIBRARY[2]COURTYARD</Contents></Item></EasiSlides>"""
+    yield "EasySlides.xml",easy.encode("utf-16"),["LIBRARY","COURTYARD"]
+    yield "VerseView.xml",b"""<songDB><song><name>Information</name>
+        <slide><![CDATA[<slide>RECEPTION<slide>CAFETERIA<slide>]]></slide>
+        </song></songDB>""",["RECEPTION","CAFETERIA"]
+    yield "MediaShout.ssc",b"""<MediaShout5_Document><Cues><Song>
+        <StageHeader><Text>PRIVATE</Text></StageHeader><Content>
+        <Element><Text>LOBBY</Text></Element><Element><Text>THEATRE</Text></Element>
+        </Content></Song></Cues></MediaShout5_Document>""",["LOBBY","THEATRE"]
+    archive=BytesIO()
+    with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
+        z.writestr("document.xml", """<song><title>Briefing</title><notes>PRIVATE</notes>
+        <lyrics><section title="Entry"><lyrics>VISITORS</lyrics></section>
+        <section title="Ground"><lyrics>ASSEMBLY</lyrics></section></lyrics>
+        <translation><name>fr</name><tlyrics>ACCUEIL
+
+SALLE</tlyrics></translation></song>""")
+    yield "Quelea.qsp",archive.getvalue(),["VISITORS","ASSEMBLY"]
+
 def examples():
+    yield from portable_examples()
     yield from pro_examples()
     yield "Program.pdf", (Path(__file__).resolve().parents[1]/"tests/fixtures/Program.pdf").read_bytes(), ["OPENING","INTERVAL"]
     yield "Conference.pptx", (Path(__file__).resolve().parents[1]/"tests/fixtures/Conference.pptx").read_bytes(), ["PLENARY","BREAKOUT"]
@@ -141,6 +163,7 @@ def exercise(binary,folder,example):
             send("Alt_L+F4")
             if proc.wait(timeout=10)!=0:
                 raise RuntimeError(prefix+" did not exit normally")
+            assert path.read_bytes()==contents, prefix+" changed the source file"
         finally:
             if proc.poll() is None:
                 proc.terminate()
