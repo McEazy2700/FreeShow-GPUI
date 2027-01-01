@@ -24,13 +24,13 @@ def exercise(desk, query, send):
 
     def control(rgb):
         data = subprocess.check_output(["import", "-window", desk,
-                                        "-crop", "470x80+300+80", "png:-"])
+                                        "-crop", "630x155+250+70", "png:-"])
         frame = Image.open(io.BytesIO(data)).convert("RGB")
         coords = [(i, j) for i in range(0, frame.width, 3)
                   for j in range(0, frame.height, 3) if frame.getpixel((i, j)) == rgb]
         if len(coords) > 100:
             xs, ys = zip(*coords)
-            return 300 + (min(xs)+max(xs))//2, 80 + (min(ys)+max(ys))//2
+            return 250 + (min(xs)+max(xs))//2, 70 + (min(ys)+max(ys))//2
 
     click(desk, wait_for(lambda: control((35, 101, 69))))
     time.sleep(.5)
@@ -43,7 +43,7 @@ def exercise(desk, query, send):
     send("get_slide_thumbnail", 400, **dict(opts, layoutId="short"))
     # Move the pointer off the new Stop sharing button before matching its color.
     from visual import display, x, xt
-    xt.XTestFakeMotionEvent(display, 0, 5, 5, 0)
+    xt.XTestFakeMotionEvent(display, 0, 700, 360, 0)
     x.XFlush(display)
     click(desk, wait_for(lambda: control((138, 35, 67))))
     time.sleep(.5)

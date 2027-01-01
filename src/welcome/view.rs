@@ -356,6 +356,23 @@ impl Desk {
         div()
             .relative()
             .size_full()
+            // The component root resolves Tab as an action before key-down
+            // capture. Keep focus inside setup on every desktop backend.
+            .key_context("Welcome")
+            .on_action(cx.listener(|d, _: &super::NextControl, _, cx| {
+                cx.stop_propagation();
+                if let Some(f) = d.welcome.0.as_mut() {
+                    f.key("tab", false);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|d, _: &super::PreviousControl, _, cx| {
+                cx.stop_propagation();
+                if let Some(f) = d.welcome.0.as_mut() {
+                    f.key("tab", true);
+                }
+                cx.notify();
+            }))
             .capture_key_down(cx.listener(Self::welcome_key))
             .child(root)
             .child(

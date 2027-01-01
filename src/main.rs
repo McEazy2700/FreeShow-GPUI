@@ -201,6 +201,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
     application.run(move |cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        welcome::bindings(cx);
         let bounds = Bounds::centered(None, size(px(1260.), px(760.)), cx);
         cx.open_window(
             WindowOptions {
