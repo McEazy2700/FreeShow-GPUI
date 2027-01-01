@@ -49,10 +49,11 @@ fn operator_windows() {
             let mut recording_probe = crate::recording::Probe::default();
             let mut step = 0;
             let started = Instant::now();
+            let mut advanced = started;
             loop {
                 Timer::after(Duration::from_millis(110)).await;
                 assert!(
-                    started.elapsed() < Duration::from_secs(135),
+                    started.elapsed() < Duration::from_secs(240) && advanced.elapsed() < Duration::from_secs(35),
                     "Window test stalled at {step}"
                 );
                 // Keep pumping GPUI while PrintWindow requests the two
@@ -517,6 +518,7 @@ fn operator_windows() {
                     })
                     .unwrap();
                     step += 1;
+                    advanced = Instant::now();
                 }
             }
         })

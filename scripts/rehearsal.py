@@ -51,8 +51,14 @@ def run(binary, name, words, rgb):
                         return False
                     # FreeShow's generated arrangement uses a default fade.
                     # OCR can already read the lettering during that fade.
-                    if name == "outing" and frame.getextrema()[0][1] != 255:
-                        return False
+                    if name == "outing":
+                        if frame.getextrema()[0][1] != 255:
+                            return False
+                        # The brightest text can reach 255 while antialiased
+                        # edges are still changing by one intensity level.
+                        time.sleep(.24)
+                        if grab(audience, case).tobytes() != frame.tobytes():
+                            return False
                     text = read(case)
                     assert all(v not in text for v in ("PRIVATE","RAIN PLAN","OMITTED","UNSCHEDULED")), text
                     return text if all(w in text for w in expected) else None
