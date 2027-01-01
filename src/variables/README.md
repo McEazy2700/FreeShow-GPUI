@@ -26,3 +26,33 @@ Choose **Change variable** in the Actions drawer. Use `name | operation | value`
 - `Ticket | randomize`
 
 Expressions accept decimal numbers, parentheses and arithmetic operators `+ - * / %`. They cannot execute scripts. Number changes stay within the configured bounds, with up to six decimal places. Each project supports 512 variables and 8 MiB of variable data. A single variable can occupy up to 512 KiB. Text sets support 4,096 rows and 32 columns. Random draws support 256 ranges and 4,096 saved results before a reset.
+
+## Local API
+
+An operator who starts the [local API](../api/README.md) allows authenticated clients on this computer to change **existing simple Number and Text variables** in the current project. Changes update live and upcoming fields without advancing the show. Each changed value enters normal project undo history and is saved with the project. Repeating the same value does not add another undo step.
+
+Send one JSON object per WebSocket message or authenticated REST POST. Use the connection's authorization header or the session password field. The `key` field selects the operation. GET requests cannot change variables.
+
+Choose one selector. Use the `id` returned by `get_variables` for stable targeting. Alternatively, use a unique `name` or a one-based `index` in alphabetical order across all variables. The name comparison ignores case and treats spaces as underscores. Similar names never match automatically.
+
+```json
+{"action":"change_variable","name":"Score","key":"increment","value":2}
+```
+
+```json
+{"action":"change_variable","name":"Guest Name","key":"text","value":"Maya"}
+```
+
+```json
+{"action":"change_variable","name":"Guest Name","key":"enabled","value":false}
+```
+
+| Variable | Operation | Behavior |
+| --- | --- | --- |
+| Number | `number`, `value` or no key | Set a numeric value. Omit the value to restore the configured default. |
+| Number | `increment` or `decrement` | Add or subtract the supplied amount. Omit the amount to use the configured step. The legacy `variableAction` field also accepts these operations. |
+| Number | `reset` | The upstream API sets the number to zero. The native client enforces the configured minimum and maximum for all operations. Use `number` without a value for the same result as the drawer's **Reset** button. |
+| Text | `text` or `value` | Set literal text. An empty string clears it. |
+| Text | `enabled` or no key | Use a JSON boolean to show or hide the text. Omit the value to toggle. |
+
+Finish any open edit or confirmation for the target variable first. Output lock, the Edit page, project locks and variable protection block writes. Imported extensions, linked sources, dynamic text, expression evaluation, random draws, text sets and configuration changes are unavailable through this command. Text cannot contain braces. The command body after authentication is limited to 2,048 UTF-8 bytes. Use `get_variable` with the ID or exact display name to check the result.

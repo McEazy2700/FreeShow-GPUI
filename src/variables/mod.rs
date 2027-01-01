@@ -2,6 +2,7 @@
 //! standard undo history. Imported actions only run through the reviewed
 //! action deck. A variable's text is data, never executable source.
 mod form;
+mod local;
 mod model;
 mod panel;
 mod reveal;
