@@ -9,6 +9,9 @@ impl Desk {
         if self.migration_visible() {
             return self.migration_panel(main, cx);
         }
+        if let Some(view) = self.duplicate_panel(cx) {
+            return main.child(view);
+        }
         let c = &self.catalog;
         let cmd = |icon: &str, label: &'static str, a| button(cx, icon, label, Cmd::Catalog(a));
         let header = row()
@@ -89,11 +92,19 @@ impl Desk {
                 .child(row().gap_2().child(cmd("export","Save new ZIP…",Action::ZipWrite)).child(cmd("back","Cancel",Action::ZipCancel))));
         }
         if c.preview.is_none() && !b.entries.is_empty() {
-            area = area.child(row().flex_none().child(cmd(
-                "export",
-                "Back up library…",
-                Action::ZipReview,
-            )));
+            area = area.child(
+                row()
+                    .flex_none()
+                    .gap_2()
+                    .child(cmd("export", "Back up library…", Action::ZipReview))
+                    .when(!c.filter.service, |r| {
+                        r.child(cmd(
+                            "duplicate",
+                            "Review duplicates…",
+                            Action::Duplicates(super::duplicates::Action::Start),
+                        ))
+                    }),
+            );
         }
         if let Some((i, selected)) = &c.preview {
             let mut actions = row()

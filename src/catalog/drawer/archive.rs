@@ -38,7 +38,13 @@ impl Desk {
         })
     }
 
-    fn archived_library(&mut self, next: Arc<Book>, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::catalog) fn archived_library(
+        &mut self,
+        next: Arc<Book>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.catalog.duplicates = None;
         self.catalog.zip_review = None;
         self.catalog.book = Some(next.clone());
         self.catalog_query(w, cx);

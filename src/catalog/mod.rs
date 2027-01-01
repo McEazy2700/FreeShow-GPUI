@@ -3,6 +3,7 @@
 mod backup;
 mod bundle;
 pub(crate) mod drawer;
+mod duplicates;
 pub(crate) use bundle::insert_project_shows;
 #[path = "../importers/mod.rs"]
 pub(crate) mod importers;
@@ -30,6 +31,7 @@ use store::Book;
 const PAGE: usize = 24;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action {
+    Duplicates(duplicates::Action),
     Migration(migration::Action),
     Import,
     Create,
@@ -103,6 +105,7 @@ impl Filter {
 }
 #[derive(Default)]
 pub(crate) struct Catalog {
+    duplicates: Option<duplicates::Session>,
     tags: tags::State,
     migration: migration::Wizard,
     zip_review: Option<Arc<Book>>,
@@ -238,6 +241,7 @@ impl Desk {
                             book.as_ref().map_or(0, |b| b.entries.len()),
                             book.as_ref().map_or(0, |b| b.plans.len())
                         );
+                        c.duplicates = None;
                         c.book = book.map(Arc::new);
                         c.sources = sources;
                         c.filter = Filter::default();
@@ -249,6 +253,7 @@ impl Desk {
                         d.pool_loaded(w, cx);
                     }
                     Ok(ResultPage::Updated(book)) => {
+                        c.duplicates = None;
                         c.book = Some(Arc::new(book));
                         c.preview = None;
                         d.status = "Saved a library copy".into();
@@ -295,7 +300,13 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if matches!(a, Action::Duplicates(duplicates::Action::Close)) {
+            return self.duplicate_action(duplicates::Action::Close, w, cx);
+        }
         ensure!(!self.catalog.busy, "Library is busy");
+        if !matches!(a, Action::Duplicates(_)) {
+            self.catalog.duplicates = None;
+        }
         if matches!(a, Action::Archive) {
             ensure!(!self.locked, "Unlock the desk first");
         }
@@ -306,6 +317,7 @@ impl Desk {
         let book = || c.book.clone().context("Import a library folder first");
         let selected = || c.preview.clone().context("Select a library item first");
         match a {
+            Action::Duplicates(a) => self.duplicate_action(a, w, cx)?,
             Action::Migration(a) => self.migration_action(a, w, cx)?,
             Action::Refresh => {
                 let selected = c.book.as_ref().map(|b| b.dir.clone());

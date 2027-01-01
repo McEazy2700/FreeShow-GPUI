@@ -462,6 +462,14 @@ impl Book {
         b.dir = dir.to_owned();
         Ok(b)
     }
+    pub(super) fn review_bytes(&self, index: usize, limit: u64) -> Result<Vec<u8>> {
+        let entry = self.entries.get(index).context("Missing show")?;
+        ensure!(
+            folder(&self.dir) && valid_token(&entry.file),
+            "Invalid library path"
+        );
+        bytes(&self.dir.join(format!("{}.show", entry.file)), limit)
+    }
     pub fn load(&self, index: usize) -> Result<Show> {
         let entry = self.entries.get(index).context("Missing show")?;
         ensure!(valid_token(&entry.file), "Invalid library path");
