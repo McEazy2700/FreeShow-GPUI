@@ -63,6 +63,9 @@ fn run(l: &Layer, style: &str, len: usize) -> TextRun {
     }
 }
 impl Rich {
+    pub(crate) fn run_bytes(&self) -> usize {
+        self.runs.capacity() * std::mem::size_of::<TextRun>()
+    }
     pub(crate) fn animation_runs(&self) -> &[TextRun] {
         &self.runs
     }

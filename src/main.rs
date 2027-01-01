@@ -25,6 +25,7 @@ mod filters;
 mod formats;
 mod formatting;
 mod handout;
+mod history;
 mod indicators;
 mod inline;
 mod interaction;
@@ -663,8 +664,8 @@ struct Desk {
     selection: Selection,
     import_target: library::ImportTarget,
     order: sections::List,
-    undo: Vec<Selection>,
-    redo: Vec<Selection>,
+    undo: history::History,
+    redo: history::History,
     page: &'static str,
     drawer: &'static str,
     tool: &'static str,
@@ -775,8 +776,8 @@ impl Desk {
             locked: false,
             cycle: false,
             drawing: drawing::Board::new(w, cx),
-            undo: vec![],
-            redo: vec![],
+            undo: Default::default(),
+            redo: Default::default(),
             page: "Show",
             drawer: "",
             tool: "Groups",
@@ -991,9 +992,6 @@ impl Desk {
         self.editor = Editor::new(self.show(), self.cue(), w, cx);
     }
     fn checkpoint(&mut self) {
-        if self.undo.len() >= 40 {
-            self.undo.remove(0);
-        }
         self.undo.push(self.selection.clone());
         self.redo.clear();
     }
@@ -1828,6 +1826,7 @@ impl Desk {
                 let c = &s.cues[self.selection.cue].clone();
                 ensure!(s.data["locked"] != true, "This show is locked");
                 let mut selected = self.selection.cue;
+                let mut moved_to = None;
                 let shifting = matches!(cmd, ChordShow(_));
                 let mut selected_box = 0;
                 let table_cursor = if matches!(cmd, Apply) {
@@ -2103,12 +2102,7 @@ impl Desk {
                             .saturating_add_signed(delta as isize)
                             .min(order.len() - 1);
                         order.swap(c.index, j);
-                        s.compile()?;
-                        selected = s
-                            .cues
-                            .iter()
-                            .position(|x| x.index == j && x.id == c.id)
-                            .unwrap_or(0);
+                        moved_to = Some(j);
                     }
                     Attach(binding) => bindings::assign(&mut s, c, self.project(), binding)?,
                     Image(i) => s.set_image(c, i.map(|k| self.project().media[k].as_path())),
@@ -2131,6 +2125,13 @@ impl Desk {
                 }
                 s.data["timestamps"]["modified"] = json!(chrono::Utc::now().timestamp_millis());
                 s.compile()?;
+                if let Some(j) = moved_to {
+                    selected = s
+                        .cues
+                        .iter()
+                        .position(|x| x.index == j && x.id == c.id)
+                        .unwrap_or(0);
+                }
                 self.checkpoint();
                 self.selection.project.shows[self.selection.show] = Arc::new(s);
                 self.selection.cue = selected;

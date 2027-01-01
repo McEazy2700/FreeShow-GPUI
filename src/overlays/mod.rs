@@ -62,6 +62,9 @@ fn text_item(message: &str) -> V {
         "style":"top:870px;left:80px;width:1760px;height:150px;background-color:rgba(0,0,0,0.80);padding:12px;","lines":lines})
 }
 impl Card {
+    pub(crate) fn history_document(&self) -> &Arc<V> {
+        &self.document
+    }
     pub(crate) fn api_id(&self) -> &str {
         &self.key
     }
