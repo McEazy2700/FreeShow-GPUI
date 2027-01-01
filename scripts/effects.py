@@ -2,6 +2,8 @@
 from pathlib import Path
 import json
 import os
+import runpy
+from selection import click as click_label
 import subprocess
 import sys
 import tempfile
@@ -43,7 +45,10 @@ def inspect(binary,folder):
             time.sleep(.9)
             grab(operator,"effects-draft")
             assert grab(screen,"effects-private").tobytes()==clean.tobytes(),"Preview leaked to audience"
-            click(150,151)
+            # New and Import precede Take live. Locate its rendered label
+            # with the same helper as the effect designer regression.
+            label=runpy.run_path(str(ROOT/"src/effects/desktop.py"))["label"]
+            click_label(operator,label(operator,"Take","ocean-take"))
             def seen():
                 frame=grab(screen,"effects-ocean")
                 return frame if frame.tobytes()!=clean.tobytes() else None
