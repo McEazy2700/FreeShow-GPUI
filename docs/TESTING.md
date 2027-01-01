@@ -10,6 +10,8 @@ The [controller rehearsal](../scripts/live_api.py) starts the native app with a 
 
 ## Rehearsals
 
+The [Windows rehearsal](../scripts/windows_rehearsal.py) runs the packaged executable on a disposable GitHub-hosted runner. It follows the startup test and temporarily assigns F6, F7 and F8 to audience, stage and clear. The test posts window messages to the new process, checks foreground and background contrast, the exact repetition of linked frames, highlighted stage notes, blackout, the last saved position and the original show bytes. Inspect the 34 PNG files in the Windows-rehearsal artifact. The Linux run separately checks words with OCR. Neither run exercises a physical keyboard or monitor.
+
 [Four example shows](../tests/rehearsal/README.md) · [Audience and stage comparison](rehearsal.jpg)
 
 On an isolated X11 desktop, `scripts/rehearsal.py` opens four separate services with disposable profiles. The 17 projected cues cover announcements, a pale reading background, a repeated bilingual response and [a generated FreeShow arrangement](outing.jpg) with linked parent and child slides. The disabled announcement must be skipped. The script checks the audience and the stage separately, verifies clearing to black and tests session recovery. `scripts/arrangement.py` selects Short, compares the three projected cues against the full layout, and checks that Undo and Redo preserve the live audience frame.
