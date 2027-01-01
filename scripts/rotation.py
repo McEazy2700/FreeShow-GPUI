@@ -105,6 +105,8 @@ def run(binary, folder):
             send("Home")
             send("Control_L+o")
             audience = wait_for(lambda: window("FreeShow • Output"))
+            wait_for(lambda: "IsViewable" in subprocess.check_output(
+                ["xwininfo", "-id", audience], text=True))
             wait_for(lambda: check(grab(audience, "rotation-program")))
             send("Control_L+o")
             wait_for(lambda: not window("FreeShow • Output"))
