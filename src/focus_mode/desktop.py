@@ -1,4 +1,4 @@
-"""Whole-project Focus, lock and Ctrl+T regression. Private 1600x900 Xvfb only."""
+"""Whole-project Focus, lock and Ctrl+T regression. Private Xvfb only."""
 import json
 import os
 from pathlib import Path

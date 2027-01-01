@@ -32,12 +32,19 @@ def check(binary,folder,reopen):
         app=subprocess.Popen([binary],env={**os.environ,"XDG_DATA_HOME":str(folder),"FREESHOW_FRAME_PROBE":"1"},stdout=log,stderr=subprocess.STDOUT)
         try:
             win=wait_for(lambda:window("FreeShow GPUI - Frame ready"))
-            time.sleep(1.6)
-            initial=grab(win,"panes-reopen" if reopen else "panes-initial")
+            def painted():
+                picture=grab(win,"panes-reopen" if reopen else "panes-initial")
+                # The desktop may not yet have presented the first frame.
+                return picture if picture.crop((0,0,230,80)).getextrema()[0][1]>180 else None
+            initial=wait_for(painted)
             width,height=initial.size
             prefs=folder/"FreeShow-GPUI/view.json"
             def sizes():
                 return json.loads(prefs.read_text())["panes"] if prefs.exists() else {}
+            def drawer(label,size):
+                shot=grab(win,label)
+                edge=height-size
+                return shot if shot.getpixel((15,edge-8))!=shot.getpixel((15,edge+11)) else None
             if not reopen:
                 side=int(min(310,max(200,width*.193)))
                 drag(win,(side,240),(side+40,240))
@@ -45,10 +52,10 @@ def check(binary,folder,reopen):
                 drag(win,(width-side,220),(width-side-38,220))
                 wait_for(lambda:sizes().get("right")==side+38)
                 send("Control_L+f")
-                time.sleep(.6)
+                wait_for(lambda:drawer("panes-open",212))
                 drag(win,(60,height-212),(60,height-292))
                 wait_for(lambda:sizes().get("tray")==292)
-                grab(win,"panes-resized")
+                wait_for(lambda:drawer("panes-resized",292))
             else:
                 # The left pane should reach its configured width in an
                 # otherwise unused portion of the service list.
@@ -57,18 +64,22 @@ def check(binary,folder,reopen):
                 assert initial.getpixel((left-12,y))!=initial.getpixel((left+12,y)), "Project edge was not restored"
                 # Temporary collapse keeps the user's pane sizes intact.
                 before=sizes()
+                panel=initial.getpixel((left-12,y))
                 def edge(label,visible):
                     shot=grab(win,label)
-                    return shot if (shot.getpixel((left-12,y))!=shot.getpixel((left+12,y)))==visible else None
+                    # With the sidebars hidden the two points can be on
+                    # different pixels of a slide photo. Match the saved
+                    # panel paint throughout its otherwise blank region.
+                    present=all(shot.getpixel((i,y))==panel for i in range(12,left-8,13))
+                    restored=present and shot.getpixel((left+12,y))!=panel
+                    return shot if (restored if visible else not present) else None
                 send("Control_L+t")
                 wait_for(lambda:edge("panes-hidden",False))
                 send("Control_L+t")
                 wait_for(lambda:edge("panes-return",True))
                 assert sizes()==before
                 send("Control_L+f")
-                time.sleep(.7)
-                drawer=grab(win,"panes-restored")
-                assert drawer.getpixel((15,height-300))!=drawer.getpixel((15,height-281)), "Drawer height was not restored"
+                wait_for(lambda:drawer("panes-restored",292))
             print(sizes(),flush=True)
             close_window(win)
             assert app.wait(timeout=12)==0
