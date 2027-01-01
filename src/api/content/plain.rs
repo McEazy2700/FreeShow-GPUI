@@ -2,7 +2,7 @@
 //! anchors and rich text patcher. Network edits never guess which existing
 //! slides were removed or how an occurrence should be detached.
 use super::{
-    Document, Show, V, json, merge,
+    Document, Show, json, merge,
     syntax::{self, Page},
 };
 use anyhow::{Context, Result, ensure};
