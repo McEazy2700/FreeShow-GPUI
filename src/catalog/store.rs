@@ -264,10 +264,20 @@ impl Book {
             "globalTags",
             "actionTags",
             "mediaTags",
+            "interactions",
             "variableTags",
         ] {
             if settings[k].is_object() {
                 refs[k] = settings[k].take();
+            }
+        }
+        for doc in refs["interactions"]
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|m| m.values_mut())
+        {
+            if let Some(fields) = doc.as_object_mut() {
+                fields.retain(|key, _| matches!(key.as_str(), "name" | "inputs" | "options"));
             }
         }
         let media_root = if source

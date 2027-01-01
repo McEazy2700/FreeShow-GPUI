@@ -1,5 +1,6 @@
 //! Snapshot FreeShow's Shows and Config folders without loading the entire
 //! library into a service. I/O, indexing and preview compilation run off the UI.
+mod backup;
 mod bundle;
 #[path = "../importers/mod.rs"]
 pub(crate) mod importers;
@@ -46,6 +47,9 @@ pub(crate) enum Action {
     Category(usize),
     SaveCopy,
     Export(bool),
+    ZipReview,
+    ZipCancel,
+    ZipWrite,
 }
 #[derive(Default, Clone)]
 struct Filter {
@@ -97,6 +101,7 @@ impl Filter {
 #[derive(Default)]
 pub(crate) struct Catalog {
     migration: migration::Wizard,
+    zip_review: Option<Arc<Book>>,
     initialized: bool,
     busy: bool,
     sources: Vec<(PathBuf, String)>,
@@ -283,6 +288,9 @@ impl Desk {
     ) -> Result<()> {
         ensure!(!self.catalog.busy, "Library is busy");
         let c = &mut self.catalog;
+        if !matches!(a, Action::ZipWrite | Action::ZipReview) {
+            c.zip_review = None;
+        }
         let book = || c.book.clone().context("Import a library folder first");
         let selected = || c.preview.clone().context("Select a library item first");
         match a {
@@ -455,6 +463,18 @@ impl Desk {
                     "Added a separate copy to this project"
                 }
                 .into();
+            }
+            Action::ZipReview => {
+                c.zip_review = Some(book()?);
+            }
+            Action::ZipCancel => {}
+            Action::ZipWrite => {
+                let reviewed = c.zip_review.take().context("Review the library first")?;
+                ensure!(
+                    Arc::ptr_eq(&book()?, &reviewed),
+                    "The library changed. Review it again."
+                );
+                self.save_catalog_zip(reviewed, w, cx);
             }
             Action::Export(as_project) => {
                 let (_, preview) = selected()?;

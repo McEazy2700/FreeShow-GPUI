@@ -26,6 +26,8 @@ impl Kind {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(in crate::catalog) struct Asset {
+    #[serde(default)]
+    pub key: Option<String>,
     pub kind: Kind,
     pub title: String,
 }
@@ -204,7 +206,7 @@ impl Report {
         }
     }
     fn assets(&mut self, dir: &Path, kind: Kind, docs: &V, budget: &mut usize) -> Result<()> {
-        for (_, doc) in docs.as_object().into_iter().flatten() {
+        for (key, doc) in docs.as_object().into_iter().flatten() {
             if !doc.is_object() || doc["deleted"] == true {
                 self.ignored += 1;
                 continue;
@@ -218,6 +220,7 @@ impl Report {
             let path = dir.join(format!("item-{}.json", self.assets.len()));
             fs::write(path, data)?;
             self.assets.push(Asset {
+                key: Some(key.clone()),
                 kind,
                 title: if title.is_empty() {
                     kind.title().to_owned()

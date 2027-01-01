@@ -147,9 +147,17 @@ impl<'a> Extract<'a> {
                                         | "actionTags"
                                         | "mediaTags"
                                         | "variableTags"
+                                        | "interactions"
                                 )
                             }
                         });
+                    if let Some(map) = doc.get_mut("interactions").and_then(V::as_object_mut) {
+                        for row in map.values_mut().filter_map(V::as_object_mut) {
+                            row.retain(|key, _| {
+                                matches!(key.as_str(), "name" | "inputs" | "options")
+                            });
+                        }
+                    }
                     fs::write(path, serde_json::to_vec(&doc)?)?;
                 } else {
                     fs::write(path, data)?;

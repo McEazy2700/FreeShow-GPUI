@@ -76,6 +76,25 @@ impl Desk {
                     b.source.display()
                 )),
         );
+        if c.zip_review
+            .as_ref()
+            .is_some_and(|reviewed| std::sync::Arc::ptr_eq(reviewed, b))
+        {
+            let private = b.entries.iter().filter(|e| e.private).count();
+            let archive = b.entries.iter().filter(|e| e.archived).count();
+            return main.child(header).child(area
+                .child(format!("Back up the saved library “{}”?",b.name))
+                .child(format!("All {} shows, including {private} private and {archive} archived, plus {} projects and related settings.",b.entries.len(),b.plans.len()))
+                .child("Contains notes, actions and linked file paths. Check private content before sharing. Skipped documents, unsaved service edits, media files and machine settings are excluded.")
+                .child(row().gap_2().child(cmd("export","Save new ZIP…",Action::ZipWrite)).child(cmd("back","Cancel",Action::ZipCancel))));
+        }
+        if c.preview.is_none() && !b.entries.is_empty() {
+            area = area.child(row().flex_none().child(cmd(
+                "export",
+                "Back up library…",
+                Action::ZipReview,
+            )));
+        }
         if let Some((i, selected)) = &c.preview {
             let mut actions = row()
                 .gap_2()

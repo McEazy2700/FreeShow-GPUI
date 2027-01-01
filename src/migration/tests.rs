@@ -263,3 +263,78 @@ impl Desk {
         }
     }
 }
+
+#[test]
+fn portable_library_zip_restores_saved_shows_projects_and_assets_and_never_overwrites() {
+    use crate::catalog::backup::export;
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("Original");
+    let root = temp.path().join("Snapshots");
+    folder(&source);
+    let mut settings = synced();
+    settings["interactions"] =
+        json!({"poll":{"name":"Test","lastConnection":{"secret":"do-not-copy"},"inputs":[]}});
+    save_json(&source.join("Config/settings_synced.json"), &settings).unwrap();
+    let mut show = sample();
+    show.key = "second".into();
+    show.data["name"] = json!("../../CON:Meeting");
+    show.data["private"] = json!(true);
+    fs::write(source.join("Shows/Second.show"), show.export().unwrap()).unwrap();
+    let original = Prepared::inspect(&root, &source)
+        .unwrap()
+        .publish(&root, "Friday")
+        .unwrap();
+    assert_eq!(original.entries.len(), 2);
+    let zip = export(&original, temp.path().join("Backup")).unwrap();
+    assert_eq!(ext(&zip), "zip");
+    let first = fs::read(&zip).unwrap();
+    assert!(export(&original, zip.clone()).is_err());
+    assert_eq!(first, fs::read(&zip).unwrap());
+    let restored = Prepared::inspect(&root, &zip).unwrap();
+    let b = &restored.book;
+    assert_eq!(b.entries.len(), 2);
+    assert!(
+        b.entries
+            .iter()
+            .any(|e| e.private && e.title == "../../CON:Meeting")
+    );
+    for i in 0..2 {
+        let src = original.load(i).unwrap();
+        let j = b
+            .entries
+            .iter()
+            .position(|entry| entry.key == src.key)
+            .unwrap();
+        assert_eq!(b.load(j).unwrap().data, src.data);
+    }
+    let refs = b.references().unwrap();
+    assert_eq!(refs["folders"], projects()["folders"]);
+    assert_eq!(refs["projects"], projects()["projects"]);
+    assert_eq!(refs["interactions"]["poll"]["name"], "Test");
+    assert!(refs["interactions"]["poll"]["lastConnection"].is_null());
+    assert_eq!(b.categories["briefing"]["name"], "Training");
+    assert_eq!(refs["templates"]["one"]["name"], "Template");
+    assert_eq!(refs["overlays"]["one"]["name"], "Label");
+    let report = b.migration.as_ref().unwrap();
+    assert!(
+        report
+            .assets
+            .iter()
+            .any(|a| a.kind == Kind::Stage && a.key.as_deref() == Some("one"))
+    );
+    let extra: V = serde_json::from_slice(&fs::read(b.dir.join("portable.json")).unwrap()).unwrap();
+    assert_eq!(extra["timers"]["lunch"]["start"], 90);
+    assert_eq!(extra["projectTemplates"], projects()["projectTemplates"]);
+    assert!(extra.get("cloudSyncData").is_none());
+}
+#[test]
+fn corrupted_snapshot_cannot_publish_an_incomplete_library_backup() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("Original");
+    folder(&source);
+    let mut b = Book::scan(&temp.path().join("Snapshots"), &source).unwrap();
+    b.entries[0].key = "stale".into();
+    let target = temp.path().join("new.zip");
+    assert!(crate::catalog::backup::export(&b, target.clone()).is_err());
+    assert!(!target.exists());
+}

@@ -9,6 +9,12 @@ Choose **File → Show library**. You can work from an existing data folder or a
 5. Reopen **Import report** to inspect the original migration summary. **Add copy** on an overlay adds it to the current service. Templates, stage layouts and themes go into their corresponding native libraries. Select a stage layout or theme separately to use it. Unsupported resource types can fail validation without replacing existing items.
 6. If a backup contains compatible operator settings, **Apply to operator view** adopts the slide view, current service column count and supported panel sizes. **Use language** changes the operator language. Each requires a separate action.
 
+## Back up a saved library
+
+In **File → Show library**, select a saved library and choose **Back up library…**. Review the private and archived show counts and choose **Save new ZIP…**. Use a new local filename. The app writes a temporary archive first and refuses to replace existing files. Restore with **Backup ZIP** and check the report before keeping a copy.
+
+The ZIP includes saved shows, project folders, quiz definitions and supported library settings and assets. It can contain private notes, actions and local paths. Keep it somewhere private. Interaction history, participant connections, machine settings, media files and unsaved service changes are excluded. Save the service separately and keep copies of the original media.
+
 ## What to check before presenting
 
 - Rehearse every imported service. Check slide order, linked show arrangements, backgrounds, audio, timers and automation. Review imported actions before taking cues live.
