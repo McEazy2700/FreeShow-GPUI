@@ -443,6 +443,7 @@ struct Editor {
     animation: animation::Draft,
     original_delays: [String; 2],
     chord_mode: bool,
+    angle: Field,
     canvas_focus: gpui::FocusHandle,
     drag: Option<position::Drag>,
     position: position::Group,
@@ -506,6 +507,7 @@ impl Editor {
         });
         Self {
             chord_mode: false,
+            angle: field("", "Degrees", 1, w, cx),
             canvas_focus: cx.focus_handle(),
             drag: None,
             position: Default::default(),
@@ -1889,6 +1891,9 @@ impl Desk {
                     }
                     _ => t.easing = cycle(&EASINGS, t.easing),
                 }
+            }
+            Position(op @ ("turn-set" | "turn-ccw" | "turn-cw" | "turn-zero")) => {
+                self.turn_command(op, w, cx)?;
             }
             Position("reset") => self.editor.position_reset(),
             Position("text") => self.editor.position.clear_selection(),

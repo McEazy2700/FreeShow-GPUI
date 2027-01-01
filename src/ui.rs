@@ -1229,7 +1229,12 @@ impl Desk {
                     (width - 38.).min(480.),
                     cx,
                 )))
-                .child(box_buttons)
+                .child(
+                    row()
+                        .gap_2()
+                        .child(div().min_w_0().flex_1().child(box_buttons))
+                        .child(self.rotation_controls(cx)),
+                )
                 .when(!e.position.active(), |d| {
                     d.when_else(
                         e.table.is_some(),
