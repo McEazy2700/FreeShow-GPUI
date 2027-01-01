@@ -2276,6 +2276,7 @@ dependencies = [
  "anyhow",
  "gstreamer",
  "gstreamer-app",
+ "tempfile",
  "url",
  "windows 0.61.3",
 ]

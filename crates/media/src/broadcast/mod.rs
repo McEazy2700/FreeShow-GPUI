@@ -16,6 +16,7 @@ pub(crate) mod capture;
 #[cfg(windows)]
 mod loader;
 pub mod receive;
+pub mod record;
 #[cfg(test)]
 mod tests;
 

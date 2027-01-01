@@ -965,6 +965,7 @@ impl Desk {
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
             "Shortcuts" => self.shortcuts_panel(main, cx),
+            "Record" => self.recording_panel(main, cx),
             "Broadcast" => self.broadcast_panel(main, cx),
             "Routing" => self.routing_panel(main, cx),
             "Settings" => self.settings_panel(main, cx),
@@ -1205,7 +1206,8 @@ impl Desk {
                 Page("Performance"),
             ))
             .when(cfg!(all(windows, target_arch = "x86_64")), |s| {
-                s.child(button(cx, "play", "NDI® video output", Page("Broadcast")))
+                s.child(button(cx, "video", "Record audience video", Page("Record")))
+                    .child(button(cx, "play", "NDI® video output", Page("Broadcast")))
                     .child(broadcast::credit(cx))
             })
             .child(button(cx, "settings", "FreeShow API", Page("API")))
@@ -1642,6 +1644,7 @@ impl Render for Desk {
                 .when(self.menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
             );
         }
+        head = self.recording_badge(head, cx);
         head = self.stage_chat_badge(head, cx);
         head = self.microphone_badge(head, cx);
         head = self.metronome_badge(head, cx);

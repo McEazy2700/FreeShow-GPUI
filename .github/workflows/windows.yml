@@ -160,6 +160,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - name: Encode and verify a local H.264 recording
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-media --lib broadcast::record::encoder::tests::synthetic_h264_mp4 -- --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath recording.log
+          if ($LASTEXITCODE -or !(Select-String -Path recording.log -Pattern 'FREESHOW_H264_RECORDING_TEST=PASS')) {
+            Get-Content recording.log | Select-Object -Last 25 | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object {
+              Write-Host "::error::$($_.Substring(0, [Math]::Min(240,$_.Length)))"
+            }
+            exit 1
+          }
+          Write-Host "::notice::Windows Media Foundation encoded H.264 MP4 and verified dimensions, sample count and video track"
       - name: Check Windows capture against a covered synthetic window
         timeout-minutes: 15
         env:

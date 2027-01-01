@@ -27,3 +27,13 @@ Sharing uses the **primary audience window**. Receivers get the opaque client ar
 The automated suite exercises ABI offsets, synthetic frame bounds and stride padding, configuration validation, cancellation, and single-use confirmation. These tests never load the runtime or transmit frames. A physical Windows receiver test is still required to verify interoperability with the installed runtime, including discovery, capture clipping and color fidelity.
 
 Technical references include the official [dynamic loading](https://docs.ndi.video/all/developing-with-ndi/sdk/dynamic-loading-of-ndi-libraries), [sender](https://docs.ndi.video/all/developing-with-ndi/sdk/ndi-send) and [frame type](https://docs.ndi.video/all/developing-with-ndi/sdk/frame-types) documentation.
+
+## Record an audience window on Windows
+
+Open the audience output at its final size. In **Settings → Record audience video**, choose one visible audience window, select 15, 25 or 30 fps, then choose a new local MP4 filename. Review the output and destination. Select **Start recording** only once you have permission to record the people, content and screens being presented.
+
+**REC • Stop** remains in the top bar. You can return to Show while recording. Minimizing, resizing, closing or replacing the chosen output ends the recording. Stop the recording and wait for the saved path before closing the application. Keep the destination attached and allow enough free disk space. A crash or system shutdown can leave an unfinalized file.
+
+- The operator uses Windows Graphics Capture and Media Foundation. The MP4 has one H.264 video track and no audio. It excludes stage outputs and operator controls. Use the separate Microphone controls for a WAV file.
+- Keep the window between 64 × 64 and 4096 × 2160. Odd dimensions lose the last column or row. Available encoder resolutions and frame rates depend on the system. Check the missed interval count during rehearsal.
+- A window can have one active capture. Stop NDI sharing on the same window before recording. The recorder runs for up to 12 hours. A long recording writes to a temporary folder beside the destination and publishes only after the encoder has finished.

@@ -50,6 +50,7 @@ mod position;
 mod profiles;
 mod project;
 mod quickedit;
+mod recording;
 mod remote;
 mod replace;
 mod reveal;
@@ -247,7 +248,7 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 cx.notify();
                                 return false;
                             }
-                            if let Err(e) = d.microphone.close() {
+                            if let Err(e) = d.recording.close().and_then(|_| d.microphone.close()) {
                                 d.status = e.to_string();
                                 cx.notify();
                                 return false;
@@ -664,6 +665,7 @@ struct Desk {
     profiles: Option<profiles::Panel>,
     performance: performance::Panel,
     broadcast: broadcast::Panel,
+    recording: recording::Panel,
     microphone: microphone::Panel,
     captions: captions::Panel,
     macros: macros::Deck,
@@ -767,6 +769,7 @@ impl Desk {
             interaction: Default::default(),
             variables: variables::Panel::new(w, cx),
             broadcast: broadcast::Panel::new(w, cx),
+            recording: Default::default(),
             microphone: Default::default(),
             captions: captions::Panel::new(w, cx),
             macros: macros::Deck::new(w, cx),
@@ -861,6 +864,7 @@ impl Desk {
                         d.tick_audio(cx);
                         d.tick_obs(cx);
                         d.tick_broadcast(cx);
+                        d.tick_recording(cx);
                         d.tick_microphone(cx);
                         let visual_motion = d.tick_visualizers(cx);
                         let visual_motion = visual_motion | d.metronome_motion(cx);
@@ -1095,6 +1099,7 @@ impl Desk {
             self.replacer.clear();
         }
         self.broadcast_guard();
+        self.record_guard();
         self.microphone
             .guard(self.page == "Microphone" && !self.locked);
         if self.drawer != "Player" {
@@ -1590,6 +1595,7 @@ impl Desk {
                 self.check_quick_edit(cx)?;
                 self.check_scene_draft(cx)?;
                 self.writer.flush()?;
+                self.recording.close()?;
                 self.microphone.close()?;
                 self.broadcast.stop();
                 w.remove_window();
