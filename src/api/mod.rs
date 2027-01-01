@@ -5,7 +5,10 @@ mod arrangement;
 mod change_variable;
 mod chat;
 mod command;
+mod content;
+mod live;
 mod panel;
+mod projects;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -16,6 +19,7 @@ use zeroize::Zeroizing;
 
 pub(super) struct Panel {
     chat: chat::Chat,
+    projects: projects::Queue,
     port: Field,
     password: Field,
     server: Option<Server>,
@@ -29,6 +33,7 @@ impl Panel {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
             chat: chat::Chat::new(w, cx),
+            projects: projects::Queue::default(),
             port: field("5505", "WebSocket port", 1, w, cx),
             password: cx.new(|cx| InputState::new(w, cx).masked(true).default_value(id())),
             server: None,
@@ -70,6 +75,7 @@ impl Desk {
             Server::start(port, &password)?
         };
         self.api.server = Some(server);
+        self.open_templates(w, cx);
         self.api.notice = "Listening on this computer only".into();
         self.api.generation = self.api.generation.wrapping_add(1);
         let generation = self.api.generation;
@@ -115,6 +121,13 @@ impl Desk {
                 break;
             };
             if Instant::now() >= call.deadline {
+                continue;
+            }
+            if projects::handles(&call.data) {
+                self.queue_project_request(call, w, cx);
+                if begin.elapsed() >= Duration::from_millis(3) {
+                    break;
+                }
                 continue;
             }
             let result = if call.data["action"] == "send_chat_message" {

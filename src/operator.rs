@@ -109,6 +109,7 @@ fn operator_windows() {
                             return false;
                         }
                         if (267..=270).contains(&step) && !desk.read(cx).pool_ready() { return false; }
+                        if (272..=279).contains(&step) && !desk.read(cx).project_api_ready() { return false; }
                         if step == 217 && !desk.read(cx).performance_ready() {
                             return false;
                         }
@@ -177,6 +178,7 @@ fn operator_windows() {
                                         d.exercise_project_rows(w,cx);
                                         d.exercise_api_arrangement(w,cx);
                                         d.exercise_transpose(w, cx);
+                                        d.exercise_content_api(w, cx);
                                         d.change_variable_check(w, cx);
                                         d.captions_check(w, cx);
                                         d.macros_check(w, cx);
@@ -486,7 +488,8 @@ fn operator_windows() {
                                     248..=254 => d.exercise_interaction(step-248,w,cx),
                                     255..=265 => d.exercise_project_home(step-255,w,cx),
                                     266..=270 => d.exercise_sources(step-266,w,cx),
-                                    271 => {
+                                    271..=279 => d.exercise_project_api(step-271,w,cx),
+                                    280 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -496,7 +499,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 271 {
+                if step == 280 {
                     break;
                 }
                 if advance {

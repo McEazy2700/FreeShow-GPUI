@@ -2,13 +2,13 @@
 
 ## Connection
 
-Open **Settings → FreeShow API**, copy the session password and enable WebSockets or WebSockets + REST. The server binds to IPv4 loopback and accepts up to four connections. Keep the password private. An authenticated client can read show content and control live outputs, including taking slides with linked media. Clients can also edit chords and arrangements, choose scripture, change output styles and stage layouts, and update played marks, local variables and saved timer settings. Stopping the API disconnects clients and discards their subscriptions.
+Open **Settings → FreeShow API**, copy the session password and enable WebSockets or WebSockets + REST. The server binds to IPv4 loopback and accepts up to four connections. Keep the password private. An authenticated client can read show content and control live outputs, including taking slides with linked media. Clients can also create shows and edit text, templates, chords and arrangements, choose scripture, change output styles and stage layouts, and update played marks, local variables and saved timer settings. Stopping the API disconnects clients and discards their subscriptions.
 
 - Raw WebSockets use `ws://127.0.0.1:5505/` by default. Include an HTTP `Authorization` header with a Bearer token in the upgrade request.
 - Socket.IO clients use Engine.IO 4 with WebSocket transport and a `password` field in connection auth. Send and receive objects on the `data` event.
 - Optional REST accepts JSON POST requests to `/` and GET requests with `action` and optional JSON-encoded `data` parameters. Use a Bearer token or an `X-API-Key` header. The separate REST port defaults to 5506. Browser origins, URL credentials and callback URLs are unsupported.
 
-Send one JSON object per request. Successful control commands are silent over WebSockets and return HTTP 204 over REST. Queries return an object with `action` and `data`. Selection indices start at 1. Arrangement edits use zero-based positions. Response indices start at 0. Cue `number` starts at 1.
+Send one JSON object per request. Successful control commands are silent over WebSockets and return HTTP 204 over REST. Project management requests return a review or change summary on both transports. Queries return an object with `action` and `data`. Selection indices start at 1. Arrangement edits use zero-based positions. Response indices start at 0. Cue `number` starts at 1.
 
 ```json
 {"action":"index_select_slide","index":2}
@@ -23,11 +23,14 @@ Send one JSON object per request. Successful control commands are silent over We
 | Area | Requests |
 | --- | --- |
 | Project and shows | `get_projects`, `get_project`, `get_shows`, `get_show`, `get_show_layout`, `get_groups`, `get_slide`, `get_plain_text`, `get_categories`, `get_actions` |
+| [Show content](content/README.md) | `get_templates`, `set_plain_text`, `set_show`, `set_template`, `create_show` |
 | [Show transposition](../transpose/README.md) | `transpose_show_up`, `transpose_show_down` |
+| [Project Home and active project edits](projects/README.md) | `get_projects` with `scope: "shelf"`, `id_select_project`, `index_select_project`, `name_select_project`, `create_project`, `rename_project`, `add_to_project`, `remove_project_item` |
 | [Arrangement edits](arrangement/README.md) | `change_layout`, `disable_slide`, `add_group`, `rearrange_groups` |
 | [Local scripture](../scripture/API.md) | `start_scripture`, `scripture_next`, `scripture_previous` |
 | [Transitions and slide animation](../timeline/API.md) | `change_transition`, `change_slide_timeline_speed` |
 | Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout` |
+| [Live questions, effects and clocks](LIVE.md) | `id_start_effect`, `interaction_start`, `interaction_stop`, `interaction_next`, `interaction_previous`, `start_metronome`, `start_slide_timers` |
 | Played marks | `mark_active_as_played`, `unmark_all_as_played` |
 | Show timeline | `start_timeline`, `pause_timeline`, `stop_timeline`, `set_timeline_time` |
 | Drawing | `change_draw_zoom` |
@@ -145,5 +148,5 @@ Only `action` and `text` are required. The default sender is External. Missing I
 
 - Operator lock and Edit mode block transport changes. An API client cannot release a local operator lock. Requests waiting more than 1.2 seconds for the desk expire.
 - Limits include 8 KiB per input message, 512 KiB per query reply and 64 KiB per event. Subscriptions coalesce missed intervals and retain only the latest sent value per topic.
-- The API exposes the active project, compiled arrangements and selected metadata. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, arbitrary show editing, stored action execution, camera and screen startup, recording, broadcasting, launching programs and third-party callbacks are unavailable.
+- The API exposes the active project, compiled arrangements and selected metadata. Clients can also list saved project names and open editable copies. Project changes are undoable. Saved shelf snapshots stay unchanged. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, arbitrary show editing, stored action execution, camera and screen startup, recording, broadcasting, launching programs and third-party callbacks are unavailable.
 - The native LAN remote is independently enabled. Its session link allows basic presentation controls, group navigation, text and background visibility, and clear. It does not grant access to the loopback API. Use it on trusted private networks.

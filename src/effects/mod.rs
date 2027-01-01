@@ -212,6 +212,23 @@ pub(super) enum Action {
     Reset,
 }
 impl Desk {
+    pub(crate) fn api_effect(&mut self, key: &str) -> Result<()> {
+        ensure!(!self.locked, "Unlock output first");
+        let p = &self.effects;
+        let spec = p
+            .specs
+            .iter()
+            .find(|s| s.id == key)
+            .context("Unknown effect preset")?
+            .clone();
+        let params = p.custom.get(key).copied().unwrap_or(spec.defaults);
+        self.screen.effect = Some(Running {
+            spec,
+            params,
+            since: Instant::now(),
+        });
+        Ok(())
+    }
     pub(super) fn effect_action(&mut self, a: Action) -> Result<()> {
         use self::Action::{Clear, Duration, Layer, Opacity, Reset, Save, Select, Speed, Take};
         let p = &mut self.effects;
@@ -418,6 +435,12 @@ impl Desk {
                 let name = self.effects.specs[n - 1].id.clone();
                 self.handle(take, w, cx);
                 assert_eq!(self.screen.effect.as_ref().unwrap().spec.id, name);
+                let other = self.effects.specs[n % 23].id.clone();
+                self.api_request(&json!({"action":"id_start_effect","id":other}), w, cx)
+                    .unwrap();
+                assert_eq!(self.screen.effect.as_ref().unwrap().spec.id, other);
+                assert_eq!(self.effects.audition.as_ref().unwrap().spec.id, name);
+                self.handle(Cmd::Effect(Action::Take), w, cx);
             }
             24 => {
                 self.handle(Cmd::Effect(Action::Opacity(-0.5)), w, cx);

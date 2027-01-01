@@ -364,6 +364,21 @@ impl Planner {
         }
         self.running.insert(id.to_owned(), run);
     }
+    pub(crate) fn start_references(&mut self, screen: &mut Screen, ids: &[String]) -> Result<()> {
+        ensure!(
+            !ids.is_empty()
+                && ids
+                    .iter()
+                    .all(|id| self.spec(id).is_some_and(|t| t.target == Target::Counter)),
+            "A linked counter is missing or unsupported"
+        );
+        let now = self.tick();
+        for id in ids {
+            self.start(id, now, true);
+        }
+        self.refresh(screen, now);
+        Ok(())
+    }
     pub fn remote(&mut self, screen: &mut Screen, action: &str, key: &str) -> Result<()> {
         let tick = self.tick();
         if action == "stop_timers" {

@@ -13,6 +13,18 @@ mod panel;
 pub(crate) use model::{Change, locked, writable};
 pub(crate) use operator::{Action, Token};
 
+// The authenticated project API prepares a candidate on a worker, then
+// validates its revision and lock state again before publishing it.
+pub(crate) fn without_project_item(
+    project: &Project,
+    selected: usize,
+    index: usize,
+) -> Result<(Project, usize)> {
+    let edit = model::prepare(project, selected, &[index], Change::Remove)?
+        .ok_or_else(|| anyhow::anyhow!("Project row unavailable"))?;
+    Ok((edit.project, edit.selected))
+}
+
 pub enum Row {
     Section {
         index: usize,

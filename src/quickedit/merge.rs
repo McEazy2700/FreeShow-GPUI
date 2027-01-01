@@ -103,7 +103,7 @@ fn new_item(index: usize, count: usize, base: Option<&V>) -> V {
     }
     t
 }
-fn patch(t: &mut V, b: &Textbox, budget: &mut usize) -> Result<()> {
+pub(super) fn patch(t: &mut V, b: &Textbox, budget: &mut usize) -> Result<()> {
     let mut layer = Layer::read(0, t);
     let old = chords::encode(&layer.text, layer.chords.as_deref());
     if old != b.raw {

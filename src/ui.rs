@@ -643,8 +643,8 @@ impl Desk {
                     .child(format!("{n} selected"))
                     .child(format!("X {x:.0}   Y {y:.0}"))
                     .child(format!("{w:.0} × {h:.0}"))
-                    .child("Drag to move. Resize with the pink handle.")
-                    .child("Shift- or Ctrl-click to select. Shift-drag snaps. Alt keeps proportions. Arrows move 1 px, Ctrl+arrows 10. Escape deselects.")
+                    .child("Drag to move. Resize with any of the pink handles.")
+                    .child("Shift- or Ctrl-click to select. Shift-drag snaps to a grid or keeps the aspect ratio. Alt disables guides. Ctrl resizes from center.")
                     .child(self.align_controls(cx))
                     .child(button(cx,"","Text controls",Position("text")))
                     .when(e.position.changed(),|v|v.child(button(cx,"undo","Reset positions",Position("reset"))))
@@ -1812,6 +1812,7 @@ impl Render for Desk {
                 root.child(self.pane_grip(panes::Edge::Tray, tray, cx))
             });
         root = self.track_panes(root, cx);
+        root = self.track_canvas(root, cx);
         if !self.menu.is_empty() {
             let (x, items) = match self.menu {
                 "File" => (

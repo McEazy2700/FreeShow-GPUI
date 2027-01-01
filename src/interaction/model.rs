@@ -370,6 +370,26 @@ impl Game {
         })
     }
 
+    pub(super) fn navigate(&mut self, forward: bool, now: Instant) -> Result<bool> {
+        match (self.index, forward) {
+            (None, false) => return Ok(false),
+            (None, true) => self.start(0, now)?,
+            (Some(i), true) if !self.revealed() && !self.questions[i].key.is_null() => {
+                self.close(now)
+            }
+            (Some(i), true) if i + 1 < self.questions.len() => self.start(i + 1, now)?,
+            (Some(_), true) => return Ok(false),
+            (Some(0), false) => {
+                self.index = None;
+                self.phase = Phase::Waiting;
+                self.tick_value = 0;
+                self.elapsed = 0;
+            }
+            (Some(i), false) => self.start(i - 1, now)?,
+        }
+        Ok(true)
+    }
+
     pub(super) fn active(&self) -> Option<usize> {
         self.index
     }

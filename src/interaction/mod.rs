@@ -2,6 +2,8 @@
 //! transport commands. No imported file can start or join a listener.
 mod edit;
 mod model;
+mod transport;
+pub(crate) use transport::Transport;
 mod view;
 mod wire;
 use crate::{Desk, Field, Project, V, field, id, json, string, value};
@@ -67,6 +69,7 @@ struct Login {
     reviewed: Option<(Peer, String)>,
 }
 struct Host {
+    key: String,
     game: Game,
     server: Option<Server>,
     consent: bool,
@@ -132,10 +135,11 @@ struct Client {
     error: String,
 }
 impl Host {
-    fn new(doc: &V) -> Result<Self> {
+    fn new(key: &str, doc: &V) -> Result<Self> {
         let game = Game::new(doc)?;
         let moderator = game.moderator_view(Instant::now());
         Ok(Self {
+            key: key.to_owned(),
             game,
             server: None,
             consent: false,
@@ -442,7 +446,7 @@ impl Desk {
                     0 => p.editor = Some(Draft::open(key, Some(doc), w, cx)?),
                     1 => {
                         ensure!(p.live.is_none(), "End the current interaction first");
-                        p.live = Some(self::Host::new(&doc)?);
+                        p.live = Some(self::Host::new(&key, &doc)?);
                         self.refresh_feed_values();
                     }
                     _ => p.delete = Some((key, doc)),
@@ -683,7 +687,7 @@ mod tests {
     }
     #[test]
     fn isolated_participant_cannot_publish_results_or_submit_previous_question() {
-        let mut h = Host::new(&sample()).unwrap();
+        let mut h = Host::new("quiz", &sample()).unwrap();
         let now = Instant::now();
         h.game.start(0, now).unwrap();
         h.changed(now);

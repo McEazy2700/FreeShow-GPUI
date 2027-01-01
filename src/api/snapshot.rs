@@ -103,12 +103,7 @@ pub(super) fn library(action: &str, data: &V, p: &Project, selected: usize) -> R
         "Show text too large"
     );
     if action == "get_plain_text" {
-        let value = show
-            .cues
-            .iter()
-            .map(|c| c.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let value = crate::quickedit::api::render(show)?;
         return Ok(json!({"id":id,"value":value}));
     }
     ensure!(action == "get_show", "Unsupported query");
@@ -446,7 +441,7 @@ impl Desk {
             "get_output_slide_text" => self.variable("slide_text"),
             "get_output_group_name" => self.variable("slide_group"),
             "get_state" => {
-                json!({"output":self.output(),"cleared":self.cleared(),"locked":self.locked,
+                json!({"output":self.output(),"cleared":self.cleared(),"locked":self.locked,"revision":self.writer.revision(),
                 "showId":label(&self.show().key),"index":self.selection.cue,"editing":self.page=="Edit",
                 "live":self.cue_feedback(false),"nextCue":self.cue_feedback(true),
                 "current":self.variable("slide_text"),"next":self.variable("slide_text_next"),"timer":self.screen.clock()})
@@ -473,6 +468,7 @@ impl Desk {
                         "volume":audio.volume as f64/100.,"loop":audio.repeat,"muted":audio.muted})
                 }
             }
+            "get_templates" => self.templates.api_templates()?,
             "get_playlists" => self.api_playlists(),
             "get_playlist" => {
                 self.api_playlist(data.get("id").map(|_| text(data, "id")).transpose()?)

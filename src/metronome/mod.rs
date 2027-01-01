@@ -330,6 +330,38 @@ impl Panel {
     }
 }
 impl Desk {
+    pub(crate) fn api_metronome(
+        &mut self,
+        tempo: Option<u16>,
+        beats: Option<u8>,
+        from_metadata: bool,
+    ) -> Result<()> {
+        let mut settings = self.metronome.clock.settings;
+        if from_metadata {
+            settings.tempo = metadata(self.show()).unwrap_or(120);
+        } else if let Some(n) = tempo {
+            settings.tempo = n;
+        }
+        if let Some(n) = beats {
+            settings.beats = n;
+        }
+        settings.validate()?;
+        if settings == self.metronome.clock.settings && self.metronome.clock.start.is_some() {
+            return Ok(());
+        }
+        // Only the local operator can enable click playback. Preserve their
+        // choice while updating a running clock.
+        if let Some(stream) = self.metronome.stream.as_mut() {
+            stream.update(settings, true);
+            self.metronome.clock.settings = settings;
+            self.metronome.taps = Default::default();
+            self.metronome.clock.start = Some(Instant::now());
+            self.metronome.publish();
+        } else {
+            self.metronome.play_silent(settings);
+        }
+        Ok(())
+    }
     pub(crate) fn metronome_take(&mut self, n: usize) {
         if let Some(settings) = action(
             self.show(),

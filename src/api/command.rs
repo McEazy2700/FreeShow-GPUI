@@ -16,9 +16,11 @@ pub(crate) enum Track {
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Control(A),
+    Live(live::Live),
     Scripture(V),
     Arrangement(arrangement::Edit),
     Transpose(crate::transpose::Request),
+    Content(content::Edit),
     PlaybackStyle(crate::timeline::PlaybackStyle),
     OutputStyle(Option<String>, String),
     StageLayout(Option<String>, String),
@@ -48,6 +50,9 @@ pub(super) fn text<'a>(data: &'a V, key: &str) -> Result<&'a str> {
         .ok_or_else(|| anyhow::anyhow!("Missing or invalid {key}"))
 }
 pub(super) fn project_id(p: &Project) -> &str {
+    if let Some(key) = crate::organization::remote::shelf_id(p) {
+        return key;
+    }
     p.interchange_data
         .as_ref()
         .and_then(|s| s["manifest"]["project"]["id"].as_str())
@@ -223,11 +228,21 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             .transpose()
     };
     let control = match action {
+        "start_slide_timers"
+        | "start_metronome"
+        | "id_start_effect"
+        | "interaction_start"
+        | "interaction_stop"
+        | "interaction_next"
+        | "interaction_previous" => return Ok(Command::Live(live::Live::parse(data)?)),
         "start_scripture" | "scripture_next" | "scripture_previous" => {
             return Ok(Command::Scripture(data.clone()));
         }
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
+        }
+        "set_plain_text" | "set_show" | "create_show" | "set_template" => {
+            return Ok(Command::Content(content::parse(data)?));
         }
         "transpose_show_up" | "transpose_show_down" => {
             return Ok(Command::Transpose(crate::transpose::Request::parse(data)?));
@@ -511,9 +526,11 @@ impl Desk {
                 self.api.owns_lock = desired;
             }
             _ if self.locked => anyhow::bail!("Output locked"),
+            Command::Live(live) => self.api_live(live)?,
             Command::Scripture(data) => self.api_scripture(&data, w, cx)?,
             Command::Arrangement(edit) => self.api_arrangement(edit, w, cx)?,
             Command::Transpose(edit) => self.api_transpose(edit, w, cx)?,
+            Command::Content(edit) => self.api_content(edit, w, cx)?,
             Command::PlaybackStyle(setting) => self.api_playback_style(setting, w, cx)?,
             Command::OutputStyle(output, style) => {
                 self.api_apply_style(output.as_deref(), &style, cx)?

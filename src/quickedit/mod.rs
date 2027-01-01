@@ -1,5 +1,7 @@
 //! Native whole-show editing. Drafts survive page changes. A review compiles
 //! a complete candidate on a worker and Apply records one undo checkpoint.
+#[path = "../api/content/plain.rs"]
+pub(crate) mod api;
 mod merge;
 mod panel;
 mod syntax;

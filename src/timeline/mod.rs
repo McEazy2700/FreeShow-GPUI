@@ -55,6 +55,15 @@ pub(super) struct Sequencer {
     media_end: [Option<u64>; 2],
 }
 impl Sequencer {
+    pub(crate) fn project_api_idle(&self) -> bool {
+        self.origin.is_none()
+            && self.plan.is_none()
+            && !self.recording
+            && !self.dispatching
+            && !self.timecode.receiving()
+            && self.handles == [false; 2]
+    }
+
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
             timecode: timecode::Bridge::new(w, cx),

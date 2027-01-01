@@ -1,6 +1,8 @@
 //! FreeShow .fstemplate supports both plain template objects and wrapped
 //! documents with optional ZIP assets. Keep the full imported document on disk.
 //! Applying one copies visual attributes only, never executable behaviors.
+#[path = "../api/content/templates.rs"]
+mod api;
 use crate::{Show, V, id, json, local_file, project::archive, save, string};
 use anyhow::{Context, Result, ensure};
 use std::{
