@@ -1,6 +1,7 @@
 //! Optional, session-scoped FreeShow API. Only the local operator can enable
 //! the listener. A request comes from one live connection, never a document.
 use super::*;
+pub(crate) mod archive;
 mod arrangement;
 mod change_variable;
 mod chat;
@@ -21,6 +22,7 @@ pub(super) struct Panel {
     chat: chat::Chat,
     pub(crate) obs_session: std::sync::Arc<()>,
     pub(crate) playback: crate::audio::PlaybackAccess,
+    archive: archive::State,
     projects: projects::Queue,
     port: Field,
     password: Field,
@@ -37,6 +39,7 @@ impl Panel {
             chat: chat::Chat::new(w, cx),
             obs_session: Default::default(),
             playback: Default::default(),
+            archive: archive::State::default(),
             projects: projects::Queue::default(),
             port: field("5505", "WebSocket port", 1, w, cx),
             password: cx.new(|cx| InputState::new(w, cx).masked(true).default_value(id())),
@@ -52,6 +55,7 @@ impl Panel {
         self.chat = chat::Chat::new(w, cx);
         self.obs_session = Default::default();
         self.playback = Default::default();
+        self.archive = archive::State::default();
         self.server = None;
         self.generation = self.generation.wrapping_add(1);
         self.clients = 0;
@@ -128,6 +132,7 @@ impl Desk {
             self.api.clients = clients;
             cx.notify();
         }
+        if self.guard_archive_access() { cx.notify(); }
         let begin = Instant::now();
         for _ in 0..4 {
             let Some(call) = self.api.server.as_ref().and_then(|s| s.rx.try_recv().ok()) else {
@@ -135,6 +140,10 @@ impl Desk {
             };
             if Instant::now() >= call.deadline {
                 continue;
+            }
+            if archive::handles(&call.data) {
+                self.queue_archive_request(call, w, cx);
+                break;
             }
             if projects::handles(&call.data) {
                 self.queue_project_request(call, w, cx);

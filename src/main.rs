@@ -1146,6 +1146,7 @@ impl Desk {
         self.screen.camera_item = None;
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.guard_archive_access();
         self.performance_guard(cx);
         if self.page != "Edit" && self.layer_shelf.open {
             self.layer_shelf = Default::default();
