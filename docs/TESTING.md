@@ -6,6 +6,8 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| Library backups | ZIP round trip restores shows, projects, stage layouts, settings and quiz definitions. Checks for skipped secrets, private material and refusal to overwrite an existing file. | Restore in upstream FreeShow and verify large real libraries. |
+| Interactions | [Host rehearsal](poll.jpg) checks private review, publish, hide and end. [Native participant](join.jpg) uses a loopback host and tests choices, multiple selection, numbers, text, receipts and Leave. | Multiple physical clients and real network interruptions. |
 | Text and RSS fields | [Local text source](text-feeds.jpg) with a native GTK picker in a private test session. Includes cancellation, index and fallback, automatic updates, replacing the text file, lock and removal. RSS, Atom and HTTPS responses use offline fixtures. | Live providers |
 | Blur | [Edges, alpha and moving frames](blur.jpg) from `src/filters/visual_blur.py`. Tested increases in edge spread, reset, transparent input and changing video pixels. | 4K motion under heavy load |
 | Color filters | [Stills, image item and moving video](filters.jpg) from `scripts/filters.py`. Tests include unchanged source colors, dimming, grayscale, combined filters, selective inversion and advancing video. | GPU and camera color management |
