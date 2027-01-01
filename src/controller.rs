@@ -1,5 +1,6 @@
 //! Native GPUI client. The network worker never blocks rendering or retries a
 //! transport command after a failed response (the host may have accepted it).
+mod freeshow;
 use crate::remote::Action;
 use crate::{col, row};
 use anyhow::{Context as _, Result, ensure};
@@ -14,9 +15,10 @@ use std::{
     net::{SocketAddrV4, TcpStream},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{RecvTimeoutError, SyncSender, sync_channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Default, Debug, Clone, PartialEq, Deserialize)]
@@ -130,19 +132,32 @@ impl Endpoint {
     }
 }
 type Update = std::result::Result<State, String>;
+struct Queued {
+    action: Action,
+    revision: Option<u64>,
+    created: Instant,
+}
 struct Connection {
-    send: SyncSender<Action>,
+    send: SyncSender<Queued>,
     latest: Arc<Mutex<Option<Update>>>,
+    stopped: Arc<AtomicBool>,
+}
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+    }
 }
 impl Connection {
     fn new(host: Endpoint) -> Self {
-        let (send, rx) = sync_channel(4);
+        let (send, rx) = sync_channel::<Queued>(4);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
         let latest = Arc::new(Mutex::new(None));
         let out = latest.clone();
         std::thread::spawn(move || {
             let mut command = None;
             let mut previous = State::default();
-            loop {
+            while !stop.load(Ordering::Acquire) {
                 let result = (|| -> Result<_> {
                     if let Some(action) = command {
                         host.request(Some(action))?;
@@ -156,16 +171,31 @@ impl Connection {
                     break;
                 }
                 command = match rx.recv_timeout(Duration::from_millis(350)) {
-                    Ok(action) => Some(action),
+                    Ok(q) => Some(q.action),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
             }
         });
-        Self { send, latest }
+        Self {
+            send,
+            latest,
+            stopped,
+        }
+    }
+    fn enqueue(&self, action: Action, revision: Option<u64>) -> Result<()> {
+        self.send
+            .try_send(Queued {
+                action,
+                revision,
+                created: Instant::now(),
+            })
+            .map_err(|_| anyhow::anyhow!("Remote busy"))
     }
 }
 struct Controller {
+    original: bool,
+    password: Entity<InputState>,
     browsing: bool,
     focus: FocusHandle,
     input: Entity<InputState>,
@@ -186,6 +216,8 @@ pub fn open(cx: &mut App) -> Result<()> {
             crate::x11::ensure_first_frame(w, cx);
             w.set_window_title("FreeShow • Remote");
             let view = cx.new(|cx| Controller {
+                original: false,
+                password: Controller::password(w, cx),
                 browsing: false,
                 focus: cx.focus_handle(),
                 input: cx.new(|cx| InputState::new(w, cx).placeholder("Paste host address")),
@@ -199,15 +231,48 @@ pub fn open(cx: &mut App) -> Result<()> {
     Ok(())
 }
 impl Controller {
+    fn password(w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        cx.new(|cx| {
+            InputState::new(w, cx)
+                .masked(true)
+                .placeholder("Remote password if required")
+                .validate(|s, _| s.len() <= 4096 && !s.chars().any(char::is_control))
+        })
+    }
+    fn change_mode(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.connection.is_some() {
+            return;
+        }
+        self.original = !self.original;
+        self.status.clear();
+        let hint = if self.original {
+            "Private IP and port, e.g. 192.168.1.10:5510"
+        } else {
+            "Paste host address"
+        };
+        self.input = cx.new(|cx| InputState::new(w, cx).placeholder(hint));
+        self.password = Self::password(w, cx);
+        w.focus(&self.focus);
+        cx.notify();
+    }
+    fn connect(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<Connection> {
+        let value = self.input.read(cx).value();
+        if !self.original {
+            return Ok(Connection::new(Endpoint::parse(value.as_str())?));
+        }
+        let password = zeroize::Zeroizing::new(self.password.read(cx).value().to_string());
+        // Replace the whole input, including its editing history.
+        self.password = Self::password(w, cx);
+        freeshow::connect(value.as_str(), password)
+    }
     fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.state = None;
         self.browsing = false;
         self.status.clear();
         if self.connection.take().is_none() {
-            match Endpoint::parse(&self.input.read(cx).value().to_string()) {
-                Ok(endpoint) => {
+            match self.connect(w, cx) {
+                Ok(conn) => {
                     w.focus(&self.focus);
-                    let conn = Connection::new(endpoint);
                     let latest = conn.latest.clone();
                     self.connection = Some(conn);
                     self.status = "Connecting…".into();
@@ -263,7 +328,9 @@ impl Controller {
     fn send(&mut self, action: Action, cx: &mut Context<Self>) {
         if let Some(conn) = &self.connection
             && self.state.as_ref().is_some_and(|s| !s.locked)
-            && conn.send.try_send(action).is_err()
+            && conn
+                .enqueue(action, self.state.as_ref().and_then(|s| s.navigator))
+                .is_err()
         {
             self.status = "Remote busy".into();
             cx.notify();
@@ -275,6 +342,8 @@ impl Render for Controller {
         let connected = self.connection.is_some();
         let live = self.state.as_ref();
         let enabled = live.is_some_and(|s| !s.locked);
+        let original = self.original;
+        let navigate = enabled && (!original || live.is_some_and(|s| !s.entries.is_empty()));
         let btn = |id: &'static str| {
             div()
                 .id(id)
@@ -290,12 +359,24 @@ impl Render for Controller {
             top = top.child(div().flex_1().child(Input::new(&self.input)));
         } else {
             top = top
-                .child(div().flex_1().child(if live.is_some_and(|s| s.locked) {
-                    "Output locked"
-                } else {
-                    "FreeShow • Remote"
-                }))
-                .child(live.map(|s| s.timer.clone()).unwrap_or_default());
+                .child(
+                    div()
+                        .flex_1()
+                        .child(if live.is_some_and(|s| s.locked) {
+                            "Output locked"
+                        } else if original {
+                            "FreeShow Remote"
+                        } else {
+                            "FreeShow • Remote"
+                        })
+                        .truncate(),
+                )
+                .child(
+                    div()
+                        .max_w(px(120.))
+                        .truncate()
+                        .child(live.map(|s| s.timer.clone()).unwrap_or_default()),
+                );
         }
         if live.is_some_and(|s| !s.entries.is_empty()) {
             top = top.child(btn(if self.browsing { "Live" } else { "Slides" }).on_click(
@@ -322,11 +403,11 @@ impl Render for Controller {
                 .text_color(rgb(0xffffff))
                 .track_focus(&self.focus)
                 .child(top)
-                .child(
-                    div()
-                        .text_color(rgb(0xbcbccd))
-                        .child("Choose a slide to take it live"),
-                )
+                .child(div().text_color(rgb(0xbcbccd)).child(if enabled {
+                    "Choose a slide to take it live"
+                } else {
+                    "Output locked • View only"
+                }))
                 .child(
                     uniform_list(
                         "remote.cues",
@@ -373,12 +454,19 @@ impl Render for Controller {
             .on_key_down(cx.listener(|d,e:&KeyDownEvent,w,cx|{
                 if !d.focus.is_focused(w){return;}
                 match e.keystroke.key.as_str(){
-                    "home"=>d.send(Action::First,cx),"end"=>d.send(Action::Last,cx),"b"=>d.send(Action::Text,cx),"right"|"space"=>d.send(Action::Next,cx),"left"=>d.send(Action::Previous,cx),"f1"=>d.send(Action::Clear,cx),_=>{}}
+                    "home"=>d.send(Action::First,cx),"end"=>d.send(Action::Last,cx),"b" if !d.original=>d.send(Action::Text,cx),"right"|"space"=>d.send(Action::Next,cx),"left"=>d.send(Action::Previous,cx),"f1"=>d.send(Action::Clear,cx),_=>{}}
             }))
             .child(top)
+            .when(!connected,|x|x.child(row().gap_2()
+                .when(original,|r|r.child(div().flex_1().child(Input::new(&self.password))))
+                .child(btn(if original{"Use LAN invite"}else{"Use FreeShow Remote"}).on_click(cx.listener(|d,_,w,cx|d.change_mode(w,cx))))))
             .when(!self.status.is_empty(),|x|x.child(self.status.clone()))
             .child(col().id("remote.text").overflow_y_scroll().flex_1().gap_4().justify_center()
-                .child(div().text_size(px(25.)).line_height(px(32.)).child(live.and_then(|s|s.current.clone()).unwrap_or_else(||if connected{"".into()}else{"On the presenting computer, start the LAN remote in Functions and copy its address.".into()})))
+                .child(div().text_size(px(25.)).line_height(px(32.)).child(live.and_then(|s|s.current.clone()).unwrap_or_else(||if connected{
+                    if original && live.is_some(){ "No slide text".into() } else { "".into() }
+                }else if original{
+                    "FreeShow Remote • Socket.IO\nUse only a trusted local network. Your password and slide text travel without encryption.".into()
+                }else{"On the presenting computer, start the LAN remote in Functions and copy its address.".into()})))
                 .when_some(live.and_then(|s|s.next.clone()), |d,s|d.child(div().text_color(rgb(0xbcbccd)).child(format!("Next   {s}")))))
             .when_some(live,|d,s|{
                 let mut caption=s.group.clone().unwrap_or_default();
@@ -388,10 +476,52 @@ impl Render for Controller {
                 }
                 d.child(div().text_color(rgb(0xfa59ae)).truncate().child(caption))
             })
+            .when(original && connected,|x|x.child(row().gap_1().justify_between().flex_wrap().children(
+                [("First",Action::First),("‹ Group",Action::PreviousGroup),("Group ›",Action::NextGroup),("Last",Action::Last)]
+                    .map(|(name,a)|btn(name).opacity(if navigate{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|if navigate{d.send(a,cx)}))))))
+            .when(!original,|x|x
             .child(row().gap_2().justify_between().flex_wrap().children([("‹ Group",Action::PreviousGroup),(if live.is_some_and(|s|s.background_hidden){"Show media"}else{"Hide media"},Action::Background),("Group ›",Action::NextGroup)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
             .child(row().gap_2().justify_between().children([("First",Action::First),(if live.is_some_and(|s|s.text_hidden){"Show text"}else{"Hide text"},Action::Text),("Last",Action::Last)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
-            .child(row().gap_2().justify_between().children([("Previous",Action::Previous),("Clear",Action::Clear),("Next",Action::Next)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
+            )
+            .when(!original || connected, |x|x.child(row().gap_2().justify_between().children([("Previous",Action::Previous),("Clear",Action::Clear),("Next",Action::Next)].map(|(name,a)|btn(name).opacity(if enabled{1.}else{0.4}).on_click(cx.listener(move|d,_,_,cx|d.send(a,cx))))))
+            )
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TestClient(Connection, Option<u64>);
+#[cfg(test)]
+pub(crate) fn upstream_test_client(
+    address: std::net::SocketAddr,
+    password: &str,
+) -> Result<TestClient> {
+    Ok(TestClient(
+        freeshow::connect(
+            &address.to_string(),
+            zeroize::Zeroizing::new(password.into()),
+        )?,
+        None,
+    ))
+}
+#[cfg(test)]
+impl TestClient {
+    pub(crate) fn poll(
+        &mut self,
+    ) -> Option<std::result::Result<(Option<usize>, String, usize, bool), String>> {
+        let next = self.0.latest.lock().unwrap().take()?;
+        Some(next.map(|s| {
+            self.1 = s.navigator;
+            (
+                s.slide,
+                s.current.unwrap_or_default(),
+                s.entries.len(),
+                s.locked,
+            )
+        }))
+    }
+    pub(crate) fn send(&self, action: Action) -> Result<()> {
+        self.0.enqueue(action, self.1)
     }
 }
 #[cfg(test)]
