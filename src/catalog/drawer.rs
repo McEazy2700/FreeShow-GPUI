@@ -271,6 +271,7 @@ pub(crate) struct Drawer {
     options: Options,
     input: Option<Field>,
     events: Option<Subscription>,
+    keys: Option<Subscription>,
     results: Results,
     scroll: UniformListScrollHandle,
     search: Option<Task<()>>,
@@ -283,6 +284,7 @@ impl Drawer {
         self.source = None;
         self.waiting = false;
         self.events = None;
+        self.keys = None;
         self.input = None;
     }
     fn invalidate(&mut self) {
@@ -302,31 +304,11 @@ impl Drawer {
     }
 }
 impl Desk {
-    pub(crate) fn pool_key(
-        &mut self,
-        e: &gpui::KeyDownEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use gpui::Focusable;
-        let k = &e.keystroke;
-        let m = k.modifiers;
-        if self.page != "Show"
-            || self.drawer != "Shows"
-            || self.popup.is_some()
-            || m.platform
-            || m.alt
-            || m.control
-            || !matches!(k.key.as_str(), "up" | "down")
-            || !self
-                .pool
-                .query()
-                .is_some_and(|q| q.read(cx).focus_handle(cx).is_focused(w))
-        {
+    fn pool_key(&mut self, k: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if self.page != "Show" || self.drawer != "Shows" || self.popup.is_some() {
             return;
         }
         cx.stop_propagation();
-        w.prevent_default();
         let rows = &mut self.pool.results;
         let Some(end) = rows.ids.len().checked_sub(1) else {
             return;
@@ -337,7 +319,7 @@ impl Desk {
             (_, None) => 0,
             (_, Some(i)) => (i + 1).min(end),
         };
-        if rows.pick(next, false, m.shift).is_ok() {
+        if rows.pick(next, false, k.modifiers.shift).is_ok() {
             self.pool
                 .scroll
                 .scroll_to_item(next, gpui::ScrollStrategy::Center);
@@ -370,25 +352,46 @@ impl Desk {
         cx.notify();
     }
     fn pool_source(&mut self, s: Source, w: &mut Window, cx: &mut Context<Self>) {
+        let desk = cx.entity().downgrade();
         let p = &mut self.pool;
         p.waiting = false;
         p.options = Options::default();
         p.source = Some(s);
         let input = field("", "Search shows…", 1, w, cx);
+        // Text input consumes the move actions before key-down capture. Only
+        // intercept navigation for this field while its focus is active.
+        use gpui::Focusable;
+        let focus = input.read(cx).focus_handle(cx);
+        p.keys = Some(cx.intercept_keystrokes(move |e, w, cx| {
+            let k = &e.keystroke;
+            let m = k.modifiers;
+            if !m.control
+                && !m.platform
+                && !m.alt
+                && matches!(k.key.as_str(), "up" | "down")
+                && focus.is_focused(w)
+            {
+                let _ = desk.update(cx, |d, cx| d.pool_key(k, cx));
+            }
+        }));
         p.events = Some(
             cx.subscribe_in(&input, w, |d, _, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::Change) {
                     d.pool_query(w, cx)
                 } else if matches!(event, InputEvent::PressEnter { .. })
                     && !d.pool.results.ids.is_empty()
+                    && d.drawer == "Shows"
                 {
+                    // Keep focus on the input for a first Return. The next
+                    // Return adds the selection instead of taking a slide.
                     if d.pool.results.marked.is_empty() {
-                        d.handle(
-                            Cmd::Pool(Action::Pick(d.pool.revision, 0, false, false)),
-                            w,
-                            cx,
-                        )
-                    } else {
+                        if d.pool.results.pick(0, false, false).is_ok() {
+                            d.pool
+                                .scroll
+                                .scroll_to_item(0, gpui::ScrollStrategy::Center);
+                            cx.notify();
+                        }
+                    } else if !d.pool.busy {
                         d.handle(Cmd::Pool(Action::Add(None)), w, cx)
                     }
                 }

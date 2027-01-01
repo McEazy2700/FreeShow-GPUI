@@ -1783,7 +1783,6 @@ impl Render for Desk {
             .text_color(crate::theme::chrome(TEXT))
             .bg(crate::theme::chrome(PANEL))
             .capture_key_down(cx.listener(Self::context_key))
-            .capture_key_down(cx.listener(Self::pool_key))
             .capture_key_down(cx.listener(Self::project_key))
             .capture_key_down(cx.listener(Self::inline_key))
             .on_key_down(cx.listener(Self::shortcut_key))
