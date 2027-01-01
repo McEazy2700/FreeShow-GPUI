@@ -4,6 +4,8 @@ use anyhow::{Result, ensure};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
+const CAPACITY: usize = 256;
+
 struct Packet {
     start: Instant,
     samples: [i16; 512],
@@ -27,7 +29,7 @@ pub fn channel(rate: u32) -> Result<(Tap, Audio)> {
         matches!(rate, 44_100 | 48_000),
         "Set microphone to 44.1 or 48 kHz"
     );
-    let (tx, rx) = mpsc::sync_channel(256);
+    let (tx, rx) = mpsc::sync_channel(CAPACITY);
     Ok((
         Tap { tx, rate },
         Audio {
@@ -72,6 +74,17 @@ impl Tap {
 impl Audio {
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Call once immediately before establishing the first video timestamp.
+    /// Slow capture or encoder setup can otherwise leave a full queue of
+    /// pre-video samples blocking the first live microphone callbacks.
+    /// Take at most one queue so a concurrent producer cannot stall startup.
+    /// write_until still filters any late-arriving pre-origin samples.
+    #[cfg(any(windows, test))]
+    pub(super) fn discard_preroll(&mut self) {
+        debug_assert!(self.cursor == 0 && self.pending.is_none());
+        self.rx.try_iter().take(CAPACITY).for_each(drop);
     }
 
     /// Serialize PCM on the video clock. Ignore samples from before the
@@ -172,6 +185,35 @@ mod tests {
         drop(track);
         assert!(!tap.feed(zero, 1, &[9; 10]));
     }
+    #[test]
+    fn slow_encoder_start_cannot_silence_the_first_hundred_milliseconds() -> Result<()> {
+        for rate in [44_100, 48_000] {
+            let (tap, mut track) = channel(rate)?;
+            let start = Instant::now();
+            // Fill the entire queue before the first picture. Simulate a
+            // cold encoder and a microphone that has already been running.
+            for i in 0..=CAPACITY {
+                let at = start + Duration::from_millis(i as u64 * 10);
+                assert!(tap.feed(at, 2, &[99; 512]));
+            }
+            track.discard_preroll();
+            let origin = start + Duration::from_secs(3);
+            // The callback may straddle startup. No stale audio may leak.
+            assert!(tap.feed(origin - Duration::from_millis(8), 2, &[88; 512]));
+            let block = vec![7; (rate / 100) as usize];
+            for n in 0..10 {
+                assert!(tap.feed(origin + Duration::from_millis(n * 10), 1, &block));
+            }
+            let mut samples = Vec::new();
+            track.write_until(origin, 1_000_000, |pcm, _, _| {
+                samples.extend_from_slice(pcm);
+                Ok(())
+            })?;
+            assert_eq!(samples, vec![7; (rate / 10 * 2) as usize]);
+        }
+        Ok(())
+    }
+
     #[test]
     fn bounded_queue_and_non_integral_frame_times() {
         assert!(channel(96000).is_err());

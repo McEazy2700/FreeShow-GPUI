@@ -92,7 +92,7 @@ impl Target {
     fn bound(self) -> bool {
         self.owner() && unsafe { GetPropW(self.window(), PROPERTY) }.0 as usize == self.token
     }
-    fn client(self) -> Result<[i32; 2]> {
+    pub(super) fn client(self) -> Result<[i32; 2]> {
         let hwnd = self.window();
         ensure!(
             self.bound() && unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() },
