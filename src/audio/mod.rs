@@ -4,6 +4,9 @@ use super::*;
 use freeshow_media::Control;
 #[path = "../api/playlist.rs"]
 mod api_playlist;
+#[path = "../api/playback/mod.rs"]
+mod playback;
+pub(crate) use playback::{Access as PlaybackAccess, Start as PlaybackStart};
 mod browse;
 mod deck;
 mod effects;

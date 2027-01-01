@@ -126,7 +126,12 @@ impl<T: Stream> Voice<T> {
             .filter(|fx| !fx.bypass)
             .map(|fx| fx.path(&crate::home()))
             .transpose()?;
-        if list
+        if let Some(stamps) = &list.reviewed {
+            let stamp = stamps
+                .get(i)
+                .ok_or_else(|| anyhow::anyhow!("Unreviewed cue"))?;
+            stamp.verify_track(processed.as_deref().unwrap_or(&list.songs[i]))?;
+        } else if list
             .extra
             .get(super::interchange::REVIEWED)
             .and_then(serde_json::Value::as_bool)

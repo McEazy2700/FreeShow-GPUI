@@ -81,7 +81,7 @@ impl Cue {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Playlist {
     pub name: String,
@@ -93,6 +93,9 @@ pub struct Playlist {
     pub crossfade: f64,
     pub volume: f64,
     pub gpui_cues: Vec<Cue>,
+    // Granted only to the current deck snapshot. Never accept stamps from a file.
+    #[serde(skip)]
+    pub(super) reviewed: Option<std::sync::Arc<[super::playback::Stamp]>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -107,6 +110,7 @@ impl Default for Playlist {
             crossfade: 0.,
             volume: 1.,
             gpui_cues: vec![],
+            reviewed: None,
             extra: Default::default(),
         }
     }

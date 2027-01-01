@@ -43,7 +43,7 @@ fn plain(part: &str) -> bool {
         })
 }
 
-fn local(path: &Path) -> Result<()> {
+pub(super) fn local(path: &Path) -> Result<()> {
     let raw = path.to_str().context("Use UTF-8 paths")?;
     ensure!(
         raw.len() <= MAX_PATH
@@ -69,7 +69,7 @@ fn local(path: &Path) -> Result<()> {
 
 // Check from the root down to avoid following a link or Windows junction
 // while inspecting descendants. Never probe the contents of a UNC path.
-fn inspect(path: &Path, directory: bool) -> Result<fs::Metadata> {
+pub(super) fn inspect(path: &Path, directory: bool) -> Result<fs::Metadata> {
     local(path)?;
     #[cfg(windows)]
     {

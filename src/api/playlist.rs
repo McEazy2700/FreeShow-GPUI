@@ -1,5 +1,5 @@
-//! Local audio adapter. The API can steer a running playlist. It cannot
-//! select a file, start an idle deck or inspect the paths in a playlist.
+//! Local audio feedback and transport. Only session-reviewed playlists
+//! can be started remotely. No song paths are included in responses.
 use super::{Control, Desk, Playlist};
 use crate::api::Track;
 use anyhow::{Context as _, Result, ensure};
@@ -16,6 +16,7 @@ impl Desk {
         for (id, p) in self.audio.lists.iter().take(256) {
             if id.len() <= 128 && !id.contains(['/', '\\']) {
                 result[id] = summary(id, p);
+                result[id]["canStart"] = json!(self.api.playback.list_allowed(id, p));
             }
         }
         result
