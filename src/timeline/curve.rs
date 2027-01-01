@@ -151,16 +151,18 @@ impl Draft {
         // Canvas coordinates are measured after scrolling and display scale.
         let graph = div()
             .id("timeline-curve")
-            .h(px(166.))
+            .relative()
+            .flex_none()
+            .min_w_0()
+            .h(px(GRAPH_HEIGHT))
             .w_full()
             .max_w(px(460.))
             .bg(crate::theme::chrome(0x191923))
             .cursor_crosshair()
             .child(
                 canvas(
-                    |_, _, _| (),
+                    move |b, _, _| bounds.set(Some(b)),
                     move |b, _, win, _| {
-                        bounds.set(Some(b));
                         let p = |x, y| position(b, x, y);
                         let start = p(0., 0.);
                         let end = p(1., 1.);
@@ -202,7 +204,14 @@ impl Draft {
                         }
                     },
                 )
-                .size_full(),
+                // A percentage height can resolve to zero in the vertically
+                // scrolling timeline. Keep both layout and paint dimensions
+                // definite without relying on a child to size its parent.
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(GRAPH_HEIGHT)),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -283,6 +292,7 @@ impl Draft {
             )
     }
 }
+const GRAPH_HEIGHT: f32 = 166.;
 const MARGIN: f32 = 9.;
 fn dims(b: Bounds<Pixels>) -> [f32; 2] {
     [b.size.width, b.size.height].map(|v| (f32::from(v) - 2. * MARGIN).max(1.))
