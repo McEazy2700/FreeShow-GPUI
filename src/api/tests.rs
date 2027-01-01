@@ -215,7 +215,6 @@ fn rejects_file_camera_external_and_destructive_commands() {
         "delete_project",
         "set_show",
         "delete_show",
-        "start_webrtc_stream",
     ] {
         assert!(parse(&json!({"action":action}), &p, 0).is_err(), "{action}");
     }

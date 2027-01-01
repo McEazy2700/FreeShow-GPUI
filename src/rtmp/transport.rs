@@ -8,7 +8,12 @@ fn controlling_streams_requires_authentication_and_post() {
     let port = server.rest_port.unwrap();
     let auth = format!("Authorization: Bearer {PASSWORD}\r\n");
     let project = sample();
-    for action in ["start_rtmp_stream", "stop_rtmp_stream"] {
+    for action in [
+        "start_rtmp_stream",
+        "stop_rtmp_stream",
+        "start_webrtc_stream",
+        "stop_webrtc_stream",
+    ] {
         let command = json!({"action":action, "id":"audience"});
         for key in [
             "server",
