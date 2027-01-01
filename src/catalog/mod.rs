@@ -2,6 +2,8 @@
 //! library into a service. I/O, indexing and preview compilation run off the UI.
 mod backup;
 mod bundle;
+mod drawer;
+pub(crate) use bundle::insert_project_shows;
 #[path = "../importers/mod.rs"]
 pub(crate) mod importers;
 #[path = "../migration/mod.rs"]
