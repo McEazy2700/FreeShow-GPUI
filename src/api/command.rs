@@ -26,6 +26,7 @@ pub(super) enum Command {
     PlaybackStyle(crate::timeline::PlaybackStyle),
     OutputStyle(Option<String>, String),
     Macro(crate::macros::ApiRequest),
+    SyncProvider,
     PeerLayout(crate::stage::PeerLayoutRequest),
     StageLayout(Option<String>, String),
     Timeline(crate::timeline::Transport),
@@ -42,8 +43,11 @@ pub(super) enum Command {
     Scene(String),
     ClearScene(Option<String>),
     Jump(String),
+    Speech(crate::captions::SpeechRequest),
     AudioStream(crate::audio::StreamRequest),
     LiveSource(crate::live::SourceRequest),
+    Icecast,
+    Spotify(crate::spotify::Action),
     Midi(freeshow_controls::MidiRequest),
     Recording(crate::recording::ApiRequest),
     Obs(crate::obs::ApiRequest),
@@ -280,6 +284,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
         }
+        "smart_toggle_stt" => {
+            return Ok(Command::Speech(crate::captions::SpeechRequest::parse(data)?));
+        }
         "start_audio_stream" => {
             return Ok(Command::AudioStream(crate::audio::StreamRequest::parse(
                 data,
@@ -289,6 +296,12 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             return Ok(Command::LiveSource(crate::live::SourceRequest::parse(
                 data,
             )?));
+        }
+        "spotify_play" | "spotify_pause" | "spotify_previous" | "spotify_next"
+        | "spotify_fade_out" => return Ok(Command::Spotify(crate::spotify::Action::parse(data)?)),
+        "toggle_icecast" => {
+            ensure!(data.as_object().is_some_and(|o|o.len()==1),"Review Icecast on the desk");
+            return Ok(Command::Icecast)
         }
         "send_midi" => return Ok(Command::Midi(freeshow_controls::MidiRequest::parse(data)?)),
         "start_output_recording"
@@ -334,6 +347,10 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         }
         "run_action" | "name_run_action" | "toggle_action" => {
             return Ok(Command::Macro(crate::macros::ApiRequest::parse(data)?));
+        }
+        "sync_content_provider" => {
+            ensure!(data.as_object().is_some_and(|o|o.len()==1),"Refresh only the locally approved service");
+            return Ok(Command::SyncProvider);
         }
         "id_select_stage_layout" => {
             return Ok(Command::PeerLayout(crate::stage::PeerLayoutRequest::parse(
@@ -621,6 +638,7 @@ impl Desk {
                 self.api_apply_style(output.as_deref(), &style, cx)?
             }
             Command::Macro(request) => self.api_macro(request, queued, cx)?,
+            Command::SyncProvider => self.api_sync_provider(queued, w, cx)?,
             Command::PeerLayout(request) => self.api_select_peer_layout(request, queued)?,
             Command::StageLayout(output, layout) => {
                 self.api_stage_layout(output.as_deref(), &layout)?
@@ -671,6 +689,10 @@ impl Desk {
                     .api_seek_timer(&mut self.screen, id.as_deref(), seconds, relative)?
             }
             Command::Video(c) => self.execute(Playback(true, c), w, cx)?,
+            Command::Speech(request) => self.api_speech(
+                request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+            )?,
             Command::AudioStream(request) => self.api_stream(
                 request,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
@@ -678,6 +700,12 @@ impl Desk {
             )?,
             Command::LiveSource(request) => self.api_source(
                 request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+                cx,
+            )?,
+            Command::Icecast=>self.api_icecast(queued.ok_or_else(||anyhow::anyhow!("Use a live local API connection"))?)?,
+            Command::Spotify(action) => self.api_spotify(
+                action,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
                 cx,
             )?,

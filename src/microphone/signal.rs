@@ -15,6 +15,7 @@ pub(super) const MUTE: u64 = 2;
 
 #[derive(Default)]
 pub(super) struct Control {
+    pub(super) icecast: super::mp4::Bridge,
     pub(super) mp4: super::mp4::Bridge,
     pub spectrum: super::spectrum::Tap,
     pub stop: AtomicBool,
@@ -117,6 +118,13 @@ where
                 }
             }
             control.mp4.feed(
+                stamp,
+                control.rate.load(Relaxed),
+                remaining,
+                width,
+                &b.pcm[..b.len],
+            );
+            control.icecast.feed(
                 stamp,
                 control.rate.load(Relaxed),
                 remaining,
