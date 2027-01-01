@@ -202,10 +202,12 @@ impl Rich {
         }
         debug_assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), layer.text.len());
         Self {
-            typography: metrics
-                .iter()
-                .any(|m| *m != default)
-                .then(|| Typography::new(metrics)),
+            // GPUI 0.2.2 paints the final background up to the unaligned
+            // line end. Centered/right-aligned runs can therefore disappear.
+            // Use the positioned layout where every token has its own origin.
+            typography: (metrics.iter().any(|m| *m != default)
+                || runs.iter().any(|run| run.background_color.is_some()))
+            .then(|| Typography::new(metrics)),
             runs: Arc::new(runs),
             size: Default::default(),
         }
