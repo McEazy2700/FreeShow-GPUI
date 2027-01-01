@@ -29,7 +29,11 @@ enum Request {
 }
 
 fn fields(value: &V, allowed: &[&str]) -> Result<()> {
-    ensure!(value.as_object().is_some_and(|obj| !obj.is_empty() && obj.keys().all(|k|allowed.contains(&k.as_str()))),"Unsupported show field");
+    let obj = value.as_object().context("Expected a JSON object")?;
+    ensure!(
+        !obj.is_empty() && obj.keys().all(|k| allowed.contains(&k.as_str())),
+        "Unsupported show field"
+    );
     Ok(())
 }
 fn literal(s: &str, multiline: bool) -> Result<&str> {

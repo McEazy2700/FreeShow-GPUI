@@ -356,3 +356,20 @@ fn content_commands_require_authenticated_post() {
         response(socket, 204);
     }
 }
+
+#[test]
+fn api_cannot_reveal_transparent_or_hidden_text_via_editing() {
+    for style in ["opacity:0%;", "visibility:hidden;", "display:none;"] {
+        let mut p = project();
+        let s = Arc::make_mut(&mut p.shows[0]);
+        let id = s.cues[0].id.clone();
+        s.data["slides"][&id]["items"][0]["style"] = json!(style);
+        s.compile().unwrap();
+        assert!(plain::render(s).is_err());
+        let mut library = Library::default();
+        let mut visual = template();
+        visual["items"][0]["style"] = json!("opacity:1;");
+        library.add_content_fixture(visual);
+        assert!(prepare(&p, 0, Request::Template("soft".into()), &library).is_err());
+    }
+}

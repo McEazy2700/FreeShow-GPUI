@@ -67,6 +67,8 @@ pub(super) fn locate(p: &Project, selected: usize, key: &str) -> Result<usize> {
 
 // Count the native source bytes without allocating a second JSON buffer.
 pub(super) fn budget(s: &Show) -> Result<()> {
+    let slides = s.data["slides"].as_object().context("Missing slides")?;
+    ensure!(slides.len() <= 5000, "Too many source slides");
     struct Limit(usize);
     impl Write for Limit {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
@@ -100,7 +102,6 @@ pub(super) fn show(s: &Show) -> Result<()> {
     }
     budget(s)?;
     let slides = s.data["slides"].as_object().context("Missing slides")?;
-    ensure!(slides.len() <= 5000, "Too many source slides");
     for (key, slide) in slides {
         ensure!(
             !key.is_empty() && key.len() <= 256 && slide.is_object(),
@@ -144,6 +145,14 @@ pub(super) fn changed(old: &Show, new: &Show) -> Result<()> {
             ensure!(items.len() == after.len(), "Keep existing items");
             for (item, updated) in items.iter().zip(after).filter(|(a, b)| a != b) {
                 unlocked(item)?;
+                let style = crate::show::string(&item["style"]);
+                ensure!(
+                    item["hidden"] != true
+                        && item["disabled"] != true
+                        && crate::decoration::Panel::read(style, [0., 0., 1920., 1080.])
+                            .is_none_or(|p| p.opacity > 0.0),
+                    "Hidden items must be edited locally"
+                );
                 for line in list(&item["lines"])? {
                     unlocked(line)?;
                     for nested in list(&line["text"])?.iter().chain(list(&line["chords"])?) {

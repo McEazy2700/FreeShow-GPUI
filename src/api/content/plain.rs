@@ -8,8 +8,29 @@ use super::{
 use anyhow::{Context, Result, ensure};
 use std::collections::HashMap;
 
+fn public_document(show: &Show) -> Result<Document> {
+    // The local editor can inspect transparent layers. Feedback to an
+    // authenticated client must respect the public slide's visibility.
+    let doc = Document::existing(show)?;
+    let mut checked = std::collections::HashSet::new();
+    for cue in &show.cues {
+        if checked.insert(cue.id.as_str()) {
+            for item in syntax::indices(&show.data["slides"][&cue.id]) {
+                ensure!(
+                    cue.layers.iter().any(|l| l.item == item
+                        && l.editable
+                        && l.image.is_none()
+                        && l.panel.as_ref().is_none_or(|p| p.opacity > 0.0)),
+                    "This show includes hidden text"
+                );
+            }
+        }
+    }
+    Ok(doc)
+}
+
 pub(crate) fn render(show: &Show) -> Result<String> {
-    let text = Document::existing(show)?.encode()?;
+    let text = public_document(show)?.encode()?;
     ensure!(text.len() <= 131072, "Show text exceeds 128 KiB");
     Ok(text)
 }
@@ -63,7 +84,7 @@ pub(crate) fn edit(show: &Show, raw: &str, overwrite: bool) -> Result<Show> {
         .unwrap_or("")
         .trim();
     let headed = first.starts_with('[') && !first.starts_with("[#") && first.ends_with(']');
-    let original = Document::existing(show)?;
+    let original = public_document(show)?;
     let mut incoming = parsed;
     // Plain unheaded paragraphs address existing slides by position while
     // preserving the original group boundaries and names.
