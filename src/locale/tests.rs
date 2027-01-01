@@ -65,6 +65,7 @@ fn every_pack_loads_and_falls_back() {
     assert_eq!(tr("Calendar"), "Calendar");
     assert_eq!(tr("Keyboard shortcuts"), "Keyboard shortcuts");
     assert_eq!(show_verb(), "Show");
+    assert_eq!(slide_motion(), "Slide");
 }
 
 #[test]
@@ -74,6 +75,8 @@ fn only_static_labels_are_translated() {
     assert_eq!("Search…".localized(), "Buscar…");
     assert_eq!("Show".localized(), "Presentación");
     assert_eq!(show_verb(), "Mostrar");
+    assert_eq!(tr("Slide"), "Diapositiva");
+    assert_eq!(slide_motion(), "Deslizar");
     assert_eq!("Previous slide".localized(), "Diapositiva anterior");
     for label in [
         "Calendar",

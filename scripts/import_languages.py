@@ -71,6 +71,8 @@ SOURCE_KEYS = {
     "Operator chat": "chat.chat", "Audience output": "settings.output_screen",
     "All slides": "show_at.always", "Forward": "actions.forward",
     "Caption feed": "items.captions", "Layers": "popup.active_layers",
+    "Base": "themes.default", "Layer": "tools.item",
+    "Scroll": "edit.scrolling", "Gap": "edit.gap",
 }
 # Preserve file extensions and product names; never interpolate user content.
 FILE_LABELS = {
@@ -145,6 +147,8 @@ PAIRS = {
     "Delete action": ("actions.delete", "formats.action"),
     "Delete drawing": ("actions.delete", "menu._title_draw"),
     "Delete overlay": ("actions.delete", "formats.overlay"),
+    "Item animation": ("tools.item", "popup.animate"),
+    "Preview animation": ("export.preview", "popup.animate"),
     "Clear and close": ("clear.general", "actions.close"),
     "Cancel chords": ("popup.cancel", "edit.chords"),
     "Cancel and clear": ("popup.cancel", "clear.general"),
@@ -349,9 +353,15 @@ def main():
                     result[label]=label
                 elif word != label and not (code.startswith("en_") and word == base[label]):
                     result[label]=word
-        verb=value(entries,"profile.show")
-        if verb and (code=="en" or verb!="Show"):
-            result["@show_verb"]=verb
+        for key, term, fallback in [
+            ("@show_verb", "profile.show", "Show"),
+            ("@slide_motion", "transition.slide", "Slide"),
+        ]:
+            word = value(entries, term)
+            if word:
+                resolved += 1
+                if code == "en" or word != fallback:
+                    result[key] = word
         emit(code,result)
         if code=="en":
             catalog = result
@@ -359,7 +369,7 @@ def main():
             if args.report:
                 audit(catalog)
         elif args.report:
-            print(f"{code}: {resolved+int(bool(verb))}/{len(catalog)} available,"
+            print(f"{code}: {resolved}/{len(catalog)} available,"
                   f" {len(result)} distinct translations")
     emit("names",list(locales.items()))
 

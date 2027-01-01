@@ -25,6 +25,7 @@
   "Back": "Idi nazad",
   "Background": "Pozadina",
   "Background color": "Pozadinska boja",
+  "Base": "Podrazumevano",
   "Black": "Crna",
   "Blur": "Zamućeno",
   "Bold": "Podebljano",
@@ -157,9 +158,11 @@
   "Inset": "Ka unutra",
   "Invert": "Inverzija",
   "Item": "Stavka",
+  "Item animation": "Stavka · Animate",
   "Keyboard shortcuts": "Prečice",
   "Language": "Jezik",
   "Last slide": "Poslednji slajd",
+  "Layer": "Stavka",
   "Left": "Levo",
   "Line": "Linija",
   "Live": "Uživo",
@@ -209,6 +212,7 @@
   "Play": "Pusti",
   "Pointer": "Pokazivač",
   "Preview": "Pregled",
+  "Preview animation": "Prikaz · Animate",
   "Previous show": "Prethodna prezentacija",
   "Previous slide": "Prethodni slajd",
   "Private": "Privatno",
@@ -245,6 +249,7 @@
   "Save timer": "Sačuvaj · Tajmer",
   "Save to slide": "Sačuvaj · Slajd",
   "Scripture": "Biblija",
+  "Scroll": "Skrolovanje",
   "Search": "Pretraži",
   "Search projects…": "Pretraži · Projekti…",
   "Search scenes": "Pretraži",
@@ -318,5 +323,6 @@
   "Zoom out": "Odzumiraj",
   "minutes": "minuti",
   "‹  File": "‹  Fajl",
-  "‹ Settings": "‹ Podešavanja"
+  "‹ Settings": "‹ Podešavanja",
+  "@slide_motion": "Slajd"
 }

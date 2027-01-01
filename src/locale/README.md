@@ -9,7 +9,7 @@ See [First launch and clock preferences](../welcome/README.md) for the startup d
 - Use a static English caption for a standard operator button. The `ButtonLabel` implementation translates only `&'static str`. Owned `String`, `&String` and `SharedString` values pass through unchanged. Keep user data in an owned string or shared string, including when it matches an English label. Convert a borrowed show name with `.to_owned()`.
 - Use `locale::tr("Static label")` for other operator UI text. Localize static parts of a formatted caption before interpolation. Never translate an entire string containing user data or an audience-facing string.
 - Pass the value and a static placeholder separately to `field`. The language manager tracks weak input handles and refreshes only the placeholder.
-- Check for ambiguous terms. The calendar's “Show” button uses the upstream verb, while the Show menu uses the presentation noun.
+- Check for ambiguous terms. The calendar's “Show” button uses the upstream verb, while the Show menu uses the presentation noun. The animation editor uses `locale::slide_motion()` for the motion effect, while a presentation page uses `tr("Slide")`.
 
 ## Reproducing the language packs
 
@@ -28,13 +28,13 @@ The unit tests check every pack, unknown languages, untranslated labels, and col
 
 ## Coverage audit
 
-The local language packs include 31 languages. This pass grew the English key list from 392 to 584 entries. The built-in audit counts distinct literal captions at a few recognizable call sites. It only measures whether a source mapping exists. Per-language availability varies with upstream contributions.
+The local language packs include 31 languages. This pass grew the English key list from 392 to 594 entries. The built-in audit counts distinct literal captions at a few recognizable call sites. It only measures whether a source mapping exists. Per-language availability varies with upstream contributions.
 
 | Directly identifiable static captions | Previous keys | Current keys |
 | --- | ---: | ---: |
 | Main menu tuples | 31 of 54 | 52 of 54 |
 | Labeled buttons with literal icons in `ui.rs` | 16 of 48 | 30 of 48 |
-| Literal `tr` calls | 53 of 55 | 54 of 55 |
+| Literal `tr` calls | 60 of 76 | 70 of 76 |
 | Literal field hints with numeric row counts | 30 of 114 | 51 of 114 |
 
 These samples overlap and exclude expressions, helper wrappers and live content. The counts are a snapshot of the source tree and can change when operators gain new controls. The unmatched menu entries are ChordPro and OpenSong file types. The scripture browser keeps “Verses” in English because the available short “Verse” translation describes a song section. Input hints include technical formats such as `YYYY-MM-DD` and URLs, which stay literal. Remaining untranslated help, validation messages and specialized controls require context-specific localization.
