@@ -2,7 +2,9 @@
 
     /usr/bin/python3 src/captions/desktop.py OUTPUT_DIR target/debug/freeshow-gpui
 """
+import io
 import json
+from PIL import ImageOps
 import os
 from pathlib import Path
 import subprocess
@@ -39,6 +41,30 @@ def count(pic):
     return sum(r > 220 and g > 180 and b < 90 for r, g, b in data)
 
 
+def caption_button(pic):
+    # Use the rendered label. Adding a destination to Live must not redirect
+    # the click to Icecast or another streaming panel.
+    top = pic.height - 180
+    band = ImageOps.invert(pic.crop((0, top, 465, top + 42)).convert("L"))
+    buf = io.BytesIO()
+    band.resize((band.width * 3, band.height * 3)).save(buf, "PNG")
+    words = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "7", "tsv"],
+                           input=buf.getvalue(), capture_output=True, check=True).stdout
+    for line in words.decode().splitlines()[1:]:
+        parts = line.split("\t")
+        if len(parts) == 12 and parts[11].lower() == "captions":
+            left, y, width, height = map(int, parts[6:10])
+            return (left + width // 2) // 3, top + (y + height // 2) // 3
+
+
+def open_captions(desk):
+    send("Control_L+0")
+    point = wait_for(lambda: caption_button(grab(desk, "captions-live-tray")))
+    click(desk, point)
+    # Check that the tray closed before typing into the draft.
+    wait_for(lambda: not caption_button(grab(desk, "captions-panel")))
+
+
 def run(binary, folder):
     project = folder / "Caption.show"
     fixture(project)
@@ -62,11 +88,7 @@ def run(binary, folder):
             x.XFlush(display)
             time.sleep(.4)
             send("Home")
-            send("Control_L+0")
-            time.sleep(.8)
-            click(desk, (150, 596))  # Live → Captions
-            time.sleep(.6)
-            grab(desk, "captions-panel")
+            open_captions(desk)
             click(desk, (395, 306))
             for key in "live caption":
                 send("space" if key == " " else key)
