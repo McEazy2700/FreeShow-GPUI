@@ -111,6 +111,7 @@ jobs:
       - name: Check Windows GUI startup and shutdown
         env:
           FREESHOW_FRAME_PROBE: 1
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         timeout-minutes: 2
         run: |
@@ -132,6 +133,7 @@ jobs:
             if ($app.HasExited -or !$app.Responding) { throw "Operator window stopped responding" }
             $mib=[math]::Round($app.WorkingSet64 / 1MB,1)
             Write-Host "::notice::Windows working set 3 s after first frame $mib MiB"
+            ./scripts/windows-welcome.ps1 -Operator $app
             ./scripts/windows-frame.ps1 -Window $app.MainWindowHandle
             Write-Host "Responsive operator window: $($app.MainWindowTitle)"
             if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw "Close failed" }
@@ -156,6 +158,7 @@ jobs:
           name: Windows-operator
           path: |
             windows-operator.png
+            windows-welcome.png
             windows-audience.png
             windows-stage.png
             windows-recording.png

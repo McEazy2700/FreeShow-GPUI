@@ -10,6 +10,8 @@ from visual import OUT, grab, send, wait_for, window
 
 
 def exercise(profile, binary):
+    from startup import existing_operator
+    existing_operator(profile)
     env = {**os.environ, "XDG_DATA_HOME": profile, "FREESHOW_FRAME_PROBE": "1"}
     app = subprocess.Popen([binary], env=env)
     try:

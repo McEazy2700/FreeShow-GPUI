@@ -26,6 +26,8 @@ def drag(win,a,b):
     time.sleep(.4)
 
 def check(binary,folder,reopen):
+    from startup import existing_operator
+    existing_operator(folder)
     with (OUT/"panes.log").open("ab") as log:
         app=subprocess.Popen([binary],env={**os.environ,"XDG_DATA_HOME":str(folder)},stdout=log,stderr=subprocess.STDOUT)
         try:

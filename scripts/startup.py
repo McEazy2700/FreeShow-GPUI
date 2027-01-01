@@ -9,6 +9,14 @@ import sys
 import tempfile
 import time
 
+def existing_operator(profile):
+    """Prepare a disposable profile for scenarios after initial setup."""
+    folder = Path(profile) / "FreeShow-GPUI"
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (folder / "clock.txt").exists():
+        (folder / "clock.txt").write_text("24", encoding="ascii")
+
+
 def close_window(win):
     # Request a normal window-manager close, independent of the window
     # manager's shortcut configuration. The wider tests exercise Alt+F4.
@@ -32,7 +40,7 @@ def close_window(win):
 
 def measure(binary,profile,language):
     session=profile/"FreeShow-GPUI"
-    session.mkdir()
+    existing_operator(profile)
     (session/"language.txt").write_text(language)
     start=time.monotonic()
     timings={}

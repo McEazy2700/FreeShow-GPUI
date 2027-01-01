@@ -10,6 +10,8 @@ from panes import drag
 from startup import close_window
 
 def inspect(binary,folder):
+    from startup import existing_operator
+    existing_operator(folder)
     env={**os.environ,"XDG_DATA_HOME":str(folder),"FREESHOW_FRAME_PROBE":"1"}
     with (OUT/"ink.log").open("wb") as log:
         p=subprocess.Popen([binary],env=env,stdout=log,stderr=subprocess.STDOUT)

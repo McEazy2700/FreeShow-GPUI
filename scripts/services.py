@@ -12,6 +12,8 @@ from text_feeds import picker
 from visual import OUT, display, grab, wait_for, window, x, xt, send
 
 def run(binary,folder):
+    from startup import existing_operator
+    existing_operator(folder)
     source=folder/"Services.json"
     plan={"attributes":{"title":"Weekend","sort_date":"2026-07-05T15:00:00Z"}}
     items=[("Opening","header"),("Welcome","item"),("Reading","item"),("Closing video","media")]
