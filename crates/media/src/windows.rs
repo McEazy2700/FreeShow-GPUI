@@ -181,6 +181,10 @@ impl Backend {
             let flag = events.clone();
             session.SeekCompleted(
                 &TypedEventHandler::<MediaPlaybackSession, IInspectable>::new(move |_, _| {
+                    // A notification queued before completion can still refer
+                    // to the outgoing sample. If WinRT sends no newer event,
+                    // tick explicitly requests the held post-seek sample.
+                    flag.frame.store(false, Ordering::Release);
                     flag.seek_complete.store(true, Ordering::Release);
                     Ok(())
                 }),
@@ -276,8 +280,8 @@ impl Backend {
             && state.paused
         {
             // While paused WinRT may raise SeekCompleted without a separate
-            // VideoFrameAvailable. Keep a signalled frame until the seek is
-            // complete. Never expose the previous frame while seeking.
+            // VideoFrameAvailable. Check both completion and target clock
+            // before probing the held frame, including on a retry.
             let elapsed = started.elapsed();
             let completed = self.events.seek_complete.load(Ordering::Acquire);
             if !completed && elapsed < Duration::from_millis(750) {
@@ -311,17 +315,30 @@ impl Backend {
         if self.surface.as_ref().is_none_or(|s| s.size != size) {
             self.surface = Some(Surface::new(size).context("Create video texture")?);
         }
-        let copy = self.surface.as_ref().unwrap().frame(&self.player);
-        if copy.is_err()
-            && self
-                .awaiting
-                .get()
-                .is_some_and(|(_, t)| t.elapsed() < Duration::from_secs(2))
-        {
+        let copy = self
+            .surface
+            .as_ref()
+            .unwrap()
+            .frame(&self.player, state.paused);
+        if let Some((target, started)) = self.awaiting.get() {
+            let Some(frame) = super::readback::after_seek(copy, started.elapsed())? else {
+                // Keep awaiting armed. The next tick must retry even if
+                // VideoFrameAvailable never fires again while paused.
+                return Ok(None);
+            };
+            let position = self.session.Position()?.Duration.max(0) as u64 / 10000;
+            if position.abs_diff(target) > 100 {
+                return Ok(None);
+            }
+            self.awaiting.set(None);
+            return Ok(Some(frame));
+        }
+        let frame = copy?;
+        // Ignore a late empty notification after a successful held probe.
+        if state.paused && !super::readback::written(&frame) {
             return Ok(None);
         }
-        self.awaiting.set(None);
-        Ok(Some(copy?))
+        Ok(Some(frame))
     }
 }
 impl Drop for Backend {
@@ -334,6 +351,7 @@ struct Surface {
     size: (u32, u32),
     context: ID3D11DeviceContext,
     target: ID3D11Texture2D,
+    target_view: ID3D11RenderTargetView,
     staging: ID3D11Texture2D,
     surface: IDirect3DSurface,
 }
@@ -384,6 +402,9 @@ impl Surface {
             let mut target = None;
             device.CreateTexture2D(&desc, None, Some(&mut target))?;
             let target = target.context("Missing texture")?;
+            let mut view = None;
+            device.CreateRenderTargetView(&target, None, Some(&mut view))?;
+            let target_view = view.context("Missing readback render target view")?;
             let dxgi: IDXGISurface = target.cast()?;
             let surface = CreateDirect3D11SurfaceFromDXGISurface(&dxgi)?.cast()?;
             desc.Usage = D3D11_USAGE_STAGING;
@@ -395,12 +416,23 @@ impl Surface {
                 size,
                 context,
                 target,
+                target_view,
                 staging: staging.context("Missing readback texture")?,
                 surface,
             })
         }
     }
-    fn frame(&self, player: &MediaPlayer) -> Result<Frame> {
+    fn frame(&self, player: &MediaPlayer, paused: bool) -> Result<Frame> {
+        if paused {
+            // CopyFrameToVideoSurface can report success before WinRT has
+            // delivered a sample. Clear the reused texture so a no-op cannot
+            // pass off pixels from the previous position as a fresh frame.
+            // The view owns this target on the same protected D3D context.
+            unsafe {
+                self.context
+                    .ClearRenderTargetView(&self.target_view, &[0.; 4])
+            };
+        }
         player.CopyFrameToVideoSurface(&self.surface)?;
         let (width, height) = self.size;
         let line = 4 * width as usize;

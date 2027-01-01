@@ -3,6 +3,8 @@
 pub mod broadcast;
 pub mod camera;
 mod output;
+#[cfg(any(windows, test))]
+mod readback;
 use anyhow::{Context, Result, ensure};
 pub use output::{Endpoint, OutputUnavailable, outputs};
 use std::{
