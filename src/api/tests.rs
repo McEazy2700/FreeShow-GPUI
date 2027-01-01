@@ -837,7 +837,7 @@ mod obs_transport;
 mod playback_transport;
 
 #[path = "../rtmp/transport.rs"]
-mod stream_transport;
+mod publisher_transport;
 
 #[path = "../transpose/transport.rs"]
 mod transpose_transport;
