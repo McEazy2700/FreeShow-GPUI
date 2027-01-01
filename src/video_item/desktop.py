@@ -71,7 +71,9 @@ def trimmed(audience):
         # The second clip should freeze before its marker turns cyan.
         if patch(a,22,42)[1] < 145 or patch(b,139,52)[1] > 90:
             return None
-        if patch(b,139,52)[0] < 170:
+        # At 12 fps the final in-range frame before 280ms is frame 3
+        # (250ms). A second patch toggles from cyan to red on that frame.
+        if patch(b,139,52)[0] < 170 or patch(b,150,66)[0] < 135:
             return None
         return a.tobytes(), b.tobytes()
 
