@@ -42,14 +42,17 @@ def exercise(folder, binary):
         send("Control_L+8")
         time.sleep(1)
         def at(desk, point, expected, name):
+            last = None
             def capture():
+                nonlocal last
                 im=grab(desk, "buttons-"+name)
                 x,y=point(im) if callable(point) else point
+                last = (im.size,(x,y),im.getpixel((x,y)),sorted(im.getcolors(2**20),reverse=True)[:5])
                 return im if all(abs(c-v)<4 for c,v in zip(im.getpixel((x,y)),expected)) else None
             try:
                 return wait_for(capture)
-            except RuntimeError as err:
-                raise RuntimeError(f"Timed out waiting for buttons-{name} {expected}") from err
+            except RuntimeError:
+                raise RuntimeError(f"buttons-{name} expected {expected} observed {last}") from None
 
         def drawer():
             frame=grab(win, "buttons-drawer")
@@ -106,27 +109,31 @@ def exercise(folder, binary):
         audience=wait_for(lambda:window("FreeShow • Output"))
         green=(29,116,94)
         purple=(60,37,91)
-        point=lambda im:(im.width//8,im.height//2)
+        # Sample inside the filled panel and away from font-dependent glyphs,
+        # and inside the background away from the window border or letterbox.
+        point=lambda im:(im.width//8,im.height//3)
+        bg=lambda im:(im.width//2, im.height//6)
         def step(label,part):
             focus(audience)
             view=at(audience,point,green,label+"-ready")
-            at(audience,(16,16),(23,51,89),label+"-settled")
+            at(audience,bg,(23,51,89),label+"-settled")
             time.sleep(.6)
             click(audience,(int(view.width*part),view.height//2))
 
-            at(audience,point,purple,label+"-advanced")
+            at(audience,bg,purple,label+"-advanced")
             focus(win)
             send("Home")
         step("press",.25)
         step("release",.75)
+        focus(audience)
         at(audience,point,green,"return")
         # The background transition has its own clock. Wait until it finishes
         # before comparing entire frames across lock and unlock.
         blue=(23,51,89)
-        view=at(audience,(16,16),blue,"return-background")
+        view=at(audience,bg,blue,"return-background")
         time.sleep(.5)
         view=grab(audience,"buttons-settled")
-        assert view.getpixel((16,16))==blue
+        assert view.getpixel(bg(view))==blue
         focus(win)
         send("l")
         time.sleep(.5)

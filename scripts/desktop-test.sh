@@ -12,6 +12,7 @@ wm=$!
 trap 'kill "$wm" 2>/dev/null || true' EXIT
 sleep 2
 kill -0 "$wm" || { cat "$XDG_RUNTIME_DIR/wm.log"; exit 1; }
+/usr/bin/python3 scripts/slide_buttons.py "$1" target/debug/freeshow-gpui
 timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture --test-threads=1
 /usr/bin/python3 scripts/startup.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/panes.py "$1" target/debug/freeshow-gpui
@@ -31,7 +32,6 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/context_menu.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/media_browser.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/settings.py "$1" target/debug/freeshow-gpui
-/usr/bin/python3 scripts/slide_buttons.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/filters.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/camera_item.py "$1"
 /usr/bin/python3 scripts/stage_chat.py "$1" target/debug/freeshow-gpui
