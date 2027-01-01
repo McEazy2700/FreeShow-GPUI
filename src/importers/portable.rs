@@ -161,6 +161,16 @@ pub(super) fn videopsalm(out: &mut Sink, path: &Path) -> Result<()> {
         parse(out, &crate::text::read(path, 16)?)
     }
 }
+pub(super) fn safe_member(raw: &str) -> Result<String> {
+    let name = raw.replace('\\', "/").to_ascii_lowercase();
+    ensure!(
+        !name.starts_with('/')
+            && !name.contains(['\0', ':'])
+            && !name.split('/').any(|s| s == ".."),
+        "Unsafe ZIP member"
+    );
+    Ok(name)
+}
 pub(super) async fn archive(out: &mut Sink, path: &Path, vpc: bool) -> Result<()> {
     ensure!(
         store::regular(path)?.len() <= PACK_BYTES,
@@ -178,17 +188,7 @@ pub(super) async fn archive(out: &mut Sink, path: &Path, vpc: bool) -> Result<()
     for i in 0..count {
         ensure!(out.deadline > Instant::now(), "Import timed out");
         let entry = &zip.file().entries()[i];
-        let name = entry
-            .filename()
-            .as_str()?
-            .replace('\\', "/")
-            .to_ascii_lowercase();
-        ensure!(
-            !name.starts_with('/')
-                && !name.contains(['\0', ':'])
-                && !name.split('/').any(|s| s == ".."),
-            "Unsafe ZIP member"
-        );
+        let name = safe_member(entry.filename().as_str()?)?;
         let (folder, base) = name.rsplit_once('/').unwrap_or(("", &name));
         let json = vpc && (base.ends_with(".json") || base.ends_with(".vpc") || base == "songbook");
         let db = !vpc

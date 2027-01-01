@@ -5,6 +5,7 @@ mod portable;
 pub(crate) mod songbeamer;
 #[cfg(test)]
 mod tests;
+mod xml;
 use super::{Book, Context, Desk, ResultPage, Window, migration, root, store};
 use crate::{
     Show,
@@ -18,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+pub(crate) use xml::{single, single_xml};
 
 const MAX_SONGS: usize = 30_000;
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -48,6 +50,10 @@ impl Sink {
             }
         };
         s.data["category"] = json!(self.book.new_category(format)?);
+        ensure!(
+            self.book.categories.len() <= 512,
+            "Too many songbook categories"
+        );
         let bytes = s.export()?;
         ensure!(
             bytes.len() <= 8 * 1024 * 1024,
@@ -90,6 +96,8 @@ fn stage(root: &Path, paths: &[PathBuf]) -> Result<migration::Prepared> {
             "db" | "sqlite" | "sqlite3" | "sps" => db.push(p.as_path()),
             "vpc" | "json" => portable::videopsalm(&mut out, p)?,
             "zip" => futures::executor::block_on(portable::archive(&mut out, p, false))?,
+            "xml" | "ssc" | "qsp" => xml::import(&mut out, p)?,
+            "mdb" => anyhow::bail!("Access .mdb is unsupported • export MediaShout 5 .ssc or XML"),
             "sng" => out.push("SongBeamer", songbeamer::read(p))?,
             "txt" => {
                 let name = p.file_stem().unwrap_or_default().to_string_lossy();
@@ -98,7 +106,7 @@ fn stage(root: &Path, paths: &[PathBuf]) -> Result<migration::Prepared> {
                 out.push("Lyrics", labelled(&raw, &name, "text", json!({}), ""))?;
             }
             _ => anyhow::bail!(
-                "Choose EasyWorship .db, OpenLP .sqlite, SoftProjector .sps, VideoPsalm .vpc or JSON, SongBeamer .sng or lyrics .txt"
+                "Choose songbook XML, .ssc, .qsp, .db, .sqlite, .sps, .vpc, .json, .sng, .txt or a database ZIP"
             ),
         }
     }
