@@ -15,7 +15,7 @@ from selection import click
 from startup import close_window
 
 
-def project(folder):
+def project(folder, trim):
     clip = str(ROOT/"tests/fixtures/motion.mp4")
     def video(left):
         return dict(type="media", mediaType="file", src=clip, fit="fill",
@@ -23,6 +23,13 @@ def project(folder):
     cropped = video(1056)
     cropped["cropping"] = dict(type="clip", left=25, right=25)
     items = [video(96), cropped]
+    if trim:
+        # Two distinct files exercise independent transports. Each has
+        # exactly the known 18 frames of the repository H.264 fixture.
+        duplicate = folder / "second.mp4"
+        duplicate.write_bytes(Path(clip).read_bytes())
+        items = [dict(video(96), fromTime=.62, toTime=.96, loop=True),
+                 dict(video(1056), src=str(duplicate), toTime=.28, loop=False)]
     slides = dict(one=dict(group="Videos", settings=dict(color="#172439"), items=items),
                   two=dict(group="Blank", settings=dict(color="#214634"), items=[]))
     entries = [dict(id=i, transition=dict(type="none"),
@@ -51,11 +58,49 @@ def press(desk, color, case):
     click(desk, tuple(n - min(0, d) for n,d in zip(point, delta)))
 
 
-def run(binary,folder):
+def trimmed(audience):
+    def clips(label):
+        pic = grab(audience, "trim-"+label)
+        def box(left):
+            return pic.crop((round(left*pic.width/1920), round(312*pic.height/1080),
+                             round((left+768)*pic.width/1920), round(744*pic.height/1080))).resize((160,90))
+        a, b = box(96), box(1056)
+        def patch(image, x, y):
+            return ImageStat.Stat(image.crop((x-2,y-2,x+3,y+3))).mean
+        # In motion.mp4 only frames 7–11 at 12 fps are green here.
+        # The second clip should freeze before its marker turns cyan.
+        if patch(a,22,42)[1] < 145 or patch(b,139,52)[1] > 90:
+            return None
+        if patch(b,139,52)[0] < 170:
+            return None
+        return a.tobytes(), b.tobytes()
+
+    wait_for(lambda: clips("initial"))
+    time.sleep(.65)
+    start = time.monotonic()
+    still = None
+    frames = []
+    while time.monotonic() - start < 4 or len(frames) < 8:
+        assert time.monotonic() - start < 20, "Slow desktop"
+        sample = clips("loop-%02d" % (len(frames) % 10))
+        assert sample, "Out-of-range video frame or a missing item"
+        repeat, once = sample
+        if still is None:
+            still = once
+        assert still == once, "Play once failed to freeze the video at the end"
+        frames.append(repeat)
+        time.sleep(.08)
+    assert len(set(frames[:len(frames)//2])) >= 2, "First interval did not advance"
+    assert len(set(frames[len(frames)//2:])) >= 2, "Trimmed clip did not repeat"
+    print("Verified trimmed start, end, repeated playback and play-once hold over",
+          len(frames), "native screenshots", flush=True)
+
+
+def run(binary,folder,trim):
     env = dict(os.environ, XDG_DATA_HOME=str(folder), XDG_CONFIG_HOME=str(folder/"config"),
                FREESHOW_FRAME_PROBE="1", LP_NUM_THREADS="2")
     with (OUT/"items.log").open("wb") as log:
-        app = subprocess.Popen([binary, project(folder)], env=env,
+        app = subprocess.Popen([binary, project(folder, trim)], env=env,
                                stdout=log, stderr=subprocess.STDOUT)
         try:
             desk = wait_for(lambda:window("FreeShow GPUI - Frame ready"))
@@ -78,6 +123,13 @@ def run(binary,folder):
             press(desk,(122,35,87),"controls")
             assert blank("private")
             press(desk,(156,37,66),"review")
+            if trim:
+                trimmed(audience)
+                send("period")
+                wait_for(lambda:blank("clear",(0,0,0)))
+                close_window(desk)
+                assert app.wait(timeout=15)==0
+                return
             def capture(case):
                 pic=grab(audience,"items-"+case)
                 # Source: 16:9 in the first rectangle. Duplicate: a centered
@@ -134,4 +186,4 @@ def run(binary,folder):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as root:
-        run(Path(sys.argv[2]).resolve(),Path(root))
+        run(Path(sys.argv[2]).resolve(),Path(root), "--trim" in sys.argv[3:])

@@ -65,7 +65,7 @@ fn refuses_unknown_devices_external_urls_unsafe_crops_and_too_many_movies() {
     assert!(sources(&show(vec![item(0), item(1), item(2)]).cues[0]).is_err());
     for (field, value) in [
         ("cropping", json!({"left":100})),
-        ("fromTime", json!(12)),
+        ("fromTime", json!(-12)),
         ("filter", json!("incompatible()")),
         ("speed", json!(2)),
         ("flipped", json!(true)),
@@ -139,4 +139,122 @@ fn file_checks_reject_disguised_playlists_and_recheck_changes() {
         std::os::unix::fs::symlink(path, &link).unwrap();
         assert!(Stamp::inspect(&link).is_err());
     }
+}
+
+#[test]
+fn trim_is_part_of_review_and_duplicate_video_identity() {
+    let mut a = item(8);
+    a["fromTime"] = json!(0.2);
+    a["toTime"] = json!(0.8);
+    let mut b = a.clone();
+    b["fromTime"] = json!("0.2");
+    let mut s = show(vec![a.clone(), b.clone()]);
+    let mut screen = Screen::default();
+    screen.take(&s, 0);
+    let mut deck = Deck::default();
+    let initial = Review::capture(&screen).unwrap();
+    assert_eq!(initial.paths.len(), 1);
+    assert!(initial.paths[0].clip.is_some());
+    deck.review = Some(initial);
+    b["toTime"] = json!(0.81);
+    assert!(sources(&show(vec![a, b.clone()]).cues[0]).is_err());
+    let id = s.cues[0].id.clone();
+    s.data["slides"][&id]["items"] = json!([b]);
+    s.compile().unwrap();
+    screen.take(&s, 0);
+    deck.reconcile(&mut screen, false, true).unwrap();
+    assert!(deck.review.is_none() && deck.playing.is_empty());
+}
+
+#[test]
+#[ignore = "requires native H.264 decoding and the silent motion.mp4 fixture"]
+fn native_trim_transport() -> anyhow::Result<()> {
+    use super::{Permit, Playing};
+    use anyhow::{Context, ensure};
+    use std::time::{Duration, Instant};
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/motion.mp4");
+    for repeat in [true, false] {
+        let (start, end) = if repeat { (0.67, 1.24) } else { (0.07, 0.29) };
+        let source = Source::read(&json!({
+            "src":path,"type":"media","mediaType":"file",
+            "fromTime":start,"toTime":end,"loop":repeat
+        }))
+        .context("Unknown video item")?;
+        let p = Playing::open(&Permit {
+            source,
+            stamp: Stamp::inspect(&path)?,
+        })?;
+        let mut trim = p.trim.context("Trim not recognized")?;
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let mut previous = 0;
+        let mut wraps = 0;
+        let mut rendered = 0;
+        let mut restarted = false;
+        loop {
+            let output = trim.poll(&p.decoder, &p.source)?;
+            let status = p.decoder.0.status();
+            ensure!(status.muted, "Trim lost mute");
+            ensure!(
+                Instant::now() < deadline,
+                "Trim timeout, repeat {repeat}, status {status:?}"
+            );
+            if let Some(pic) = output {
+                let pixels = pic.as_bytes(0).context("No pixels")?;
+                ensure!(
+                    pixels.len() == 160 * 90 * 4,
+                    "Unexpected fixture dimensions"
+                );
+                // The fixture's red patch at (139,52) turns cyan at 0.5s.
+                // Check every displayed picture, including loop/restart seeks.
+                let mut red = 0u32;
+                let mut green = 0u32;
+                for y in 49..=55 {
+                    for x in 136..=142 {
+                        let i = (160 * y + x) * 4;
+                        red += u32::from(pixels[i + 2]);
+                        green += u32::from(pixels[i + 1]);
+                    }
+                }
+                let ok = if repeat {
+                    green > 185 * 49 && red < 75 * 49
+                } else {
+                    red > 128 * 49 && green < 120 * 49
+                };
+                ensure!(
+                    ok,
+                    "Wrong trim pixels at {} ms, red {}, green {}",
+                    status.position_ms,
+                    red / 49,
+                    green / 49
+                );
+                if previous > status.position_ms + 150 {
+                    wraps += 1;
+                }
+                previous = status.position_ms;
+                rendered += 1;
+            }
+            if repeat && wraps >= 2 && rendered >= 5 {
+                break;
+            }
+            if !repeat && trim.done() {
+                ensure!(rendered > 0, "No trimmed frames before stop");
+                std::thread::sleep(Duration::from_millis(160));
+                ensure!(
+                    trim.poll(&p.decoder, &p.source)?.is_none() && p.decoder.0.status().paused,
+                    "Trim did not hold its last frame"
+                );
+                if restarted {
+                    break;
+                }
+                trim.restart(&p.decoder)?;
+                restarted = true;
+                rendered = 0;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        println!(
+            "Trim {start}–{end}s verified, repeat={repeat}, wraps={wraps}, restart={restarted}"
+        );
+    }
+    Ok(())
 }

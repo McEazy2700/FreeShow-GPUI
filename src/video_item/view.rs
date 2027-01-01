@@ -58,8 +58,9 @@ impl Desk {
                         out
                     });
                 body = body.child(div().w_full().flex_none().child(format!(
-                    "{} • {}",
+                    "{} • {}{}",
                     if source.repeat { "Loop" } else { "Once" },
+                    source.clip.map(|c| c.label()).unwrap_or_default(),
                     path
                 )));
             }

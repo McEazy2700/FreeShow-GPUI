@@ -16,6 +16,7 @@ pub(super) const LIMIT: usize = 2;
 pub(crate) struct Source {
     pub(super) path: PathBuf,
     pub(super) repeat: bool,
+    pub(super) clip: Option<super::trim::Clip>,
     pub(super) filter: Option<Arc<Plan>>,
     problem: Option<&'static str>,
 }
@@ -38,22 +39,25 @@ impl Source {
             let v = &item[key];
             !v.is_null() && v.as_f64().or_else(|| v.as_str()?.parse().ok()) != Some(default)
         };
-        let problem =
-            if nondefault("fromTime", 0.) || nondefault("toTime", 0.) || nondefault("speed", 1.) {
-                Some("Trimmed or variable-speed video requires a pre-edited file")
-            } else if item["flipped"] == true
-                || item["flippedY"] == true
-                || !matches!(string(&item["blend"]), "normal" | "")
-            {
-                Some("Unsupported video flip or blend")
-            } else if !matches!(css, "" | "none") && filter.is_none() {
-                Some("Unsupported video filter")
-            } else {
-                None
-            };
+        let clip = super::trim::Clip::read(item);
+        let problem = if clip.is_err() {
+            Some("Invalid video trim. Use seconds with an end after the start")
+        } else if nondefault("speed", 1.) {
+            Some("Variable-speed video requires a pre-edited file")
+        } else if item["flipped"] == true
+            || item["flippedY"] == true
+            || !matches!(string(&item["blend"]), "normal" | "")
+        {
+            Some("Unsupported video flip or blend")
+        } else if !matches!(css, "" | "none") && filter.is_none() {
+            Some("Unsupported video filter")
+        } else {
+            None
+        };
         Some(Arc::new(Self {
             path: path.to_owned(),
             repeat: item["loop"] != false,
+            clip: clip.ok().flatten(),
             filter,
             problem,
         }))
@@ -94,7 +98,7 @@ pub(super) fn sources(cue: &Cue) -> Result<Vec<Arc<Source>>> {
         if let Some(other) = list.iter().find(|v| v.path == source.path) {
             ensure!(
                 source == other,
-                "Use the same loop and filter settings for copies of a video"
+                "Use the same trim, loop and filter settings for copies of a video"
             );
             continue;
         }

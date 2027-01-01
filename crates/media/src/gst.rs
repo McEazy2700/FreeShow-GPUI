@@ -96,6 +96,8 @@ pub(super) struct Backend {
     player: gst::Element,
     bus: gst::Bus,
     sink: Option<AppSink>,
+    pub(super) time_frames: bool,
+    pub(super) frame_ms: Option<u64>,
     watch: Option<Watch>,
 }
 impl Backend {
@@ -152,6 +154,8 @@ impl Backend {
             player,
             bus,
             sink,
+            time_frames: false,
+            frame_ms: None,
             watch,
         };
         output::before_play(cancelled)?;
@@ -216,7 +220,17 @@ impl Backend {
             (1..=1920).contains(&width) && (1..=1080).contains(&height),
             "Invalid dimensions"
         );
-        let map = sample.buffer().context("No frame data")?.map_readable()?;
+        let buffer = sample.buffer().context("No frame data")?;
+        if self.time_frames {
+            // Convert presentation timestamps through the segment so files
+            // with a non-zero starting PTS and post-seek offsets work too.
+            self.frame_ms = sample
+                .segment()
+                .and_then(|segment| segment.downcast_ref::<ClockTime>())
+                .and_then(|segment| segment.to_stream_time(buffer.pts()))
+                .map(|time| time.mseconds());
+        }
+        let map = buffer.map_readable()?;
         let len = (width * height * 4) as usize;
         ensure!(map.len() == len, "Unexpected BGRA frame size");
         Ok(Some(Frame {

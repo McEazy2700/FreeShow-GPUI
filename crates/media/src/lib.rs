@@ -49,12 +49,14 @@ pub struct Frame {
 #[derive(Default)]
 struct Shared {
     pending_seeks: usize,
-    frame: Option<Frame>,
+    frame: Option<(Frame, Option<u64>)>,
+    frame_end_ms: Option<u64>,
     error: Option<anyhow::Error>,
     status: Status,
 }
 pub struct Player {
     caption_clock: Arc<AtomicBool>,
+    frame_clock: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     send: SyncSender<Control>,
     shared: Arc<Mutex<Shared>>,
@@ -106,6 +108,8 @@ impl Player {
         let stopped = cancelled.clone();
         let caption_clock = Arc::new(AtomicBool::new(false));
         let subtitles = caption_clock.clone();
+        let frame_clock = Arc::new(AtomicBool::new(false));
+        let timestamps = frame_clock.clone();
         let (send, rx) = mpsc::sync_channel::<Control>(32);
         std::thread::Builder::new()
             .name("freeshow-media".into())
@@ -147,11 +151,40 @@ impl Player {
                                 last_position = None;
                             }
                         }
+                        let timed = video && timestamps.load(Ordering::Relaxed);
+                        #[cfg(not(windows))]
+                        {
+                            backend.time_frames = timed;
+                        }
                         let frame = backend.tick(&mut state)?;
+                        // Keep each timestamp with its decoded pixels, even when
+                        // subsequent position queries advance the shared clock.
+                        let mut frame_ms = None;
+                        if timed && frame.is_some() {
+                            #[cfg(not(windows))]
+                            {
+                                frame_ms = backend.frame_ms;
+                            }
+                            #[cfg(windows)]
+                            {
+                                // WinRT frame-server copies have no PTS. Sample
+                                // the current playback session at readback.
+                                let mut snapshot = Status {
+                                    position_ms: u64::MAX,
+                                    ..state
+                                };
+                                backend.position(&mut snapshot);
+                                if snapshot.position_ms != u64::MAX {
+                                    frame_ms = Some(snapshot.position_ms);
+                                    state = snapshot;
+                                    last_position = Some(Instant::now());
+                                }
+                            }
+                        }
                         if last_position.is_none_or(|i: Instant| {
                             i.elapsed()
                                 >= Duration::from_millis(
-                                    if precise || subtitles.load(Ordering::Relaxed) {
+                                    if timed || precise || subtitles.load(Ordering::Relaxed) {
                                         16
                                     } else {
                                         200
@@ -181,7 +214,14 @@ impl Player {
                         slot.status = state;
                         if let Some(frame) = frame {
                             received = true;
-                            slot.frame = Some(frame);
+                            // A slow consumer must still receive the final
+                            // in-range frame, even when decoding has run on.
+                            if slot
+                                .frame_end_ms
+                                .is_none_or(|end| frame_ms.is_some_and(|ms| ms < end))
+                            {
+                                slot.frame = Some((frame, frame_ms));
+                            }
                         }
                         wake = Duration::from_millis(if video && !state.paused && !state.ended {
                             8
@@ -202,6 +242,7 @@ impl Player {
             shared,
             cancelled,
             caption_clock,
+            frame_clock,
         })
     }
     pub fn control(&self, c: Control) -> Result<()> {
@@ -222,6 +263,20 @@ impl Player {
             .context("Playback controls unavailable")
     }
     pub fn poll(&self) -> Result<Option<Frame>> {
+        Ok(self.poll_timed()?.map(|(frame, _)| frame))
+    }
+    /// Opt in to the extra timing work only when enforcing a clip boundary.
+    /// The optional end is exclusive and prevents a later frame from
+    /// overwriting the last eligible one before the consumer polls.
+    pub fn enable_frame_clock(&self, end_ms: Option<u64>) {
+        let mut slot = self.shared.lock().unwrap();
+        slot.frame = None;
+        slot.frame_end_ms = end_ms;
+        self.frame_clock.store(true, Ordering::Relaxed);
+    }
+    /// Frame with stream time in milliseconds, or no timestamp when disabled
+    /// or unavailable. Windows uses the session clock sampled at readback.
+    pub fn poll_timed(&self) -> Result<Option<(Frame, Option<u64>)>> {
         let mut slot = self.shared.lock().unwrap();
         if let Some(e) = &slot.error {
             if let Some(route) = e.downcast_ref::<OutputUnavailable>() {

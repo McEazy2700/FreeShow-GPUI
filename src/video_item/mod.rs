@@ -3,6 +3,7 @@
 mod source;
 #[cfg(test)]
 mod tests;
+mod trim;
 mod view;
 pub(crate) use view::draw;
 
@@ -105,6 +106,7 @@ struct Permit {
 struct Playing {
     source: Arc<Source>,
     decoder: video::Decoder,
+    trim: Option<trim::Transport>,
     last: Option<Arc<RenderImage>>,
 }
 impl Playing {
@@ -116,10 +118,17 @@ impl Playing {
         // The media service starts all video sources muted. Never route
         // audio, even when an imported item's metadata requests sound.
         let decoder = video::Decoder::start(&p.source.path, None)?;
-        decoder.0.control(Control::Repeat(p.source.repeat))?;
+        let trim = p.source.clip.map(trim::Transport::new);
+        if let Some(clip) = p.source.clip {
+            decoder.0.enable_frame_clock(clip.end);
+        }
+        decoder
+            .0
+            .control(Control::Repeat(trim.is_none() && p.source.repeat))?;
         Ok(Self {
             source: p.source.clone(),
             decoder,
+            trim,
             last: None,
         })
     }
@@ -136,7 +145,12 @@ pub(crate) struct Deck {
 }
 impl Deck {
     pub(crate) fn running(&self) -> bool {
-        !self.held && self.playing.iter().any(|p| !p.decoder.0.status().ended)
+        !self.held
+            && self.playing.iter().any(|p| {
+                p.trim
+                    .as_ref()
+                    .map_or_else(|| !p.decoder.0.status().ended, |t| !t.done())
+            })
     }
     fn publish(&self, s: &mut Screen) {
         s.video_items.0 = (!self.playing.is_empty()).then(|| {
@@ -155,7 +169,15 @@ impl Deck {
     }
     fn pause(&mut self, held: bool) -> Result<()> {
         if self.held != held {
-            for p in &self.playing {
+            for p in &mut self.playing {
+                if let Some(t) = &mut p.trim {
+                    if !held {
+                        t.resume();
+                    }
+                    if t.controlled() {
+                        continue;
+                    }
+                }
                 p.decoder.0.control(Control::Pause(held))?;
             }
             self.held = held;
@@ -254,10 +276,14 @@ impl Deck {
         }
         let mut changed = false;
         for player in &mut self.playing {
-            if let Some(frame) = player
-                .decoder
-                .program_frame(player.source.filter.as_ref())?
-            {
+            let ready = if let Some(trim) = &mut player.trim {
+                trim.poll(&player.decoder, &player.source)?
+            } else {
+                player
+                    .decoder
+                    .program_frame(player.source.filter.as_ref())?
+            };
+            if let Some(frame) = ready {
                 player.last = Some(frame);
                 changed = true;
             }
@@ -313,8 +339,13 @@ impl Desk {
             Cancel => d.review = None,
             Pause(paused) => d.paused = paused,
             Restart => {
-                for p in &d.playing {
-                    p.decoder.0.control(Control::Seek(0))?;
+                for p in &mut d.playing {
+                    if let Some(t) = &mut p.trim {
+                        t.restart(&p.decoder)?;
+                    } else {
+                        p.decoder.0.control(Control::Seek(0))?;
+                        p.decoder.0.control(Control::Pause(false))?;
+                    }
                 }
                 d.paused = false;
             }
