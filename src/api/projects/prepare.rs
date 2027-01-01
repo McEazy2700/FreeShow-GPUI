@@ -16,20 +16,25 @@ fn clipped(s: &str) -> &str {
     &s[..s.floor_char_boundary(s.len().min(256))]
 }
 
-fn editable(p: &Project) -> Checked<()> {
-    if sections::writable(p).is_err() {
-        return Err("Project is locked or damaged");
+// Selecting a different service only reads this one. The exact service,
+// including protection flags, is backed up before a switch and remains
+// available to Undo. Malformed lock metadata is never treated as consent.
+fn protected(p: &Project) -> Checked<bool> {
+    let data = p.interchange_data.as_deref().unwrap_or(&V::Null);
+    let project = &data["manifest"]["project"];
+    if [data, &data["manifest"], project, &data["entries"]]
+        .iter()
+        .any(|v| !v.is_object() && !v.is_null())
+    {
+        return Err("Invalid project metadata");
     }
-    if let Some(meta) = p.interchange_data.as_deref() {
-        let project = &meta["manifest"]["project"];
-        if ["readOnly", "gpuiProtected"]
-            .iter()
-            .any(|k| project.get(k).is_some_and(|v| v != false))
-        {
-            return Err("Project is protected");
+    let mut locked = false;
+    for key in ["locked", "readOnly", "gpuiProtected"] {
+        if let Some(flag) = project.get(key) {
+            locked |= flag.as_bool().ok_or("Invalid project protection flag")?;
         }
     }
-    Ok(())
+    Ok(locked)
 }
 
 fn append(p: &Project, show: &str, layout: Option<&str>) -> Checked<Project> {
@@ -78,7 +83,9 @@ pub(super) fn plan(
     let mut cue = current.cue;
     let mut changed = true;
     if !req.query() {
-        editable(p)?;
+        if protected(p)? && !req.switching() {
+            return Err("Project is protected");
+        }
         if p.shows.len() > 20_000
             || p.shows
                 .get(selected)
@@ -103,6 +110,7 @@ pub(super) fn plan(
             let path = root.join("shelf");
             let index = Index::read(&path, req.expected_shelf)?;
             let next = index.open(&path, target)?;
+            summary["readOnly"] = json!(protected(&next)?);
             summary["shelfRevision"] = json!(index.revision());
             next
         }

@@ -372,3 +372,42 @@ impl Desk {
         }
     }
 }
+
+#[test]
+fn protected_services_allow_safe_switches_but_no_in_place_changes() {
+    for flag in ["locked", "readOnly", "gpuiProtected"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = selection();
+        let setup = |s: &mut Selection, v: V| {
+            Arc::make_mut(s.project.interchange_data.as_mut().unwrap())["manifest"]["project"]
+                [flag] = v;
+        };
+        setup(&mut s, json!(true));
+        for cmd in [
+            json!({"action":"rename_project","id":"active","name":"No"}),
+            json!({"action":"remove_project_item","id":"active","index":1}),
+            json!({"action":"add_to_project","projectId":"active","id":s.project.shows[0].key}),
+        ] {
+            let req = parse(&cmd, &s.project, 0).unwrap();
+            assert!(prepare::plan(dir.path(), &s, &req, Instant::now() + WAIT).is_err());
+        }
+        let switch = parse(
+            &json!({"action":"create_project","name":"Next"}),
+            &s.project,
+            0,
+        )
+        .unwrap();
+        let ready = prepare::plan(dir.path(), &s, &switch, Instant::now() + WAIT).unwrap();
+        ready.archive.unwrap().publish().unwrap();
+        let path = fs::read_dir(dir.path().join("projects"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let restored = Project::read(&path).unwrap();
+        assert_eq!(restored.interchange_data, s.project.interchange_data);
+        setup(&mut s, json!("false"));
+        assert!(prepare::plan(dir.path(), &s, &switch, Instant::now() + WAIT).is_err());
+    }
+}

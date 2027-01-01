@@ -1,6 +1,6 @@
 # Project Home and active project edits
 
-Use an authenticated local WebSocket connection or REST POST. An API client can open an editable copy of a saved service, prepare a new service or edit the active one. **Use Project Home in the app to save a new snapshot or update an existing one.** Remote edits participate in ordinary Undo, Redo and session autosave. They do not overwrite, archive or delete saved projects.
+Use an authenticated local WebSocket connection or REST POST. An API client can open an editable copy of a saved service, prepare a new service or edit the active one. **Use Project Home in the app to save a new snapshot or update an existing one.** Remote edits participate in ordinary Undo, Redo and session autosave. You can open a protected project and switch away again. Its response includes `readOnly:true` and edits are blocked. They do not overwrite, archive or delete saved projects.
 
 ## Open a saved project
 
