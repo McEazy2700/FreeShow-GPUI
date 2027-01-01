@@ -59,7 +59,10 @@ impl Panel {
 }
 impl Desk {
     pub(crate) fn api_running(&self) -> bool {
-        self.api.server.as_ref().is_some_and(|server| server.listening())
+        self.api
+            .server
+            .as_ref()
+            .is_some_and(|server| server.listening())
     }
 
     pub(crate) fn api_generation(&self) -> u64 {

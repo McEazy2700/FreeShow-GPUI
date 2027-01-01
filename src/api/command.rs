@@ -210,9 +210,15 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
     // never opens that path. The desk always resolves a local session grant.
     if matches!(
         action,
-        "start_playlist" | "name_start_playlist" | "play_audio" | "start_audio_effect" | "play_media"
+        "start_playlist"
+            | "name_start_playlist"
+            | "play_audio"
+            | "start_audio_effect"
+            | "play_media"
     ) {
-        return Ok(Command::StartPlayback(crate::audio::PlaybackStart::parse(data)?));
+        return Ok(Command::StartPlayback(crate::audio::PlaybackStart::parse(
+            data,
+        )?));
     }
     ensure!(
         data.get("path").is_none()
