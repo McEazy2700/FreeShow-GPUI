@@ -905,6 +905,7 @@ impl Desk {
                             || d.interaction.sharing()
                             || d.designer.chat_connected()
                             || d.slide_videos.running()
+                            || d.screen.slide_moving()
                             || d.variables.drawing()
                             || d.decoder.is_some()
                             || d.live.running()
@@ -1124,6 +1125,7 @@ impl Desk {
         self.weather_guard();
         self.guard_boxes();
         self.guard_slide_videos();
+        self.screen.hold_slide(self.locked);
         self.guard_stage_chat();
         self.sync_marks();
         self.tick_captions(cx);
@@ -1250,8 +1252,11 @@ impl Desk {
                 let _ = decoder.0.control(freeshow_media::Control::Repeat(false));
             }
             self.selection.cue = n;
-            self.screen
-                .take(&self.selection.project.shows[self.selection.show], n);
+            self.screen.take_live(
+                &self.selection.project.shows[self.selection.show],
+                n,
+                &self.timeline,
+            );
             self.overlay_cue(n);
             self.metronome_take(n);
             self.planner.slide(

@@ -194,7 +194,75 @@ impl crate::Desk {
                 assert_eq!(loaded.0[2].hidden, Hidden::default());
                 let extra = self.outputs[2].unwrap().read(cx).unwrap();
                 assert_eq!(extra.scene.hide_text, self.screen.hide_text);
-                self.handle(Outputs(Toggle(3)), w, cx);
+                use serde_json::json;
+                let rows = self.api_outputs();
+                assert_eq!(rows[0]["id"], "audience");
+                assert_eq!(rows[1]["id"], "stage");
+                let extra = &rows[2]["id"];
+                self.api_request(
+                    &json!({"action":"change_output_style","styleId":"classic","outputId":extra}),
+                    w,
+                    cx,
+                )
+                .unwrap();
+                assert_eq!(
+                    self.displays.style(2).unwrap().resolution,
+                    Some([1024, 768])
+                );
+                assert_eq!(self.displays.style(0).unwrap(), loaded.0[0].style);
+                self.handle(
+                    crate::Cmd::AudienceStyle(crate::styles::Action::Edit(2)),
+                    w,
+                    cx,
+                );
+                let original = std::fs::read(super::path()).unwrap();
+                for command in [
+                    json!({"action":"change_output_style","styleId":"key"}),
+                    json!({"action":"change_output_style","styleId":"key","outputId":"stage"}),
+                    json!({"action":"change_stage_output_layout","stageLayoutId":"default","outputId":extra}),
+                    json!({"action":"change_stage_output_layout","stageLayoutId":crate::show::id()}),
+                ] {
+                    assert!(self.api_request(&command, w, cx).is_err());
+                    assert_eq!(std::fs::read(super::path()).unwrap(), original);
+                    assert_eq!(self.displays.style(0).unwrap(), loaded.0[0].style);
+                }
+                self.handle(
+                    crate::Cmd::AudienceStyle(crate::styles::Action::Close),
+                    w,
+                    cx,
+                );
+                self.api_request(
+                    &json!({"action":"change_output_style","styleId":"key"}),
+                    w,
+                    cx,
+                )
+                .unwrap();
+                for i in [0, 2] {
+                    assert_eq!(
+                        self.outputs[i].unwrap().read(cx).unwrap().styles.style().bg,
+                        Some(0x00ff00)
+                    );
+                }
+                self.api_request(&json!({"action":"change_output_style"}), w, cx)
+                    .unwrap();
+                self.api_request(
+                    &json!({"action":"change_stage_output_layout","stageLayoutId":"default"}),
+                    w,
+                    cx,
+                )
+                .unwrap();
+                for i in [1, 3] {
+                    assert_eq!(self.api_outputs()[i]["stageLayoutId"], "default");
+                }
+                self.api_request(&json!({"action":"change_stage_output_layout","stageLayoutId":"follow","outputId":"stage"}),w,cx).unwrap();
+                assert_eq!(self.api_outputs()[3]["stageLayoutId"], "default");
+                assert_eq!(self.api_outputs()[1]["stageLayoutId"], "follow");
+                self.api_request(
+                    &json!({"action":"toggle_output","id":rows[3]["id"],"value":true}),
+                    w,
+                    cx,
+                )
+                .unwrap();
                 self.handle(Outputs(All(false)), w, cx);
                 assert!(self.outputs[3].is_some());
                 self.handle(Outputs(Remove(2)), w, cx);

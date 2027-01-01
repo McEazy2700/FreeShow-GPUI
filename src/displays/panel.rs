@@ -180,8 +180,10 @@ impl Desk {
         if let Some(current) = m.config.target(i) {
             let active = self.designer.dynamic_name();
             let active = if active.is_empty() { "Default" } else { active };
-            if i == STAGE {
-                card = card.child(label(format!("Follows the Stage designer • {active}")));
+            if i == STAGE && self.designer.follows_peer() {
+                card = card.child(label(
+                    "Following a paired stage. Disconnect before changing this layout.",
+                ));
             } else {
                 let pick = |name: String, target: Target| {
                     let selected = current == &target;

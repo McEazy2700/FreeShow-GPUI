@@ -738,6 +738,18 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     let port = server.rest_port.unwrap();
     let credentials = format!("Authorization: Bearer {PASSWORD}\r\n");
     for action in [
+        "start_scripture",
+        "scripture_next",
+        "scripture_previous",
+        "change_transition",
+        "change_slide_timeline_speed",
+        "change_layout",
+        "disable_slide",
+        "add_group",
+        "rearrange_groups",
+        "change_output_style",
+        "id_select_output_style",
+        "change_stage_output_layout",
         "change_variable",
         "edit_timer",
         "mark_active_as_played",
@@ -817,4 +829,28 @@ fn project_queries_return_played_status_without_private_row_fields() {
     assert_eq!(one["shows"][0]["played"], false);
     assert_eq!(one["shows"][1]["played"], true);
     assert!(!one.to_string().contains("private row notes"));
+}
+
+#[test]
+fn output_api_rejects_ambiguous_targets_and_legacy_payloads() {
+    let p = sample();
+    for bad in [
+        json!({"action":"change_output_style","outputId":""}),
+        json!({"action":"change_output_style","outputID":"audience","styleId":"key"}),
+        json!({"action":"change_stage_output_layout","output":"stage","stageLayoutId":"default"}),
+        json!({"action":"change_output_style","id":"contrast"}),
+        json!({"action":"change_output_style","styleId":null}),
+        json!({"action":"change_output_style","styleOutputs":["audience"]}),
+        json!({"action":"id_select_output_style","styleId":"key"}),
+        json!({"action":"change_stage_output_layout","stageLayoutId":12}),
+        json!({"action":"change_stage_output_layout","stageLayoutId":"follow","outputId":false}),
+    ] {
+        assert!(parse(&bad, &p, 0).is_err(), "{bad}");
+    }
+    for r in [
+        json!({"action":"change_output_style"}),
+        json!({"action":"change_output_style","styleId":""}),
+    ] {
+        assert!(matches!(parse(&r,&p,0).unwrap(),Command::OutputStyle(None,s) if s=="original"));
+    }
 }

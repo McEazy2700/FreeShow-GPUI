@@ -1,0 +1,196 @@
+"""Exercise a real, password-authenticated loopback client on a disposable desktop.
+Uses GTK's clipboard on the private Xvfb display. Never print the password
+or capture the API settings page. Use the same display as desktop-test.sh.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from visual import OUT, ROOT, display, grab, wait_for, window, x
+from startup import close_window
+from selection import click
+import http.client
+import socket
+import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk,Gdk
+with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as log:
+    profile=Path(data)/"FreeShow-GPUI"
+    path=Path(data)/"demo.fsproject"
+    doc=json.loads((ROOT/"tests/rehearsal/response.show").read_text())
+    show=doc[1]
+    main=show["layouts"]["main"]
+    show["layouts"]["short"]={"name":"Short","slides":main["slides"][:2]}
+    main["timeline"]={"actions":[{"time":t,"type":"slide","id":"key-"+str(i),"name":"Reading "+str(i),"data":{"index":i,"id":cue["id"]}} for i,(t,cue) in enumerate(zip([0,10000,20000,30000],main["slides"]))]}
+    show["slides"]["response1"]["items"][0]["lines"][0]["text"][0]["value"]="GROUP {$count}"
+    variables={"n":{"name":"Count","type":"number","number":4,"step":2}}
+    path.write_text(json.dumps(dict(name="Local lab",cols=4,shows=[dict(key="demo",data=show)],
+        interchange_data=dict(manifest=dict(project=dict(id="main"),variables=variables)))))
+    raw=path.read_bytes()
+    edition=profile/"scripture"/"edition-Study.json"
+    edition.parent.mkdir(parents=True)
+    edition.write_text(json.dumps([["John 3:1","FIRST READING"],["John 3:2","SECOND READING"],["John 3:3","THIRD READING"]]))
+    for port in (5505,5506):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            probe.bind(("127.0.0.1",port))
+    app=subprocess.Popen([Path(sys.argv[2]).resolve(),path],env={**os.environ,"XDG_DATA_HOME":data},stdout=log,stderr=log)
+    try:
+        desk=wait_for(lambda:window("FreeShow GPUI"))
+        wait_for(lambda:(profile/"session.json").exists())
+        time.sleep(1.7)
+        def hit(a,b,label=None):
+            click(desk,(a,b))
+            if label:
+                time.sleep(.45)
+                grab(desk,"api-"+label)
+        hit(1185,52)
+        time.sleep(.45)
+        hit(630,221)
+        time.sleep(.45)
+        hit(481,343)
+        clip=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        token=clip.wait_for_text()
+        assert token and len(token)==32 and all(c in "0123456789abcdef" for c in token)
+        hit(780,343)
+        time.sleep(.6)
+        def send_cmd(action,code=204,**kwargs):
+            connection=http.client.HTTPConnection("127.0.0.1",5506,timeout=6)
+            try:
+                connection.request("POST","/",body=json.dumps(dict(action=action,**kwargs)),headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
+                response=connection.getresponse()
+                body=response.read()
+                assert response.status==code,(action,response.status,code,len(body))
+                if body:
+                    assert token.encode() not in body
+                    return json.loads(body).get("data")
+            finally:
+                connection.close()
+        def query(action,**opts):
+            return send_cmd(action,200,**opts)
+        state=query("get_state")
+        assert state["showId"]=="demo",state
+        print("Connected",flush=True)
+        hit(449,52,"show")
+        send_cmd("toggle_output",id="audience",value=True)
+        audience=wait_for(lambda:window("FreeShow • Output"))
+        wait_for(lambda:"IsViewable" in subprocess.check_output(["xwininfo","-id",audience],text=True))
+        time.sleep(.6)
+        def confirm(case,word):
+            def match():
+                frame=grab(audience,"api-"+case)
+                text=subprocess.check_output(["tesseract",str(OUT/("api-"+case+".png")),"stdout","--psm","6"],text=True,stderr=subprocess.DEVNULL).upper()
+                assert "PRIVATE" not in text
+                return frame if word in text else None
+            frame=wait_for(match)
+            print(case,word,flush=True)
+            return frame.tobytes()
+        send_cmd("first_slide")
+        first=confirm("first","GATHER")
+        assert query("get_variable",id="n")["value"]==4
+        outputs=query("get_outputs")
+        assert [o["id"] for o in outputs]==["audience","stage"]
+        assert outputs[0]["active"] and not outputs[1]["active"]
+        assert any(t["id"]=="key" for t in query("get_output_styles"))
+        assert any(t["id"]=="default" for t in query("get_stage_layouts"))
+        send_cmd("change_output_style",400,outputId="stage",styleId="key")
+        send_cmd("change_stage_output_layout",400,outputId="audience",stageLayoutId="default")
+        send_cmd("change_stage_output_layout",stageLayoutId="default")
+        assert query("get_outputs")[1]["stageLayoutId"]=="default"
+        send_cmd("change_stage_output_layout",stageLayoutId="follow",outputId="stage")
+        assert grab(audience,"api-unchanged").tobytes()==first
+        send_cmd("change_output_style",outputId="audience",styleId="key")
+        def green():
+            img=grab(audience,"api-key")
+            pixels=img.getcolors(img.width*img.height)
+            return any(c==(0,255,0) and n>img.width*img.height*.6 for n,c in pixels)
+        wait_for(green)
+        send_cmd("id_select_output_style",id="original")
+        wait_for(lambda:grab(audience,"api-original").tobytes()==first)
+        send_cmd("change_transition",id="text",type="none",duration=0)
+        for speed in (-1.0,0,1.0):
+            send_cmd("change_slide_timeline_speed",value=speed)
+        send_cmd("change_slide_timeline_speed",400,value=20)
+        print("Output isolation, chroma key, pixel-exact reset and playback settings passed",flush=True)
+        send_cmd("change_variable",id="n",key="increment")
+        assert query("get_variable",id="n")["value"]==6
+        live=confirm("updated","GROUP 6")
+        assert live!=first
+        send_cmd("mark_active_as_played",value=True)
+        assert query("get_project")["shows"][0]["played"]==True
+        send_cmd("unmark_all_as_played")
+        assert query("get_project")["shows"][0]["played"]==False
+        send_cmd("edit_timer",id="default",key="start",value=120)
+        assert next(t for t in query("get_timers") if t["id"]=="default")["start"]==120
+        assert grab(audience,"api-held").tobytes()==live
+        send_cmd("lock_output",value=True)
+        for action,options in [("change_variable",dict(id="n",key="increment")),("change_draw_zoom",dict(size=200)),("start_timeline",{}),("edit_timer",dict(id="default",key="start",value=60)),("mark_active_as_played",dict(value=True)),("next_slide",{}),("change_output_style",dict(styleId="key")),
+                ("change_stage_output_layout",dict(stageLayoutId="default")),
+                ("change_slide_timeline_speed",dict(value=0)),("disable_slide",dict(index=2,value=True)),
+                ("start_scripture",dict(reference="John 3:1"))]:
+            send_cmd(action,423,**options)
+        assert grab(audience,"api-locked").tobytes()==live
+        assert query("get_variable",id="n")["value"]==6
+        send_cmd("lock_output",value=False)
+        print("Marks, timer changes, lock and unlock passed",flush=True)
+        send_cmd("start_timeline")
+        send_cmd("pause_timeline")
+        send_cmd("set_timeline_time",seconds=10)
+        assert grab(audience,"api-paused").tobytes()==live
+        send_cmd("start_timeline")
+        confirm("second","VOICE")
+        send_cmd("set_timeline_time",seconds=20)
+        third=confirm("third","LISTEN")
+        send_cmd("stop_timeline")
+        assert query("get_state")["live"]["number"]==3
+        x.XRaiseWindow(display,int(desk,16))
+        x.XSetInputFocus(display,int(desk,16),2,0)
+        x.XFlush(display)
+        time.sleep(.4)
+        hit(449,52,"returned")
+        send_cmd("change_draw_zoom",size=150,x=50,y=50)
+        wait_for(lambda:grab(audience,"api-zoom").tobytes()!=third)
+        send_cmd("change_draw_zoom",size=100)
+        wait_for(lambda:grab(audience,"api-reset").tobytes()==third)
+        send_cmd("clear_all")
+        wait_for(lambda:max(hi for _,hi in grab(audience,"api-clear").getextrema())==0)
+        refs=query("get_show_layout",id="demo")
+        send_cmd("disable_slide",400,index=1,value=True)
+        assert query("get_show_layout",id="demo")==refs
+        hit(449,52,"arrangement")
+        send_cmd("disable_slide",index=1,value=True)
+        assert query("get_show_layout",id="demo")[1]["data"]["disabled"]
+        send_cmd("disable_slide",index=1,value=False)
+        assert query("get_show_layout",id="demo")==refs
+        send_cmd("add_group",groupId=refs[0]["id"],showId="demo")
+        assert len(query("get_show_layout",id="demo"))==len(refs)+1
+        send_cmd("rearrange_groups",showId="demo",**{"from":len(refs),"to":1})
+        assert query("get_show_layout",id="demo")[1]["id"]==refs[0]["id"]
+        send_cmd("change_layout",showId="demo",layoutId="short")
+        assert query("get_show_layout",id="demo")==refs[:2]
+        send_cmd("change_layout",showId="demo",layoutId="main")
+        assert len(query("get_show_layout",id="demo"))==len(refs)+1
+        print("Arrangement edits and occurrence flags passed",flush=True)
+        send_cmd("start_scripture",id="Study",reference="John 3:1",play=False)
+        time.sleep(1)
+        assert max(hi for _,hi in grab(audience,"api-scripture-preview").getextrema())==0
+        send_cmd("start_scripture",id="Study",reference="43.3.1",play=True)
+        confirm("scripture-first","FIRST")
+        send_cmd("scripture_next")
+        confirm("scripture-next","SECOND")
+        send_cmd("scripture_previous")
+        confirm("scripture-previous","FIRST")
+        send_cmd("clear_all")
+        close_window(desk)
+        assert app.wait(timeout=15)==0
+        assert path.read_bytes()==raw
+        saved=json.loads((profile/"session.json").read_text())
+        assert saved["interchange_data"]["manifest"]["variables"]["n"]["number"]==6
+        print("Timeline, zoom, clear, close and project persistence passed",flush=True)
+    finally:
+        if app.poll() is None:
+            app.terminate()
+            app.wait(timeout=10)

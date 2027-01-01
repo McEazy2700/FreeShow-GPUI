@@ -2,13 +2,13 @@
 
 ## Connection
 
-Open **Settings → FreeShow API**, copy the session password and enable WebSockets or WebSockets + REST. The server binds to IPv4 loopback and accepts up to four connections. Keep the password private. An authenticated client can read show content and control live outputs, including taking slides with linked media. Clients can also change played marks, local variables and saved timer settings. Stopping the API disconnects clients and discards their subscriptions.
+Open **Settings → FreeShow API**, copy the session password and enable WebSockets or WebSockets + REST. The server binds to IPv4 loopback and accepts up to four connections. Keep the password private. An authenticated client can read show content and control live outputs, including taking slides with linked media. Clients can also edit arrangements, choose scripture, change output styles and stage layouts, and update played marks, local variables and saved timer settings. Stopping the API disconnects clients and discards their subscriptions.
 
 - Raw WebSockets use `ws://127.0.0.1:5505/` by default. Include an HTTP `Authorization` header with a Bearer token in the upgrade request.
 - Socket.IO clients use Engine.IO 4 with WebSocket transport and a `password` field in connection auth. Send and receive objects on the `data` event.
 - Optional REST accepts JSON POST requests to `/` and GET requests with `action` and optional JSON-encoded `data` parameters. Use a Bearer token or an `X-API-Key` header. The separate REST port defaults to 5506. Browser origins, URL credentials and callback URLs are unsupported.
 
-Send one JSON object per request. Successful control commands are silent over WebSockets and return HTTP 204 over REST. Queries return an object with `action` and `data`. A command index starts at 1. Response indices start at 0. Cue `number` starts at 1.
+Send one JSON object per request. Successful control commands are silent over WebSockets and return HTTP 204 over REST. Queries return an object with `action` and `data`. Selection indices start at 1. Arrangement edits use zero-based positions. Response indices start at 0. Cue `number` starts at 1.
 
 ```json
 {"action":"index_select_slide","index":2}
@@ -23,6 +23,10 @@ Send one JSON object per request. Successful control commands are silent over We
 | Area | Requests |
 | --- | --- |
 | Project and shows | `get_projects`, `get_project`, `get_shows`, `get_show`, `get_show_layout`, `get_groups`, `get_slide`, `get_plain_text`, `get_categories`, `get_actions` |
+| [Arrangement edits](arrangement/README.md) | `change_layout`, `disable_slide`, `add_group`, `rearrange_groups` |
+| [Local scripture](../scripture/API.md) | `start_scripture`, `scripture_next`, `scripture_previous` |
+| [Transitions and slide animation](../timeline/API.md) | `change_transition`, `change_slide_timeline_speed` |
+| Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout` |
 | Played marks | `mark_active_as_played`, `unmark_all_as_played` |
 | Show timeline | `start_timeline`, `pause_timeline`, `stop_timeline`, `set_timeline_time` |
 | Drawing | `change_draw_zoom` |
@@ -30,13 +34,31 @@ Send one JSON object per request. Successful control commands are silent over We
 | Cue transport | `first_slide`, `last_slide`, `next_slide`, `previous_slide`, `random_slide`, `next_group`, `previous_group`, `id_select_group`, `index_select_slide`, `id_select_slide`, `name_select_slide` |
 | Audience feedback | `get_state`, `get_output`, `get_cleared`, `get_live_cue`, `get_next_cue`, `get_selected_cue`, `get_output_slide_text`, `get_output_group_name` |
 | Variables | `change_variable`, `get_variables`, `get_variable`, `get_dynamic_value` and one-shot `isVariable` requests |
-| Outputs | `lock_output`, `toggle_output_windows`, `toggle_output` with ID `audience` or `stage`, `restore_output`, `clear_all`, `clear_slide`, `clear_overlays`, `clear_background`, `clear_audio`, `clear_next_timer`, `clear_drawing` |
+| Outputs | `lock_output`, `toggle_output_windows`, `toggle_output` with an ID from `get_outputs`, `restore_output`, `clear_all`, `clear_slide`, `clear_overlays`, `clear_background`, `clear_audio`, `clear_next_timer`, `clear_drawing` |
 | Scenes | `get_scenes`, `start_scene`, `clear_scene` |
 | Overlays | `get_overlays`, `id_select_overlay`, `name_select_overlay`, `index_select_overlay`, `clear_overlay` |
 | Timers | `edit_timer`, `get_timers`, `id_start_timer`, `name_start_timer`, `id_pause_timer`, `name_pause_timer`, `id_stop_timer`, `name_stop_timer`, `pause_timers`, `stop_timers`, `timer_seekto`, `timer_seek_add`, `set_next_slide_timer` |
 | Video | `toggle_playing_media`, `pause_video`, `resume_video`, `toggle_media_loop`, `toggle_media_mute`, `video_seekto`, `get_media_loop_state`, `get_playing_video_state` |
 | Audio | `pause_audio`, `resume_audio`, `stop_audio`, `audio_seekto`, `mute`, `change_volume`, `get_playing_audio_data`, `get_playing_audio_state` |
 | Playlists | `get_playlists`, `get_playlist`, `playlist_next`, `playlist_previous` |
+
+### Styles and stage layouts
+
+Use authenticated WebSockets or REST POST for the changes in the four rows above Played marks. The operator lock and Edit mode block those changes. A scripture request **presents immediately** unless you specify `"play":false`. Slide animation speed ranges from −10× to 10×. Zero holds the current position. Media and show timelines run independently.
+
+The three output lists are local extensions. Query `get_outputs` for each window's ID, name, type, active state and stage assignment. The primary IDs are `audience` and `stage`. Additional IDs persist in the local display configuration. Refresh IDs when changing computers. No request needs a file path.
+
+- For an audience window, use a style ID from `get_output_styles`. The built-in IDs are `original`, `lower`, `contrast`, `key`, `portrait` and `classic`. Omitting `styleId` or sending the empty string resets to Original. The older `id_select_output_style` takes `id` instead of `styleId`.
+- For a stage window, use a layout ID from `get_stage_layouts`. Choose `follow` for the designer, `default` for the built-in layout, or the ID of a saved layout.
+- Omit `outputId` to affect **every** window of that type, including closed windows. A wrong output type, an open style editor on a target, a scene controlling that style, an invalid crop or a paired stage override stops the entire change. Settings persist across restarts. Use a previous ID to switch back.
+
+```json
+{"action":"change_output_style","outputId":"audience","styleId":"lower"}
+```
+
+```json
+{"action":"change_stage_output_layout","outputId":"stage","stageLayoutId":"follow"}
+```
 
 ### Saved changes
 

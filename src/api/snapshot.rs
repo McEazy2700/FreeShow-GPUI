@@ -428,6 +428,9 @@ impl Desk {
         let time = status.position_ms as f64 / 1000.;
         Ok(match action {
             "get_output" => self.output(),
+            "get_outputs" => self.api_outputs(),
+            "get_output_styles" => crate::styles::api_styles()?,
+            "get_stage_layouts" => self.api_stage_layouts(),
             "get_live_cue" => self.cue_feedback(false),
             "get_next_cue" => self.cue_feedback(true),
             "get_selected_cue" => cue_data(self.show(), self.cue(), self.selection.cue),

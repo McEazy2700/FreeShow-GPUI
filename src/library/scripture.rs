@@ -4,7 +4,7 @@ use roxmltree::Node;
 use std::path::Path;
 
 // Canonical order for numbered books. Always prefer the edition's own names.
-const BOOKS: [(&str, &str); 66] = [
+pub(crate) const BOOKS: [(&str, &str); 66] = [
     ("Gen", "Genesis"),
     ("Exod", "Exodus"),
     ("Lev", "Leviticus"),

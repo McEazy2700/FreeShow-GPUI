@@ -1,6 +1,7 @@
 //! Optional, session-scoped FreeShow API. Only the local operator can enable
 //! the listener. A request comes from one live connection, never a document.
 use super::*;
+mod arrangement;
 mod change_variable;
 mod chat;
 mod command;
@@ -49,6 +50,10 @@ impl Panel {
     }
 }
 impl Desk {
+    pub(crate) fn api_generation(&self) -> u64 {
+        self.api.generation
+    }
+
     fn start_api(&mut self, rest: bool, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(self.api.server.is_none(), "API already running");
         let port = value(&self.api.port, cx).trim().parse::<u16>()?;

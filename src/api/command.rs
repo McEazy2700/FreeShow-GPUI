@@ -16,6 +16,11 @@ pub(crate) enum Track {
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Control(A),
+    Scripture(V),
+    Arrangement(arrangement::Edit),
+    PlaybackStyle(crate::timeline::PlaybackStyle),
+    OutputStyle(Option<String>, String),
+    StageLayout(Option<String>, String),
     Timeline(crate::timeline::Transport),
     DrawZoom(f32, f32, f32),
     Variable(V),
@@ -24,7 +29,7 @@ pub(super) enum Command {
     EditTimer(crate::planning::TimerEdit),
     Group(String),
     Lock(Option<bool>),
-    Output(bool, Option<bool>),
+    Output(String, Option<bool>),
     Restore,
     Scene(String),
     ClearScene(Option<String>),
@@ -203,7 +208,51 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
     let value = || text(data, "value");
     let show_name = || by_name(p, value()?);
     use crate::timeline::Transport;
+    let output = |property: &str| -> Result<Option<String>> {
+        // A misspelled outputId must never silently affect every window.
+        ensure!(
+            data.as_object().is_some_and(|o| o
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "outputId") || k == property)),
+            "Unexpected output setting"
+        );
+
+        data.get("outputId")
+            .map(|_| text(data, "outputId").map(str::to_owned))
+            .transpose()
+    };
     let control = match action {
+        "start_scripture" | "scripture_next" | "scripture_previous" => {
+            return Ok(Command::Scripture(data.clone()));
+        }
+        "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
+            return Ok(Command::Arrangement(arrangement::parse(data)?));
+        }
+        "change_transition" | "change_slide_timeline_speed" => {
+            return Ok(Command::PlaybackStyle(
+                crate::timeline::PlaybackStyle::parse(data)?,
+            ));
+        }
+        "change_output_style" | "id_select_output_style" => {
+            let legacy = action == "id_select_output_style";
+            let target = output(if legacy { "id" } else { "styleId" })?;
+            let style = if legacy {
+                id()?
+            } else {
+                match data.get("styleId") {
+                    None => "original",
+                    Some(V::String(s)) if s.is_empty() => "original",
+                    _ => text(data, "styleId")?,
+                }
+            };
+            return Ok(Command::OutputStyle(target, style.to_owned()));
+        }
+        "change_stage_output_layout" => {
+            return Ok(Command::StageLayout(
+                output("stageLayoutId")?,
+                text(data, "stageLayoutId")?.to_owned(),
+            ));
+        }
         "start_timeline" => return Ok(Command::Timeline(Transport::Play)),
         "pause_timeline" => return Ok(Command::Timeline(Transport::Pause)),
         "stop_timeline" => return Ok(Command::Timeline(Transport::Stop)),
@@ -364,15 +413,8 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             );
             return Ok(Command::Lock(toggle(data)?));
         }
-        "toggle_output_windows" => return Ok(Command::Output(false, toggle(data)?)),
-        "toggle_output" => {
-            let stage = match id()? {
-                "audience" => false,
-                "stage" => true,
-                _ => anyhow::bail!("Unknown display"),
-            };
-            return Ok(Command::Output(stage, toggle(data)?));
-        }
+        "toggle_output_windows" => return Ok(Command::Output("audience".into(), toggle(data)?)),
+        "toggle_output" => return Ok(Command::Output(id()?.to_owned(), toggle(data)?)),
         "timer_seekto" | "timer_seek_add" => {
             let seconds = data["seconds"]
                 .as_i64()
@@ -465,6 +507,15 @@ impl Desk {
                 self.api.owns_lock = desired;
             }
             _ if self.locked => anyhow::bail!("Output locked"),
+            Command::Scripture(data) => self.api_scripture(&data, w, cx)?,
+            Command::Arrangement(edit) => self.api_arrangement(edit, w, cx)?,
+            Command::PlaybackStyle(setting) => self.api_playback_style(setting, w, cx)?,
+            Command::OutputStyle(output, style) => {
+                self.api_apply_style(output.as_deref(), &style, cx)?
+            }
+            Command::StageLayout(output, layout) => {
+                self.api_stage_layout(output.as_deref(), &layout)?
+            }
             Command::Timeline(request) => self.api_timeline(request, w, cx)?,
             Command::DrawZoom(size, x, y) => self.api_draw_zoom(size, x, y, w, cx)?,
             Command::Variable(data) => self.api_change_variable(&data)?,
@@ -536,13 +587,10 @@ impl Desk {
                     }
                 }
             }
-            Command::Output(stage, desired) => {
-                let slot = self
-                    .outputs
-                    .get(stage as usize)
-                    .ok_or_else(|| anyhow::anyhow!("Output unavailable"))?;
-                if desired != Some(slot.is_some()) {
-                    self.execute(ToggleOutput(stage), w, cx)?;
+            Command::Output(id, desired) => {
+                let (i, enabled) = self.displays.route_state(&id)?;
+                if desired != Some(enabled) {
+                    self.execute(Outputs(crate::displays::Action::Toggle(i)), w, cx)?;
                 }
             }
             Command::Group(key) => {

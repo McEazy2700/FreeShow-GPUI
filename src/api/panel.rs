@@ -92,7 +92,7 @@ impl Desk {
                 .child(div().flex_1())
                 .child(ui::button(cx,"settings","Settings",Page("Settings")))
                 .child(ui::button(cx,"back","Show",Page("Show"))))
-            .child("Allow local tools with the session password to read slide text, control live outputs and edit timers, variables and played marks. Browser connections are blocked.");
+            .child("Local tools with the password can read slides, present scripture, control live outputs and edit arrangements, timers, variables and output settings.");
         if let Some(server) = &api.server {
             panel = panel
                 .child(
@@ -134,7 +134,7 @@ impl Desk {
         panel=panel.child(div().text_color(crate::theme::chrome(0xff54b0)).font_weight(FontWeight::BOLD).child("Client setup"))
             .child("Use Socket.IO 4 with WebSocket transport and a password in handshake auth. Send and receive the data event. Raw JSON WebSockets can use an Authorization bearer header.")
             .child("REST accepts JSON POST requests and GET requests with action and data parameters. Use an Authorization bearer header or X-API-Key. Use POST for saved changes. Successful commands return HTTP 204.")
-            .child("The API uses one-based command indices. Lookup results use zero-based slide positions. Successful commands are silent. Query get_state for feedback.")
+            .child("Selection starts at 1. Arrangement edits and lookup results start at 0. Successful commands are silent. Query get_state for feedback.")
             .child(r#"{"action":"index_select_slide","index":2}"#)
             .child(r#"{"action":"get_shows"}"#)
             .child("WebSockets can request change-only updates. Use unsubscribe to clear your event list.")

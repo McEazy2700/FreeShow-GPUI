@@ -141,6 +141,23 @@ impl crate::Desk {
                 }
                 self.handle(A(Action::Edit(0)), w, cx);
                 self.handle(A(Action::Preset(Preset::Captions)), w, cx);
+                self.style_editor
+                    .as_ref()
+                    .unwrap()
+                    .name
+                    .clone()
+                    .update(cx, |v, cx| v.set_value("Stream captions", w, cx));
+                self.handle(A(Action::SaveNamed), w, cx);
+                self.handle(A(Action::Preset(Preset::Original)), w, cx);
+                self.handle(A(Action::UseNamed(0)), w, cx);
+                assert!(
+                    self.api_request(
+                        &json!({"action":"change_output_style","styleId":"contrast"}),
+                        w,
+                        cx
+                    )
+                    .is_err()
+                );
                 assert_eq!(self.displays.style(0).unwrap(), Style::default());
                 assert_eq!(
                     self.style_editor.as_ref().unwrap().draft.layout,
@@ -183,6 +200,45 @@ impl crate::Desk {
                 self.handle(A(Action::Preset(Preset::Original)), w, cx);
                 self.handle(A(Action::Apply), w, cx);
                 self.handle(A(Action::Close), w, cx);
+                assert_eq!(self.displays.style(0).unwrap(), Style::default());
+                let styles = self
+                    .api_request(&json!({"action":"get_output_styles"}), w, cx)
+                    .unwrap()
+                    .unwrap();
+                let row = &styles["data"][6];
+                assert_eq!(row["name"], "Stream captions");
+                assert!(row.get("style").is_none());
+                self.api_request(&json!({"action":"change_output_style","styleId":row["id"],"outputId":"audience"}),w,cx).unwrap();
+                assert_eq!(
+                    self.outputs[0]
+                        .unwrap()
+                        .read(cx)
+                        .unwrap()
+                        .styles
+                        .style()
+                        .layout,
+                    Layout::Lower
+                );
+                self.handle(A(Action::Edit(0)), w, cx);
+                self.handle(A(Action::DeleteNamed(0)), w, cx);
+                assert_eq!(super::api_styles().unwrap().as_array().unwrap().len(), 7);
+                self.handle(A(Action::DeleteNamed(0)), w, cx);
+                self.handle(A(Action::Close), w, cx);
+                assert!(
+                    self.api_request(
+                        &json!({"action":"change_output_style","styleId":row["id"]}),
+                        w,
+                        cx
+                    )
+                    .is_err()
+                );
+                assert_eq!(self.displays.style(0).unwrap().layout, Layout::Lower);
+                self.api_request(
+                    &json!({"action":"id_select_output_style","id":"original"}),
+                    w,
+                    cx,
+                )
+                .unwrap();
                 assert_eq!(self.displays.style(0).unwrap(), Style::default());
                 self.handle(ToggleOutput(false), w, cx);
                 self.handle(Page("Show"), w, cx);

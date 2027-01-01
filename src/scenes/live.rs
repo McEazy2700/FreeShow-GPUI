@@ -182,6 +182,9 @@ impl Bus {
     pub(super) fn get(&self, i: usize) -> Option<&Take> {
         self.0.get(&i).map(Arc::as_ref)
     }
+    pub(crate) fn overrides_style(&self, i: usize) -> bool {
+        self.get(i).is_some_and(|s| s.style.is_some())
+    }
     pub fn style(&self, i: usize, base: &Style) -> Style {
         self.get(i)
             .and_then(|s| s.style.as_ref())

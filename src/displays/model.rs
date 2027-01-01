@@ -100,7 +100,8 @@ impl Hidden {
 #[serde(default)]
 pub struct Profile {
     // Slots 0 and 1 retain their original audience and operator stage
-    // roles. Only additional profiles explicitly opt into a stage target.
+    // roles. Extra outputs have permanent IDs for remote addressing.
+    pub routing_id: Option<String>,
     pub stage: Option<Target>,
     pub scene_id: Option<String>,
     pub placement: Placement,
@@ -122,9 +123,18 @@ impl Config {
         );
         let mut keys = std::collections::HashSet::new();
         for (i, p) in self.0.iter().enumerate() {
+            if let Some(id) = &p.routing_id {
+                ensure!(
+                    i > STAGE
+                        && id.len() == 32
+                        && id.bytes().all(|c| c.is_ascii_hexdigit())
+                        && keys.insert(id),
+                    "Invalid display ID"
+                );
+            }
             if let Some(target) = &p.stage {
                 ensure!(
-                    i > STAGE && p.scene_id.is_none(),
+                    i >= STAGE && p.scene_id.is_none(),
                     "Invalid stage display binding"
                 );
                 target.validate()?;
@@ -216,7 +226,7 @@ impl State {
 impl Config {
     pub fn target(&self, i: usize) -> Option<&Target> {
         if i == STAGE {
-            Some(&Target::Follow)
+            self.0.get(i)?.stage.as_ref().or(Some(&Target::Follow))
         } else {
             self.0.get(i)?.stage.as_ref()
         }

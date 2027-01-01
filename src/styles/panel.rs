@@ -1,5 +1,6 @@
 use super::{
     Renderer,
+    library::{self, Library, PRESETS},
     model::{Fit, Layout, Preset, Style},
 };
 use crate::{Cmd, Desk, Field, col, field, row, ui::button, value};
@@ -25,6 +26,10 @@ pub enum Action {
     Apply,
     Preview,
     Live,
+    SaveNamed,
+    UseNamed(usize),
+    DeleteNamed(usize),
+    NamedPage(usize),
     Copy(usize),
     Preset(Preset),
     Resolution(Option<[u16; 2]>),
@@ -40,7 +45,11 @@ pub enum Action {
     Page(usize),
 }
 pub struct Editor {
-    pub(super) index: usize,
+    pub(crate) index: usize,
+    pub(super) name: Field,
+    saved: Result<Library, String>,
+    named_page: usize,
+    deleting: Option<usize>,
     pub(super) draft: Style,
     pub(super) fields: [Field; 6],
     live: bool,
@@ -49,6 +58,7 @@ pub struct Editor {
     page: usize,
     preview: RefCell<Renderer>,
 }
+const PER_PAGE: usize = 5;
 fn numbers(s: &Style) -> [String; 6] {
     let [width, height] = s
         .resolution
@@ -62,6 +72,10 @@ impl Editor {
         let fields = numbers(&draft).map(|s| field(&s, "Auto", 1, w, cx));
         Self {
             index,
+            name: field("", "Style name", 1, w, cx),
+            saved: Library::read(&library::path()).map_err(|e| e.to_string()),
+            named_page: 0,
+            deleting: None,
             face: field(
                 draft.family.as_deref().unwrap_or_default(),
                 "Installed font name",
@@ -194,6 +208,7 @@ impl Desk {
         let index = edit.index;
         let size = self.output_size(index, cx);
         let edit = self.style_editor.as_mut().unwrap();
+        let deleting = edit.deleting.take();
         if let Page(n) = action {
             edit.page = n;
             return Ok(());
@@ -205,6 +220,52 @@ impl Desk {
         let mut next = edit.draft.clone();
         match action {
             Edit(_) | Close | Page(_) => unreachable!(),
+            NamedPage(page) => {
+                edit.named_page = page;
+                return Ok(());
+            }
+            SaveNamed => {
+                let style = edit.read(cx)?;
+                ensure!(
+                    style.bounds(size).is_some(),
+                    "Margins leave no visible screen"
+                );
+                let saved = edit
+                    .saved
+                    .as_mut()
+                    .map_err(|e| anyhow::anyhow!(e.clone()))?;
+                saved.save(&library::path(), &value(&edit.name, cx), style)?;
+                edit.named_page = (saved.0.len() - 1) / PER_PAGE;
+                edit.name.update(cx, |f, cx| f.set_value("", w, cx));
+                self.status = "Saved output style".into();
+                return Ok(());
+            }
+            UseNamed(i) => {
+                next = edit
+                    .saved
+                    .as_ref()
+                    .ok()
+                    .and_then(|l| l.0.get(i))
+                    .ok_or_else(|| anyhow::anyhow!("Style unavailable"))?
+                    .style
+                    .clone()
+            }
+            DeleteNamed(i) => {
+                if deleting == Some(i) {
+                    let saved = edit
+                        .saved
+                        .as_mut()
+                        .map_err(|e| anyhow::anyhow!(e.clone()))?;
+                    saved.remove(&library::path(), i)?;
+                    edit.named_page = edit
+                        .named_page
+                        .min(saved.0.len().saturating_sub(1) / PER_PAGE);
+                    self.status = "Removed saved style".into();
+                } else {
+                    edit.deleting = Some(i);
+                }
+                return Ok(());
+            }
             Copy(other) => next = self.displays.style(other)?,
             Preset(p) => next = p.style(),
             Resolution(size) => next.resolution = size,
@@ -265,7 +326,7 @@ impl Desk {
         if matches!(action, Live) {
             edit.live = true;
         }
-        if matches!(action, Resolution(_) | Preset(_) | Copy(_)) {
+        if matches!(action, Resolution(_) | Preset(_) | Copy(_) | UseNamed(_)) {
             edit.replace(next, w, cx);
         } else {
             edit.draft = next;
@@ -319,17 +380,50 @@ impl Desk {
             .child(btn(cx, "Revert", A::Edit(i), false))
             .child(btn(cx, "Close", A::Close, false))
             .when(*s != current, |d| d.child(label("Preview only")));
-        let presets = band().child(label("Presets")).children(
-            [
-                ("Original", Preset::Original),
-                ("Lower third", Preset::Captions),
-                ("High contrast", Preset::Contrast),
-                ("Green key", Preset::Key),
-                ("Portrait", Preset::Vertical),
-                ("Classic", Preset::Classic),
-            ]
-            .map(|(name, p)| btn(cx, name, A::Preset(p), *s == p.style())),
-        );
+        let presets = band()
+            .child(label("Presets"))
+            .children(PRESETS.map(|(_, name, p)| btn(cx, name, A::Preset(p), *s == p.style())));
+        let saved = match &e.saved {
+            Err(err) => band().child(label(format!("Cannot load output styles • {err}"))),
+            Ok(l) => {
+                let mut shelf = band()
+                    .child(label("Saved styles"))
+                    .child(div().w(px(172.)).child(Input::new(&e.name)))
+                    .child(btn(cx, "Save as", A::SaveNamed, false));
+                for (i, r) in
+                    l.0.iter()
+                        .enumerate()
+                        .skip(e.named_page * PER_PAGE)
+                        .take(PER_PAGE)
+                {
+                    let remove = e.deleting == Some(i);
+                    let item = row()
+                        .flex_none()
+                        .child(
+                            btn(cx, r.name.clone(), A::UseNamed(i), r.style == *s)
+                                .max_w(px(260.))
+                                .overflow_hidden(),
+                        )
+                        .child(btn(
+                            cx,
+                            if remove { "Confirm delete" } else { "×" },
+                            A::DeleteNamed(i),
+                            remove,
+                        ))
+                        .when(remove, |d| {
+                            d.child(btn(cx, "Cancel", A::NamedPage(e.named_page), false))
+                        });
+                    shelf = shelf.child(item);
+                }
+                if e.named_page > 0 {
+                    shelf = shelf.child(btn(cx, "Previous", A::NamedPage(e.named_page - 1), false));
+                }
+                if (e.named_page + 1) * PER_PAGE < l.0.len() {
+                    shelf = shelf.child(btn(cx, "Next", A::NamedPage(e.named_page + 1), false));
+                }
+                shelf
+            }
+        };
         let resolutions = band()
             .child(label("Canvas"))
             .child(btn(
@@ -425,6 +519,7 @@ impl Desk {
                     })),
             )
             .child(presets)
+            .child(saved)
             .child(resolutions)
             .child(geometry)
             .child(media)

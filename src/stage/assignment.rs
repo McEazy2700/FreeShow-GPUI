@@ -23,6 +23,9 @@ impl Target {
     }
 }
 impl Designer {
+    pub(crate) fn follows_peer(&self) -> bool {
+        self.link.followed().is_some()
+    }
     pub(crate) fn choices(&self) -> impl Iterator<Item = (&str, &str)> {
         self.book
             .keys

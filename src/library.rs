@@ -61,6 +61,7 @@ fn project_file(path: &Path) -> bool {
 }
 
 mod scripture;
+pub(crate) use scripture::BOOKS as BIBLE_BOOKS;
 use scripture::bible;
 impl Desk {
     pub fn open(&mut self, kind: &'static str, w: &mut Window, cx: &mut Context<Self>) {

@@ -70,7 +70,22 @@ fn parse_query(query: &str) -> Checked<V> {
     };
     if matches!(
         action.as_ref(),
-        "change_variable" | "edit_timer" | "mark_active_as_played" | "unmark_all_as_played"
+        "change_variable"
+            | "edit_timer"
+            | "mark_active_as_played"
+            | "unmark_all_as_played"
+            | "start_scripture"
+            | "scripture_next"
+            | "scripture_previous"
+            | "change_layout"
+            | "disable_slide"
+            | "add_group"
+            | "rearrange_groups"
+            | "change_transition"
+            | "change_slide_timeline_speed"
+            | "change_output_style"
+            | "id_select_output_style"
+            | "change_stage_output_layout"
     ) {
         return Err(Code::METHOD_NOT_ALLOWED);
     }

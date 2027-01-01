@@ -1,5 +1,6 @@
 //! Monitor assignments and native GPUI output windows. The operator preview
 //! and remote clients always see the unfiltered master scene.
+mod api;
 mod model;
 mod panel;
 #[path = "../scenes/displays.rs"]
@@ -79,7 +80,23 @@ impl Manager {
     pub fn new(legacy: Option<usize>, w: &mut Window, cx: &mut Context<Desk>) -> Self {
         let monitors = monitors(cx);
         let (config, error) = match Config::load(&path(), legacy, &monitors) {
-            Ok(c) => (c, None),
+            Ok(mut c) => {
+                let mut changed = false;
+                for profile in c.0.iter_mut().skip(STAGE + 1) {
+                    if profile.routing_id.is_none() {
+                        profile.routing_id = Some(crate::show::id());
+                        changed = true;
+                    }
+                }
+                let error = if changed {
+                    c.save(&path())
+                        .err()
+                        .map(|e| format!("Cannot assign output IDs • {e}"))
+                } else {
+                    None
+                };
+                (c, error)
+            }
             Err(e) => (
                 Config::default(),
                 Some(format!("Cannot read displays.json • {e}")),
@@ -202,7 +219,7 @@ impl Desk {
     }
     fn snapshot_for(&self, i: usize) -> Option<crate::stage::Snapshot> {
         let target = self.displays.config.target(i)?;
-        if i == STAGE {
+        if i == STAGE && (target == &Target::Follow || self.designer.follows_peer()) {
             return self.stage_snapshot();
         }
         self.stage_assignment(target, self.displays.stage_cache[i].clone())
@@ -445,8 +462,8 @@ impl Desk {
         match &a {
             Add | AddStage | All(_) | Stages(_) | Cancel => {}
             SetStage(i, _) => ensure!(
-                *i > STAGE && *i < count && self.displays.is_stage(*i),
-                "Choose an additional stage output"
+                *i >= STAGE && *i < count && self.displays.is_stage(*i),
+                "Choose a stage output"
             ),
             Toggle(i)
             | Remove(i)
@@ -499,15 +516,12 @@ impl Desk {
                 ensure!(errors.is_empty(), "{}", errors.join(" • "));
             }
             SetStage(i, target) => {
-                self.designer.ensure_saved(&target)?;
-                let mut next = self.displays.config.clone();
-                next.0[i].stage = Some(target);
-                self.displays.commit(next)?;
-                self.displays.stage_cache[i] = Cache::default();
+                self.assign_stage_outputs(&[i], target)?;
             }
             Add | AddStage => {
                 let mut next = self.displays.config.clone();
                 next.0.push(Profile {
+                    routing_id: Some(crate::show::id()),
                     stage: matches!(a, AddStage).then_some(Target::Follow),
                     ..Default::default()
                 });

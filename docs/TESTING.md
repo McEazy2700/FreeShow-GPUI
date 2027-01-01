@@ -4,7 +4,9 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 ## Controller compatibility
 
-Run `python3 scripts/api_coverage.py /path/to/FreeShow` against the version above to list action names missing from either the [local API guide](../src/api/README.md) or the corresponding dispatch and query sources. The current scan matches 90 of 168 upstream names. The script compares names only. It cannot determine whether a device, protocol, payload or workflow is compatible. For example, the desk can start a camera locally while the API cannot. Test your controllers separately before using them in a service.
+Run `python3 scripts/api_coverage.py /path/to/FreeShow` against the version above to list action names missing from either the [local API guide](../src/api/README.md) or the corresponding dispatch and query sources. The current scan matches 102 of 168 upstream names. The script compares names only. It cannot determine whether a device, protocol, payload or workflow is compatible. For example, the desk can start a camera locally while the API cannot. Test your controllers separately before using them in a service.
+
+The [controller rehearsal](../scripts/live_api.py) starts the native app with a disposable project and a synthetic local scripture edition on an isolated X11 desktop. It enables the loopback API through the UI. A separate client checks live variables, played flags, timer edits, output lock, timeline seeks, arrangement changes, preview versus live scripture, zoom and clearing. It checks the green screen with pixel counts, compares reset frames byte for byte and reads projected words with Tesseract. It also verifies the original project file remains unchanged. These checks use REST on Linux. The Windows operator test calls the same dispatcher in process.
 
 ## Rehearsals
 
