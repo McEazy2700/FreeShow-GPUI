@@ -16,6 +16,16 @@ The [preview 21 workflow](https://github.com/McEazy2700/FreeShow-GPUI/actions/ru
 
 On Linux the same source passed 811 standard unit and integration tests and a separate 310-step operator exercise. A release build with Mesa software rendering passed 200 blocks of five navigation keys on a 5,000-reference show. Thread count held at 21. Resident memory measured 152.4 MiB at the start, peaked at 157.9 MiB and ended at 143.7 MiB. This 751-second exercise included OCR, input delays and concurrent compilation. It measures stability only.
 
+## Native remote checks
+
+The [Remote event tests](../src/api/remote_event.rs) use an actual WebSocket handshake on loopback, rejected credentials, a filtered initial project, zero-based navigation and publication of changed output. [Both native endpoints](../src/api/remote_tests.rs) exercise the project's command parser and a layout containing a disabled slide and a repeated first slide. The output state in that test is supplied by a fixture. It does not test the browser clients supplied with the original application.
+
+## Release checks after preview 21
+
+- For [preview 22](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53084761974) the downloaded executable was 40,801,792 bytes. It matched the published SHA-256 `c4feaf932f6b1867177bf5df5f7f6640a94f1d3bdd71a462d5661e4838865659`. Windows reported a frame at 278 ms and 69.8 MiB working set three seconds later. These are observations of one launch, with 50 ms polling. On Linux 838 standard tests passed. A separate debug run completed 310 desktop steps in 204.76 seconds. With the optimized build all 200 navigation blocks passed with 21 threads. Resident memory started at 144.9 MiB, peaked at 157.9 MiB and ended at 152.7 MiB. A debug controller rehearsal saw expired commands while other builds and tests were competing for CPU. The same checks passed on rerun. Overload behavior still needs testing.
+- [Preview 23](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53086927604) passed both Windows jobs. Linux desktop checks failed because the new Icecast button displaced Captions. This stopped release publication. The fix keeps Captions beside Microphone and exercises the visible label for live and timed tests. Locally the 867 standard tests passed. The operator exercise timed out at step 294 under load. A standalone run of the same test executable passed all 313 steps in 141.36 seconds.
+- [Windows encoder checks](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53088166127/job/164393307183) verified H.264 access units including two keyframes and 75 predicted frames. The independent decoder checked all 77 synthetic frames. Stereo AAC and timestamp interleaving also passed. This test does not exercise streaming to a provider, microphone hardware, network loss or long-term audio drift.
+
 ## Windows regression reference
 
 The [published reference rehearsal](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53079679160) checks the [preview 18 Windows binary](https://github.com/McEazy2700/FreeShow-GPUI/releases/tag/v0.1.0-preview.18) against a pinned SHA-256 digest. Its four shows passed. The rehearsal waits separately for the imported document, the audience transition and the stage notes. Each candidate also runs the same exercise on its own freshly compiled binary. Inspect the two jobs separately.
@@ -126,7 +136,7 @@ On the Linux debug build with software graphics, the initial 100-key run verifie
 
 ## Remaining compatibility work
 
-The native client currently speaks a separate remote protocol. Check upstream API compatibility, provider and cloud sync, import and export formats, live capture, NDI, streaming integrations, translation coverage, accessibility, dynamic content, effects and per-item animation separately before relying on this port in a production event. The benchmarks in this repository do not establish end-to-end performance against the original application.
+The native controller supports session invitations and a subset of the upstream Remote protocol. Verify with the intended host version and network. Check upstream API compatibility, provider and cloud sync, import and export formats, live capture, NDI, streaming integrations, translation coverage, accessibility, dynamic content, effects and per-item animation separately before relying on this port in a production event. The benchmarks in this repository do not establish end-to-end performance against the original application.
 
 
 ## Release compiler comparison

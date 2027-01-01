@@ -16,6 +16,9 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
+      # On x64 hosts without NASM, use the object files shipped inside
+      # the Cargo.lock-verified aws-lc-sys package for native WebRTC.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
     steps:
       - uses: actions/checkout@v6
         with:
