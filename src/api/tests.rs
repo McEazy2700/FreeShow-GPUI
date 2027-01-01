@@ -762,6 +762,9 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
         "set_template",
         "change_output_style",
         "id_select_output_style",
+        "name_run_action",
+        "run_action",
+        "toggle_action",
         "id_select_stage_layout",
         "change_stage_output_layout",
         "change_variable",
@@ -800,8 +803,14 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     response(socket, 204);
 }
 
+#[path = "../audio/streams/transport.rs"]
+mod stream_transport;
+
 #[path = "../live/transport.rs"]
 mod source_transport;
+
+#[path = "../controls/transport.rs"]
+mod midi_transport;
 
 #[path = "../recording/transport.rs"]
 mod recording_transport;

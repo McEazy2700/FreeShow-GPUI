@@ -178,9 +178,14 @@ impl Desk {
         if audio {
             controls = controls
                 .child(button(cx, "audio", "Playlists", Page("Playlists")))
+                .child(button(cx, "audio", "Streams", Page("Streams")))
                 .child(button(cx, "stop", "Stop", Clear("Audio")));
             if let Some(a) = &self.player.0 {
-                controls = controls.child(self.transport(false, a.status(), cx));
+                controls = controls.child(if a.streaming() {
+                    self.stream_transport(cx)
+                } else {
+                    self.transport(false, a.status(), cx)
+                });
             }
         } else {
             controls = controls

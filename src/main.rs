@@ -929,6 +929,7 @@ impl Desk {
                         d.tick_audio(cx);
                         d.tick_obs(cx);
                         d.tick_broadcast(cx);
+                        repaint |= d.guard_midi(cx);
                         d.tick_recording(cx);
                         d.tick_microphone(cx);
                         let visual_motion = d.tick_visualizers(cx);
@@ -1164,6 +1165,8 @@ impl Desk {
         self.interaction
             .guard(self.page == "Interaction", self.locked);
         self.weather_guard();
+        self.guard_midi(cx);
+        self.stream_guard();
         self.guard_source();
         self.guard_boxes();
         self.guard_slide_videos();

@@ -71,6 +71,9 @@ fn parse_query(query: &str) -> Checked<V> {
     if matches!(
         action.as_ref(),
         "change_variable"
+            | "close"
+            | "send_rest_command"
+            | "emit_action"
             | "edit_timer"
             | "mark_active_as_played"
             | "toggle_log_song_usage"
@@ -106,8 +109,10 @@ fn parse_query(query: &str) -> Checked<V> {
             | "start_audio_effect"
             | "start_playlist"
             | "show_live_source"
+            | "start_audio_stream"
             | "start_camera"
             | "start_screen"
+            | "send_midi"
             | "start_output_recording"
             | "stop_output_recording"
             | "start_microphone"
@@ -131,6 +136,9 @@ fn parse_query(query: &str) -> Checked<V> {
             | "interaction_previous"
             | "change_output_style"
             | "id_select_output_style"
+            | "name_run_action"
+            | "run_action"
+            | "toggle_action"
             | "id_select_stage_layout"
             | "change_stage_output_layout"
     ) {

@@ -426,6 +426,7 @@ impl Desk {
             "get_output" => self.output(),
             "get_outputs" => self.api_outputs(),
             "get_output_styles" => crate::styles::api_styles()?,
+            "get_actions" => self.api_action_flags(library(action, data, self.project(), self.selection.show)?),
             "get_stage_layouts" => self.peer_layout_flags(self.api_stage_layouts()),
             "get_live_cue" => self.cue_feedback(false),
             "get_next_cue" => self.cue_feedback(true),
@@ -477,6 +478,7 @@ impl Desk {
                 }
             }
             "get_templates" => self.templates.api_templates()?,
+            "get_audio_streams" => self.stream_permissions(),
             "get_live_source_permissions" => self.source_permissions(),
             "get_obs_permissions" => self.api_obs_permissions(),
             "get_playback_items" => self.api_playback_items(),
@@ -487,7 +489,7 @@ impl Desk {
             "get_timers" => self.planner.api_timers(),
             "get_dynamic_value" => dynamic(text(data, "value")?, |key| self.variable(key))?,
             "get_shows" | "get_show" | "get_show_layout" | "get_slide" | "get_project"
-            | "get_projects" | "get_groups" | "get_plain_text" | "get_actions"
+            | "get_projects" | "get_groups" | "get_plain_text"
             | "get_categories" | "get_variables" | "get_variable" => {
                 library(action, data, self.project(), self.selection.show)?
             }

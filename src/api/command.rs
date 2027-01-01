@@ -16,6 +16,8 @@ pub(crate) enum Track {
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Control(A),
+    Close,
+    Http(emitters::Request),
     Live(live::Live),
     Scripture(V),
     Arrangement(arrangement::Edit),
@@ -23,6 +25,7 @@ pub(super) enum Command {
     Content(content::Edit),
     PlaybackStyle(crate::timeline::PlaybackStyle),
     OutputStyle(Option<String>, String),
+    Macro(crate::macros::ApiRequest),
     PeerLayout(crate::stage::PeerLayoutRequest),
     StageLayout(Option<String>, String),
     Timeline(crate::timeline::Transport),
@@ -39,7 +42,9 @@ pub(super) enum Command {
     Scene(String),
     ClearScene(Option<String>),
     Jump(String),
+    AudioStream(crate::audio::StreamRequest),
     LiveSource(crate::live::SourceRequest),
+    Midi(freeshow_controls::MidiRequest),
     Recording(crate::recording::ApiRequest),
     Obs(crate::obs::ApiRequest),
     StartPlayback(crate::audio::PlaybackStart),
@@ -210,6 +215,13 @@ fn audio(data: &V, track: Track) -> Result<Command> {
 }
 pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
     let action = text(data, "action")?;
+    if matches!(action, "send_rest_command" | "emit_action") {
+        ensure!(
+            data.get("path").is_none() && data.get("callbackUrl").is_none(),
+            "Unexpected field"
+        );
+        return Ok(Command::Http(emitters::Request::parse(data)?));
+    }
     // Only these commands accept an exact, previously allowed path. Parsing
     // never opens that path. The desk always resolves a local session grant.
     if matches!(
@@ -230,6 +242,7 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             && data.get("callbackUrl").is_none(),
         "Local transport only"
     );
+    if action=="close"{ensure!(data.as_object().is_some_and(|m|m.len()==1),"Unexpected options");return Ok(Command::Close);}
     let id = || text(data, "id");
     let value = || text(data, "value");
     let show_name = || by_name(p, value()?);
@@ -261,11 +274,15 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
         }
+        "start_audio_stream" => {
+            return Ok(Command::AudioStream(crate::audio::StreamRequest::parse(data)?));
+        }
         "start_camera" | "start_screen" | "show_live_source" => {
             return Ok(Command::LiveSource(crate::live::SourceRequest::parse(
                 data,
             )?));
         }
+        "send_midi" => return Ok(Command::Midi(freeshow_controls::MidiRequest::parse(data)?)),
         "start_output_recording"
         | "stop_output_recording"
         | "start_microphone"
@@ -306,6 +323,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
                 }
             };
             return Ok(Command::OutputStyle(target, style.to_owned()));
+        }
+        "run_action" | "name_run_action" | "toggle_action" => {
+            return Ok(Command::Macro(crate::macros::ApiRequest::parse(data)?));
         }
         "id_select_stage_layout" => {
             return Ok(Command::PeerLayout(crate::stage::PeerLayoutRequest::parse(
@@ -574,6 +594,8 @@ impl Desk {
                 self.api.owns_lock = desired;
             }
             _ if self.locked => anyhow::bail!("Output locked"),
+            Command::Close=>{ensure!(self.api_running()&&queued.is_some(),"Live request required");self.api.close.ask(Instant::now())?;cx.notify();},
+            Command::Http(request) => self.emit_reviewed(request, queued, cx)?,
             Command::Live(live) => self.api_live(live)?,
             Command::Scripture(data) => self.api_scripture(&data, w, cx)?,
             Command::Arrangement(edit) => self.api_arrangement(edit, w, cx)?,
@@ -583,6 +605,7 @@ impl Desk {
             Command::OutputStyle(output, style) => {
                 self.api_apply_style(output.as_deref(), &style, cx)?
             }
+            Command::Macro(request) => self.api_macro(request, queued, cx)?,
             Command::PeerLayout(request) => self.api_select_peer_layout(request, queued)?,
             Command::StageLayout(output, layout) => {
                 self.api_stage_layout(output.as_deref(), &layout)?
@@ -633,7 +656,17 @@ impl Desk {
                     .api_seek_timer(&mut self.screen, id.as_deref(), seconds, relative)?
             }
             Command::Video(c) => self.execute(Playback(true, c), w, cx)?,
+            Command::AudioStream(request) => self.api_stream(
+                request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+                cx,
+            )?,
             Command::LiveSource(request) => self.api_source(
+                request,
+                queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
+                cx,
+            )?,
+            Command::Midi(request) => self.api_send_midi(
                 request,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
                 cx,

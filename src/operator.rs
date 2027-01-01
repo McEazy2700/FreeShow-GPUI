@@ -171,6 +171,7 @@ fn operator_windows() {
                                         assert_eq!(d.show().cues.len(), 5);
                                         assert!(d.screen.current.is_none());
                                         d.controls_check(w, cx);
+                                        d.exercise_midi(w, cx);
                                         d.timeline_check(w, cx);
                                         d.camera_check(w, cx);
                                         d.playlists_check(w, cx);
@@ -186,6 +187,7 @@ fn operator_windows() {
                                         d.change_variable_check(w, cx);
                                         d.captions_check(w, cx);
                                         d.macros_check(w, cx);
+                                        d.exercise_macro_api(w, cx);
                                         d.handle(Take(0), w, cx);
                                         d.dynamic_check();
                                         d.variables_check(w, cx);

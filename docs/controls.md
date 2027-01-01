@@ -4,11 +4,13 @@ Choose **Settings → MIDI and OSC**. All devices and UDP ports start disconnect
 
 ## MIDI
 
+For reviewed imported messages, value-specific learning and the local `send_midi` API, see [MIDI output review](../src/controls/README.md).
+
 1. Click **Scan devices**. If more than one device appears, use **Cycle** to choose the input or output. Click **Connect**.
 2. Choose a command under **Input mappings**, press **Learn**, then send one event. A new mapping replaces the previous mapping for that event. For a slide-specific trigger, select that slide first and choose **Selected slide**.
-3. For outgoing commands, enter a message under **Send on slide**. Click **Test** to send it immediately or **Save** to assign it to the selected slide. **Notes off** releases notes sent through this output. Disconnecting also attempts to release held notes.
+3. Under **MIDI output**, enter a message. **Test now** sends immediately. **Save to slide** assigns the message to the selected slide. **Notes off** releases tracked notes, and disconnecting attempts release again.
 
-Use channels 1–16 and values 0–127. Examples include `control 1 7 100`, `program 2 4`, `noteon 1 36 100` and `noteoff 1 36 0`. A note-on with velocity zero is a note-off. Learned inputs match device name, message type, channel and number. Every controller value, including zero, triggers a learned control change. Use note-on for momentary pedals that should trigger on press only.
+Use channels 1–16 and values 0–127. Examples include `control 1 7 100`, `program 2 4`, `noteon 1 36 100` and `noteoff 1 36 0`. A note-on with velocity zero is a note-off. Learned inputs match device name, message type, channel and number. The default matches every controller value, including zero. Exact value learning can distinguish press and release. Use note-on for momentary pedals that should trigger on press only.
 
 **Presets** enables these note-on shortcuts. Learned mappings take priority, followed by matching slide MIDI actions embedded in the current show.
 

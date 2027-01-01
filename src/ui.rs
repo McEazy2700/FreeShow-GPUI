@@ -1021,6 +1021,7 @@ impl Desk {
             "Stage" => self.stage_panel(main, width, height, cx),
             "Draw" => self.draw_panel(main, width, height, cx),
             "Controls" => self.controls_panel(main, cx),
+            "Streams" => self.streams_panel(main, cx),
             "Playlists" => self.playlists_panel(main, cx),
             "API" => self.api_panel(main, cx),
             "Services" => self.services_panel(main, cx),
@@ -1771,6 +1772,7 @@ impl Render for Desk {
                 .when(menu == t, |b| b.bg(crate::theme::chrome(LIGHT))),
             );
         }
+        head = self.stream_badge(head, cx);
         head = self.recording_badge(head, cx);
         head = self.stage_chat_badge(head, cx);
         head = self.microphone_badge(head, cx);

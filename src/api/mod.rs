@@ -6,11 +6,15 @@ pub(crate) mod archive;
 mod arrangement;
 mod change_variable;
 mod chat;
+mod close;
 mod command;
 mod content;
+mod emitters;
 mod live;
 mod panel;
 mod projects;
+#[cfg(test)]
+mod macro_checks;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -22,6 +26,9 @@ use zeroize::Zeroizing;
 
 pub(super) struct Panel {
     chat: chat::Chat,
+    emitter: emitters::Editor,
+    close: close::Request,
+    http_open: bool,
     pub(crate) obs_session: std::sync::Arc<()>,
     pub(crate) playback: crate::audio::PlaybackAccess,
     thumbnails: thumbnails::State,
@@ -41,6 +48,9 @@ impl Panel {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
             chat: chat::Chat::new(w, cx),
+            emitter: emitters::Editor::new(w, cx),
+            close: Default::default(),
+            http_open: false,
             obs_session: Default::default(),
             playback: Default::default(),
             thumbnails: thumbnails::State::default(),
@@ -59,6 +69,9 @@ impl Panel {
     }
     fn stop(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.chat = chat::Chat::new(w, cx);
+        self.emitter = emitters::Editor::new(w, cx);
+        self.http_open = false;
+        self.close=Default::default();
         self.obs_session = Default::default();
         self.playback = Default::default();
         self.thumbnails.stop(w);
@@ -128,6 +141,7 @@ impl Desk {
         };
         if !server.listening() {
             self.api.stop(w, cx);
+            self.macro_guard();
             self.api.notice = "Listener closed. Check the local port and restart.".into();
             cx.notify();
             return false;
@@ -138,6 +152,10 @@ impl Desk {
         let clients = server.clients();
         if self.api.clients != clients {
             self.api.clients = clients;
+            cx.notify();
+        }
+        if self.api.close.expire(Instant::now(),self.locked||self.page=="Edit"){cx.notify();}
+        if self.guard_emitter() {
             cx.notify();
         }
         if self.guard_archive_access() {

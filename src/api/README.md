@@ -23,6 +23,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | Area | Requests |
 | --- | --- |
 | Project and shows | `get_projects`, `get_project`, `get_shows`, `get_show`, `get_show_layout`, `get_groups`, `get_slide`, `get_plain_text`, `get_categories`, `get_actions` |
+| [Reviewed project actions](../macros/README.md#run-actions-from-a-local-controller) | `get_actions`, `run_action`, `name_run_action`, `toggle_action` |
 | [Show content](content/README.md) | `get_templates`, `set_plain_text`, `set_show`, `set_template`, `create_show` |
 | [Show transposition](../transpose/README.md) | `transpose_show_up`, `transpose_show_down` |
 | [Project Home and active project edits](projects/README.md) | `get_projects` with `scope: "shelf"`, `id_select_project`, `index_select_project`, `name_select_project`, `create_project`, `rename_project`, `add_to_project`, `remove_project_item` |
@@ -32,6 +33,8 @@ Send one JSON object per request. Successful control commands are silent over We
 | Output styles and stage layouts | `get_outputs`, `get_output_styles`, `get_stage_layouts`, `change_output_style`, `id_select_output_style`, `change_stage_output_layout`, [`id_select_stage_layout`](../stage/README.md#switch-the-guests-layout-from-a-controller) |
 | [Live questions, effects and clocks](LIVE.md) | `id_start_effect`, `interaction_start`, `interaction_stop`, `interaction_next`, `interaction_previous`, `start_metronome`, `start_slide_timers` |
 | [Archive local copies](archive/README.md) | `delete_show`, `delete_project`, `restore_show`, `restore_project` with one-time local approval and preview |
+| End session | `close` requests local confirmation under **Quit request → FreeShow API**. Only **Save and quit** on the desk stops outputs. The prompt expires in 30 seconds and accepts one request per minute. |
+| [HTTP emitter](emitters/README.md) | `send_rest_command` and `emit_action` for one exact locally reviewed HTTP signal |
 | [Slide image](../slide_image/README.md) | `get_slide_thumbnail` for the locally reviewed still |
 | [Approved thumbnails](thumbnails/README.md) | `get_thumbnail_items`, `get_thumbnail`, `get_pdf_thumbnails` with separate operator approval |
 | [Song usage](../usage/README.md) | `toggle_log_song_usage` with separate session permission, `log_song_usage` status |
@@ -48,7 +51,9 @@ Send one JSON object per request. Successful control commands are silent over We
 | Timers | `edit_timer`, `get_timers`, `id_start_timer`, `name_start_timer`, `id_pause_timer`, `name_pause_timer`, `id_stop_timer`, `name_stop_timer`, `pause_timers`, `stop_timers`, `timer_seekto`, `timer_seek_add`, `set_next_slide_timer` |
 | Video | `toggle_playing_media`, `pause_video`, `resume_video`, `toggle_media_loop`, `toggle_media_mute`, `video_seekto`, `get_media_loop_state`, `get_playing_video_state` |
 | Audio | `pause_audio`, `resume_audio`, `stop_audio`, `audio_seekto`, `mute`, `change_volume`, `get_playing_audio_data`, `get_playing_audio_state` |
+| [Audio streams](../audio/streams/README.md) | `get_audio_streams`, `start_audio_stream` |
 | [Reviewed live video](../live/API.md) | `get_live_source_permissions`, `start_camera`, `start_screen`, `show_live_source` |
+| [Reviewed MIDI](../controls/README.md) | `send_midi` once to an operator-approved output with an exact message |
 | [Reviewed recording](../recording/README.md) | `start_output_recording`, `stop_output_recording`, `start_microphone`, `stop_microphone`, `toggle_audio_recording` |
 | [OBS Studio permissions](../obs/README.md#local-api) | `get_obs_permissions`, `obs_set_scene`, `obs_start_livestream`, `obs_stop_livestream`, `obs_start_recording`, `obs_stop_recording` |
 | [Approved playback](playback/README.md) | `get_playback_items`, `start_playlist`, `name_start_playlist`, `play_audio`, `start_audio_effect`, `play_media` |

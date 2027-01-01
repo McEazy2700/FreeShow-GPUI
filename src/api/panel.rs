@@ -32,7 +32,7 @@ fn button(cx: &Context<Desk>, action: Button, label: &'static str) -> Stateful<D
                         d.api.notice = e.to_string()
                     }
                 }
-                Button::Stop => d.api.stop(w, cx),
+                Button::Stop => { d.api.stop(w, cx); d.macro_guard(); },
                 Button::Generate => {
                     if d.api.server.is_none() {
                         d.api.password.update(cx, |f, cx| f.set_value(id(), w, cx));
@@ -65,6 +65,7 @@ impl Desk {
             return head;
         }
         let count = self.api.chat.unread();
+        let head=head.when(self.api.close.visible(Instant::now())&&!self.locked,|h|h.child(ui::button(cx,"","Quit request",Page("API")).h_full().bg(rgb(0x834127))));
         head.when(self.api.chat.sharing, |h| {
             h.child(
                 ui::button(cx, "", "Chat shared", Page("Chat"))
@@ -116,6 +117,8 @@ impl Desk {
                 );
             panel = panel.child(self.playback_panel(cx));
             panel = panel.child(self.thumbnail_panel(cx));
+            panel = panel.child(self.emitter_view(cx));
+            if self.api.close.visible(Instant::now())&&!self.locked{panel=panel.child(self.close_request(cx));}
             if let Some(port) = server.rest_port {
                 panel = panel.child(format!("REST • http://127.0.0.1:{port}/"));
             }
