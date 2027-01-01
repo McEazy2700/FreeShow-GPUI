@@ -10,8 +10,6 @@ jobs:
   exercise:
     runs-on: windows-latest
     timeout-minutes: 6
-    env:
-      RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -26,6 +24,8 @@ jobs:
             throw 'Unexpected reference executable'
           }
       - name: Exercise the reference executable on the rehearsal fixtures
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
           python -m pip install --only-binary=:all: Pillow==12.2.0
