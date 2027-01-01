@@ -17,6 +17,7 @@ pub struct Screen {
     pub(crate) canvas: OutputCanvas,
     pub(crate) change: Option<Change>,
     pub(crate) item_visibility: Option<crate::animation::Visibility>,
+    pub(crate) slide_animation: Option<crate::timeline::Live>,
     item_clock: Option<Instant>,
     previous_clock: Option<Instant>,
     was_hidden: [bool; 2],
@@ -41,6 +42,22 @@ pub struct Screen {
 }
 impl Screen {
     pub fn take(&mut self, s: &Show, index: usize) {
+        self.take_styled(s, index, Default::default());
+    }
+    pub(crate) fn take_live(
+        &mut self,
+        s: &Show,
+        index: usize,
+        timeline: &crate::timeline::Sequencer,
+    ) {
+        self.take_styled(s, index, timeline.defaults);
+    }
+    pub(crate) fn take_styled(
+        &mut self,
+        s: &Show,
+        index: usize,
+        defaults: crate::timeline::Defaults,
+    ) {
         self.stage_labels = Default::default();
         self.dynamic = None;
         let next = &s.cues[index];
@@ -67,7 +84,7 @@ impl Screen {
         let between = self.previous.is_some();
         self.change =
             (!same && (between || next.layers.iter().any(|l| l.timing.is_some()))).then(|| {
-                let [mut text, media] = s.transitions(next);
+                let [mut text, media] = crate::transition::for_take(s, next, defaults.transitions);
                 if !between {
                     text.kind = "none";
                 }
@@ -96,6 +113,12 @@ impl Screen {
                 .as_ref()
                 .map_or_else(|| next.clone(), |r| r.visible()),
         );
+        self.slide_animation = crate::timeline::Live::new(
+            &s.data["slides"][&next.id]["timeline"],
+            defaults.speed,
+            Instant::now(),
+        );
+        self.restore_slide_keys();
         self.next = s.cues.iter().skip(index + 1).find(|c| !c.disabled).cloned();
         self.position = Some((s.key.clone(), index));
         self.hide_text = false;
@@ -115,6 +138,7 @@ impl Screen {
             current
         });
         self.next = next;
+        self.restore_slide_keys();
         self.stage_labels = Default::default();
     }
     pub fn step_reveal(&mut self, direction: i32) -> bool {
@@ -125,6 +149,7 @@ impl Screen {
             return false;
         }
         self.current = Some(reveal.visible());
+        self.restore_slide_keys();
         self.stage_labels = Default::default();
         self.change = None;
         self.previous = None;
@@ -164,6 +189,9 @@ impl Screen {
     // The ordinary operator tick wakes delayed transitions. Idle waits should
     // not redraw a full projector at the display refresh rate.
     pub fn pulse(&mut self) -> bool {
+        self.slide_pulse(Instant::now()) | self.transition_pulse()
+    }
+    fn transition_pulse(&mut self) -> bool {
         if self
             .effect
             .as_ref()
@@ -541,12 +569,21 @@ fn frame_base(w: f32, canvas: OutputCanvas) -> Div {
         .h(px(canvas.height(w)))
         .bg(rgb(canvas.bg.unwrap_or(0)))
 }
-fn place(w: f32, canvas: OutputCanvas, pose: Pose, render: impl FnOnce(f32) -> Div) -> Div {
+fn place(w: f32, canvas: OutputCanvas, pose: Pose, render: impl Fn(f32) -> Div) -> Div {
     let offset = (1. - pose.scale) * 0.5;
-    render(w * pose.scale)
-        .left(px(w * (pose.left + offset)))
-        .top(px(canvas.height(w) * (pose.top + offset)))
-        .opacity(pose.opacity)
+    let layer = |x: f32, y: f32, opacity: f32| {
+        render(w * pose.scale)
+            .left(px(w * (pose.left + offset) + x))
+            .top(px(canvas.height(w) * (pose.top + offset) + y))
+            .opacity(opacity)
+    };
+    if pose.blur > 0. {
+        return crate::animation::samples(pose, w / 1920.)
+            .fold(plane(w, canvas), |plane, (x, y, alpha)| {
+                plane.child(layer(x, y, alpha))
+            });
+    }
+    layer(0., 0., pose.opacity)
 }
 fn plane(w: f32, canvas: OutputCanvas) -> Div {
     div()

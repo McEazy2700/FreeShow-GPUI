@@ -156,7 +156,7 @@ impl Plan {
         plan.marker_index.sort_unstable();
         if scope == Scope::Slide {
             plan.styles = super::style::Styles::build(actions(raw))?;
-            plan.end = plan.styles.end().max(1000);
+            plan.end = plan.styles.end().max(1);
             return Ok(plan);
         }
         plan.compile(p, s, scope, 0, actions(raw))?;

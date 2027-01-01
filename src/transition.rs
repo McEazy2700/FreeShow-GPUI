@@ -131,6 +131,24 @@ impl Transition {
     }
 }
 
+/// Session defaults apply only where this layout occurrence did not
+/// supply its own transition. Explicit cuts and phase settings are retained.
+pub(crate) fn for_take(
+    show: &crate::Show,
+    cue: &crate::Cue,
+    defaults: [Option<Transition>; 2],
+) -> [Transition; 2] {
+    let mut selected = show.transitions(cue);
+    let options = show.options(cue);
+    for (i, key) in ["transition", "mediaTransition"].into_iter().enumerate() {
+        if let Some(default) = defaults[i]
+            && options[key].as_object().is_none_or(|v| v.is_empty())
+        {
+            selected[i] = default;
+        }
+    }
+    selected
+}
 fn ease(id: &str, t: f32) -> f32 {
     if t <= 0. || t >= 1. {
         return t.clamp(0., 1.);

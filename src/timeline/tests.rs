@@ -208,6 +208,58 @@ impl crate::Desk {
         assert!(self.timeline_button(Button::Play, w, cx).is_err());
         self.handle(Lock, w, cx);
         self.handle(Undo(false), w, cx);
+        let defaults = self.timeline.defaults;
+        let speed = |value: f64| json!({"action":"change_slide_timeline_speed","value":value});
+        self.api_request(
+            &json!({"action":"change_transition","type":"scale","duration":1200}),
+            w,
+            cx,
+        )
+        .unwrap();
+        self.api_request(
+            &json!({"action":"change_transition","id":"media","type":"none"}),
+            w,
+            cx,
+        )
+        .unwrap();
+        self.handle(Take(1), w, cx);
+        self.handle(Take(0), w, cx);
+        let change = self.screen.change.unwrap();
+        assert_eq!((change.text.kind, change.media.kind), ("scale", "none"));
+        self.timeline_button(Button::Scope(Scope::Slide), w, cx)
+            .unwrap();
+        self.save_track(keyframes(), true).unwrap();
+        self.api_request(&speed(0.), w, cx).unwrap();
+        self.handle(Take(0), w, cx);
+        assert_eq!(
+            self.screen.current.as_ref().unwrap().layers[0].bounds[0],
+            100.
+        );
+        self.timeline_button(Button::Play, w, cx).unwrap();
+        self.timeline_button(Button::Rate(200), w, cx).unwrap();
+        let start = std::time::Instant::now();
+        self.timeline.origin = Some((start, 100));
+        assert_eq!(
+            self.timeline
+                .elapsed_at(start + std::time::Duration::from_millis(200)),
+            500
+        );
+        self.api_request(&speed(0.), w, cx).unwrap();
+        let paused = self.timeline.pos;
+        assert_eq!(
+            self.timeline
+                .elapsed_at(start + std::time::Duration::from_secs(10)),
+            paused
+        );
+        self.timeline_button(Button::Stop, w, cx).unwrap();
+        self.handle(Lock, w, cx);
+        assert!(self.api_request(&speed(2.), w, cx).is_err());
+        self.handle(Lock, w, cx);
+        self.handle(Undo(false), w, cx);
+        self.timeline_button(Button::Scope(Scope::Show), w, cx)
+            .unwrap();
+        self.timeline.defaults = defaults;
+        self.handle(Take(0), w, cx);
         self.handle(Page("Show"), w, cx);
     }
 }
@@ -253,4 +305,150 @@ fn seek_resolves_three_tracks_once_even_at_a_cut_or_after_a_short_replacement() 
     assert!(plan.seek(10).is_empty());
     assert_eq!(plan.seek(12), [7]);
     assert_eq!(plan.seek(4), [0, 1]);
+}
+
+fn keyframes() -> V {
+    json!({"actions":[
+        {"type":"style","time":0,"data":{"key":"left","value":"100px"}},
+        {"type":"style","time":1000,"data":{"indexes":[0],"key":"left","value":500}}
+    ]})
+}
+
+#[test]
+fn ordinary_take_runs_visual_keys_only_and_never_rewrites_the_source() {
+    use super::{Live, Rate};
+    use std::time::{Duration, Instant};
+    let mut p = project();
+    let mut raw = keyframes();
+    raw["actions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"action","time":0,"data":{"triggers":["clear_all"]}}));
+    Scope::Slide.write(&mut p, 0, 0, raw.clone()).unwrap();
+    assert!(Plan::build(&p, 0, 0, Scope::Slide).is_err());
+    let s = &p.shows[0];
+    let mut screen = crate::Screen::default();
+    let x = |v: &crate::Screen| v.current.as_ref().unwrap().layers[0].bounds[0];
+    let base = s.cues[0].layers[0].bounds;
+    screen.take(s, 0);
+    assert_eq!(x(&screen), 100.);
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    screen.slide_animation = Live::new(&raw, Rate(1.), now);
+    screen.change_slide_speed(Rate(2.), at(250));
+    assert!(screen.slide_pulse(at(375)));
+    assert!((x(&screen) - 300.).abs() < 0.01);
+    screen.change_slide_speed(Rate(0.), at(375));
+    assert!(!screen.slide_pulse(at(5000)) && !screen.slide_moving());
+    screen.resolve(s.cues[0].clone(), None);
+    assert!((x(&screen) - 300.).abs() < 0.01);
+    screen.change_slide_speed(Rate(-1.), at(5000));
+    assert!(screen.slide_pulse(at(5500)));
+    assert_eq!(x(&screen), 100.);
+    assert!(!screen.slide_moving());
+    screen.change_slide_speed(Rate(1.), at(5500));
+    screen.hold_slide(true);
+    assert!(!screen.slide_pulse(at(60000)));
+    assert_eq!(x(&screen), 100.);
+    screen.take(s, 1);
+    assert!(!screen.slide_moving());
+    assert_eq!(s.cues[0].layers[0].bounds, base);
+}
+
+#[test]
+fn playback_api_bounds_negative_loops_holds_and_defaults() {
+    use super::{PlaybackStyle, Rate};
+    use std::time::Duration;
+    let speed =
+        |v: V| PlaybackStyle::parse(&json!({"action":"change_slide_timeline_speed","value":v}));
+    for bad in [
+        json!(11),
+        json!(-10.1),
+        json!({}),
+        json!("2.0"),
+        json!(false),
+    ] {
+        assert!(speed(bad).is_err());
+    }
+    assert_eq!(speed(V::Null).unwrap(), PlaybackStyle::Speed(Rate(1.)));
+    assert_eq!(
+        Rate(-0.5).advance(100., Duration::from_millis(2500), 1000, true),
+        850.
+    );
+    assert_eq!(
+        Rate(2.).advance(100., Duration::from_millis(1400), 1000, true),
+        900.
+    );
+    assert_eq!(Rate(0.).advance(101., Duration::MAX, 1000, true), 101.);
+    for (key, value) in [
+        ("id", json!("stage")),
+        ("type", json!("external")),
+        ("duration", json!(-1)),
+        ("duration", json!(60001)),
+        ("duration", json!("1")),
+        ("delay", json!(null)),
+        ("easing", json!("script")),
+        ("fadeInOffset", json!(101)),
+        ("custom", json!({"direction":"north"})),
+    ] {
+        assert!(PlaybackStyle::parse(&json!({"action":"change_transition",(key):value})).is_err());
+    }
+    let t = PlaybackStyle::parse(&json!({"action":"change_transition","id":"media"})).unwrap();
+    let PlaybackStyle::Transition { media, value } = t else {
+        panic!()
+    };
+    assert!(media);
+    assert_eq!(
+        (value.kind, value.duration, value.easing),
+        ("fade", 500, "sine")
+    );
+}
+
+#[test]
+fn explicit_cut_defeats_session_override_without_mutating_current_take() {
+    use super::Defaults;
+    use crate::transition::Transition;
+    let mut p = project();
+    let s = Arc::make_mut(&mut p.shows[0]);
+    s.order()[2]["transition"] = json!({"type":"none"});
+    let mut screen = crate::Screen::default();
+    let text = Transition::read(&json!({"type":"slide","duration":4000}), false);
+    let media = Transition::read(&json!({"type":"crossfade","duration":2000}), true);
+    let settings = Defaults {
+        transitions: [Some(text), Some(media)],
+        ..Default::default()
+    };
+    screen.take_styled(s, 0, settings);
+    screen.take_styled(s, 1, settings);
+    let first = screen.change.unwrap();
+    assert_eq!((first.text, first.media), (text, media));
+    screen.take_styled(s, 2, settings);
+    assert_eq!(screen.change.unwrap().text.kind, "none");
+    assert_eq!(screen.change.unwrap().media, media);
+    assert_eq!(first.text, text);
+    assert_eq!(s.transitions(&s.cues[1])[0].kind, "fade");
+}
+
+#[test]
+fn static_slide_loops_idle_and_malformed_animation_stays_inert() {
+    let mut p = project();
+    let raw = json!({"loop":true,"actions":[
+        {"type":"style","time":200,"data":{"key":"width","value":400}},
+        {"type":"style","time":600,"duration":0.5,"data":{"key":"width","value":400}},
+    ]});
+    Scope::Slide.write(&mut p, 0, 0, raw).unwrap();
+    let plan = Plan::build(&p, 0, 0, Scope::Slide).unwrap();
+    assert_eq!(plan.end, 1100);
+    let mut screen = crate::Screen::default();
+    screen.take(&p.shows[0], 0);
+    assert_eq!(screen.current.as_ref().unwrap().layers[0].bounds[2], 400.);
+    assert!(!screen.slide_moving());
+    for row in [
+        json!({"type":"style","time":-1,"data":{"key":"width","value":33}}),
+        json!({"type":"style","time":1,"data":{"key":"left","value":"NaN"}}),
+        json!({"type":"style","time":1,"data":{"key":"top","indexes":[-1],"value":33}}),
+        json!({"type":"style","time":MAX,"duration":0.01,"data":{"key":"top","value":33}}),
+    ] {
+        assert!(Styles::visual(&[row]).is_err());
+    }
 }

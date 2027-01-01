@@ -2,7 +2,12 @@
 //! paths. No timer is scheduled until the operator starts play or recording.
 use super::*;
 use freeshow_media::Control as MediaControl;
+mod live;
 mod panel;
+#[path = "../api/transition.rs"]
+mod playback;
+pub(crate) use live::Live;
+pub(crate) use playback::{Defaults, PlaybackStyle, Rate};
 mod sequence;
 mod transport;
 pub(crate) use transport::Transport;
@@ -23,6 +28,7 @@ enum Button {
     Seek,
     Jump(u64),
     Zoom(bool),
+    Rate(i16),
     Add(&'static str),
     MoveTo(usize),
     Remove(usize),
@@ -33,6 +39,7 @@ enum Button {
 pub(super) struct Sequencer {
     timecode: timecode::Bridge,
     scope: Scope,
+    pub(crate) defaults: Defaults,
     time: Field,
     target: Field,
     amount: Field,
@@ -52,6 +59,7 @@ impl Sequencer {
         Self {
             timecode: timecode::Bridge::new(w, cx),
             scope: Scope::Show,
+            defaults: Default::default(),
             time: field("00:00:00;00", "Time", 1, w, cx),
             target: field("1", "Number", 1, w, cx),
             amount: field("5", "Value", 1, w, cx),
@@ -68,11 +76,24 @@ impl Sequencer {
         }
     }
     fn elapsed(&self) -> u64 {
+        self.elapsed_at(Instant::now())
+    }
+    fn elapsed_at(&self, now: Instant) -> u64 {
         if self.timecode.receiving() {
             return self.pos;
         }
         self.origin.map_or(self.pos, |(at, pos)| {
-            pos.saturating_add(at.elapsed().as_millis() as u64)
+            let elapsed = now.saturating_duration_since(at);
+            if self.scope == Scope::Slide
+                && let Some(plan) = &self.plan
+            {
+                return self
+                    .defaults
+                    .speed
+                    .advance(pos as f64, elapsed, plan.end, plan.looping)
+                    as u64;
+            }
+            pos.saturating_add(elapsed.as_millis() as u64)
                 .min(sequence::MAX)
         })
     }
@@ -221,6 +242,13 @@ impl Desk {
         Ok(row)
     }
     fn timeline_button(&mut self, b: Button, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if let Button::Rate(percent) = b {
+            return self.api_playback_style(
+                PlaybackStyle::Speed(Rate::checked(f64::from(percent) / 100.)?),
+                w,
+                cx,
+            );
+        }
         if let Button::Zoom(inward) = b {
             self.timeline.span = if inward {
                 self.timeline.span / 2
@@ -285,6 +313,12 @@ impl Desk {
                     )?;
                     if self.timeline.pos > plan.end {
                         self.timeline.pos = 0;
+                    }
+                    if self.timeline.scope == Scope::Slide
+                        && self.timeline.pos == 0
+                        && self.timeline.defaults.speed.0 < 0.
+                    {
+                        self.timeline.pos = plan.end;
                     }
                     let active = plan.seek(self.timeline.pos);
                     if self.timeline.scope == Scope::Slide {
@@ -397,8 +431,10 @@ impl Desk {
                                 d.status = e.to_string();
                                 d.sync(cx);
                             }
-                            let running =
-                                d.timeline.origin.is_some() || d.timeline.timecode.receiving();
+                            let running = (d.timeline.origin.is_some()
+                                && (d.timeline.scope != Scope::Slide
+                                    || d.timeline.defaults.speed.0 != 0.))
+                                || d.timeline.timecode.receiving();
                             d.timeline.task = running;
                             running
                         })
@@ -452,8 +488,11 @@ impl Desk {
         for i in range {
             self.fire(&plan.events[i], now, w, cx)?;
         }
-        if let Some(c) = &mut self.screen.current {
-            plan.styles.apply(c, now);
+        if self.timeline.scope == Scope::Slide {
+            self.screen.manual_slide_time(now);
+            if let Some(c) = &mut self.screen.current {
+                plan.styles.apply(c, now);
+            }
         }
         // Media without an imported duration runs until its native player ends.
         // A clip duration stored by FreeShow is in seconds, rounded to ms at compile time.
@@ -479,8 +518,14 @@ impl Desk {
                 repaint = true;
             }
         }
+        let reached_end = if self.timeline.scope == Scope::Slide {
+            let speed = self.timeline.defaults.speed.0;
+            !plan.looping && ((speed > 0. && now >= plan.end) || (speed < 0. && now == 0))
+        } else {
+            now >= plan.end
+        };
         if !self.timeline.timecode.receiving()
-            && now >= plan.end
+            && reached_end
             && !self.timeline.handles.contains(&true)
         {
             if plan.looping {

@@ -14,19 +14,47 @@ struct Frame {
     curve: [f64; 4],
 }
 #[derive(Debug, Default)]
-pub struct Styles(BTreeMap<(usize, usize), Vec<Frame>>);
+pub struct Styles(BTreeMap<(usize, usize), Vec<Frame>>, u64);
 impl Styles {
     pub fn build(raw: &[V]) -> Result<Self> {
+        Self::parse(raw, true)
+    }
+    pub fn visual(raw: &[V]) -> Result<Self> {
+        Self::parse(raw, false)
+    }
+    fn parse(raw: &[V], strict: bool) -> Result<Self> {
+        ensure!(raw.len() <= 10000, "Too many keyframes");
         let mut style = Self::default();
         let mut count = 0;
         for a in raw {
             let d = &a["data"];
-            ensure!(a["type"] == "style" && at(a) <= MAX, "Invalid keyframe");
-            let key = PROPERTIES
-                .iter()
-                .position(|&p| p == string(&d["key"]))
-                .context("Unsupported keyframe property")?;
-            let value = d["value"].as_f64().context("Expected a numeric keyframe")?;
+            if a["type"] != "style" {
+                ensure!(!strict, "Invalid keyframe");
+                continue;
+            }
+            let Some(key) = PROPERTIES.iter().position(|&p| p == string(&d["key"])) else {
+                ensure!(!strict, "Unsupported keyframe property");
+                continue;
+            };
+            ensure!(
+                a["time"]
+                    .as_f64()
+                    .is_some_and(|n| (0.0..=MAX as f64).contains(&n)),
+                "Invalid keyframe time"
+            );
+            let duration = a["duration"].as_f64().unwrap_or(0.);
+            ensure!(
+                (0.0..=(MAX - at(a)) as f64 / 1000.).contains(&duration),
+                "Invalid keyframe duration"
+            );
+            let value = d["value"]
+                .as_f64()
+                .or_else(|| {
+                    let token = d["value"].as_str()?.trim();
+                    token.strip_suffix("px").unwrap_or(token).parse().ok()
+                })
+                .filter(|n| n.is_finite() && n.abs() <= 1_000_000.)
+                .context("Expected a numeric keyframe")?;
             let e = &a["easing"];
             let get = |name: &str, default: f64| e[name].as_f64().unwrap_or(default).clamp(0., 1.);
             let curve = [
@@ -35,12 +63,19 @@ impl Styles {
                 get("x2", 0.42),
                 get("y2", 0.),
             ];
-            for item in d["indexes"].as_array().context("Keyframe has no target")? {
+            let default = [V::from(0)];
+            let indexes = if d["indexes"].is_null() {
+                default.as_slice()
+            } else {
+                d["indexes"]
+                    .as_array()
+                    .context("Invalid keyframe targets")?
+                    .as_slice()
+            };
+            for item in indexes {
+                style.1 = style.1.max(at(a) + (duration * 1000.).round() as u64);
                 count += 1;
-                ensure!(
-                    count <= 10000 && style.0.len() <= 256,
-                    "Too many animation tracks"
-                );
+                ensure!(count <= 10000, "Too many animation tracks");
                 style
                     .0
                     .entry((item.as_u64().context("Invalid item index")? as usize, key))
@@ -50,6 +85,7 @@ impl Styles {
                         value,
                         curve,
                     });
+                ensure!(style.0.len() <= 256, "Too many animation tracks");
             }
         }
         for frames in style.0.values_mut() {
@@ -58,20 +94,18 @@ impl Styles {
         ensure!(!style.0.is_empty(), "Add keyframes before playing");
         Ok(style)
     }
-    pub fn end(&self) -> u64 {
+    pub fn moving(&self) -> bool {
         self.0
             .values()
-            .filter_map(|v| v.last().map(|f| f.time))
-            .max()
-            .unwrap_or(0)
+            .any(|frames| frames.windows(2).any(|pair| pair[0].value != pair[1].value))
     }
-    pub fn apply(&self, slide: &mut Arc<Cue>, time: u64) {
-        if self.0.is_empty() {
-            return;
-        }
-        let layers = Arc::make_mut(&mut Arc::make_mut(slide).layers);
+    pub fn end(&self) -> u64 {
+        self.1
+    }
+    pub fn apply(&self, slide: &mut Arc<Cue>, time: u64) -> bool {
+        let mut changed = false;
         for (&(item, key), frames) in &self.0 {
-            let Some(layer) = layers.iter_mut().find(|l| l.item == item) else {
+            let Ok(index) = slide.layers.binary_search_by_key(&item, |layer| layer.item) else {
                 continue;
             };
             let n = frames.partition_point(|f| f.time <= time);
@@ -85,23 +119,36 @@ impl Styles {
                 let k = ease(t, a.curve[2], a.curve[3], b.curve[0], b.curve[1]);
                 a.value * (1. - k) + b.value * k
             } as f32;
-            let dest = if key == 4 {
-                &mut layer.size
+            let current = &slide.layers[index];
+            let old = if key == 4 {
+                current.size
             } else {
-                &mut layer.bounds[key]
+                current.bounds[key]
             };
             let new = match key {
                 0 | 1 => value.clamp(-4000., 4000.),
                 2 | 3 => value.clamp(1., 4000.),
                 _ => value.clamp(1., 400.),
             };
-            if *dest != new {
-                *dest = new;
-                if key >= 2 {
-                    layer.rich = layer.rich.prefix(layer.text.len());
+            if old != new {
+                changed = true;
+                let layers = Arc::make_mut(&mut Arc::make_mut(slide).layers);
+                let layer = &mut layers[index];
+                if key == 4 {
+                    layer.rich =
+                        layer
+                            .rich
+                            .for_output(new / old.max(1.), None, None, None, false, None);
+                    layer.size = new;
+                } else {
+                    layer.bounds[key] = new;
+                    if key >= 2 {
+                        layer.rich = layer.rich.prefix(layer.text.len());
+                    }
                 }
             }
         }
+        changed
     }
 }
 

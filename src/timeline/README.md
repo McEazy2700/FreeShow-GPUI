@@ -14,3 +14,13 @@ Open **Functions → Timeline**. Choose a project, show or slide timeline. Edits
 Only supported commands are compiled. External programs, scripts, layered audio mixing, animation of arbitrary CSS properties and editing custom Bézier handles are outside this implementation. Unknown event data remains in the document. Test imported timelines in rehearsal before live playback.
 
 Run `cargo test timeline::` for model and rendering-state tests. The desktop operator scenario additionally exercises recording, pause and resume, timed playback, undo and lock behavior.
+
+## Slide animation during a show
+
+A normal take now starts the slide's visual style track. The operator preview and audience windows use the same sampled positions. **Lock** freezes the live pose and **Unlock** resumes from it. A fresh take starts the new slide's animation. A single keyframe applies a fixed value without an animation timer. The output retains its current pose when a track reaches the end.
+
+Under **Functions → Timeline → Slide** choose a playback speed. **−1×** runs in reverse, **Hold** freezes the current pose, and **1×** restores normal speed. Changing speed keeps the current position. Starting a slide in reverse begins at its end. A looping slide wraps in either direction. The speed is shared by normal takes and the Slide editor for this session. Show and Project event times, recording, external timecode, media playback, slide advance timers, and transition durations remain independent. Slide playback started explicitly with **Play** remains under the Timeline controls until it stops.
+
+Automatic playback reads only visual keyframes for left, top, width, height and font size. A missing item list targets the first item. Unsupported commands are ignored on an ordinary take. The track is skipped if a supported animation has invalid data, exceeds one day, or exceeds 10,000 keyframes or 256 item/property tracks. Imported data is preserved on disk.
+
+See [Slide animation and transition commands](API.md) for local API controls, values and rendering limits.

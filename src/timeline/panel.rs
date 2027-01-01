@@ -118,6 +118,22 @@ impl Desk {
             )
             .child(button(cx, "−", Button::Zoom(false)))
             .child(button(cx, "+", Button::Zoom(true)));
+        if scope == Scope::Slide {
+            transport = transport.child(label(format!("Speed  {}", t.defaults.speed.label())));
+            for (percent, name) in [
+                (-100, "−1×"),
+                (0, "Hold"),
+                (50, "½×"),
+                (100, "1×"),
+                (150, "1½×"),
+                (200, "2×"),
+            ] {
+                transport = transport.child(button(cx, name, Button::Rate(percent)).when(
+                    (t.defaults.speed.0 * 100. - f64::from(percent)).abs() < 0.001,
+                    |d| d.bg(crate::theme::chrome(ACCENT)),
+                ));
+            }
+        }
         if scope == Scope::Show {
             transport = transport
                 .child(
