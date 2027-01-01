@@ -490,9 +490,6 @@ impl Desk {
         }
         if self.timeline.scope == Scope::Slide {
             self.screen.manual_slide_time(now);
-            if let Some(c) = &mut self.screen.current {
-                plan.styles.apply(c, now);
-            }
         }
         // Media without an imported duration runs until its native player ends.
         // A clip duration stored by FreeShow is in seconds, rounded to ms at compile time.

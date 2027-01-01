@@ -102,7 +102,10 @@ impl Styles {
     pub fn end(&self) -> u64 {
         self.1
     }
-    pub fn apply(&self, slide: &mut Arc<Cue>, time: u64) -> bool {
+    pub fn scales_text(&self) -> bool {
+        self.0.keys().any(|&(_, key)| key == 4)
+    }
+    pub fn apply(&self, slide: &mut Arc<Cue>, time: u64, source: Option<&Cue>) -> bool {
         let mut changed = false;
         for (&(item, key), frames) in &self.0 {
             let Ok(index) = slide.layers.binary_search_by_key(&item, |layer| layer.item) else {
@@ -135,10 +138,20 @@ impl Styles {
                 let layers = Arc::make_mut(&mut Arc::make_mut(slide).layers);
                 let layer = &mut layers[index];
                 if key == 4 {
-                    layer.rich =
-                        layer
-                            .rich
-                            .for_output(new / old.max(1.), None, None, None, false, None);
+                    // Scaling the previous frame compounds rounding and the
+                    // minimum/maximum point size clamps on mixed-size runs.
+                    let base = source
+                        .and_then(|cue| cue.layers.get(index))
+                        .filter(|l| l.item == item && l.text == layer.text)
+                        .unwrap_or(layer);
+                    layer.rich = base.rich.for_output(
+                        new / base.size.max(1.),
+                        None,
+                        None,
+                        None,
+                        false,
+                        None,
+                    );
                     layer.size = new;
                 } else {
                     layer.bounds[key] = new;

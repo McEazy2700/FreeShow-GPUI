@@ -7,6 +7,7 @@ use std::{sync::Arc, time::Instant};
 #[derive(Clone)]
 pub(crate) struct Live {
     styles: Arc<Styles>,
+    source: Option<Arc<Cue>>,
     looping: bool,
     end: u64,
     rate: Rate,
@@ -27,6 +28,7 @@ impl Live {
         let end = if styles.moving() { styles.end() } else { 0 };
         Some(Self {
             styles: Arc::new(styles),
+            source: None,
             looping: raw["loop"] == true,
             end,
             rate,
@@ -63,7 +65,9 @@ impl Live {
     }
     fn apply(&self, current: &mut Option<Arc<Cue>>) -> bool {
         if let Some(cue) = current {
-            return self.styles.apply(cue, self.position as u64);
+            return self
+                .styles
+                .apply(cue, self.position as u64, self.source.as_deref());
         }
         false
     }
@@ -84,7 +88,12 @@ impl Screen {
         }
     }
     pub(crate) fn restore_slide_keys(&mut self) {
-        if let Some(track) = &self.slide_animation {
+        if let Some(track) = &mut self.slide_animation {
+            // A reveal or dynamic substitution supplies a fresh, unscaled
+            // version of the text. Keep it for the duration of font tracks.
+            if track.styles.scales_text() {
+                track.source = self.current.clone();
+            }
             track.apply(&mut self.current);
         }
     }
@@ -103,6 +112,7 @@ impl Screen {
         if let Some(track) = self.slide_animation.as_mut() {
             track.manual = true;
             track.position = time as f64;
+            track.apply(&mut self.current);
         }
     }
 }

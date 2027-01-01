@@ -133,7 +133,7 @@ fn bezier_keyframes_do_not_mutate_the_original_slide() {
         |ms, x| json!({"type":"style","time":ms,"data":{"key":"left","indexes":[0],"value":x}});
     let track = Styles::build(&[frame(1000, 500), frame(0, 100)]).unwrap();
     for (t, x) in [(0, 100.), (500, 300.), (1000, 500.), (1200, 500.)] {
-        track.apply(&mut current, t);
+        track.apply(&mut current, t, None);
         assert!((current.layers[0].bounds[0] - x).abs() < 0.01);
     }
     assert_eq!(p.shows[0].cues[0].layers[0].bounds, base);
@@ -451,4 +451,36 @@ fn static_slide_loops_idle_and_malformed_animation_stays_inert() {
     ] {
         assert!(Styles::visual(&[row]).is_err());
     }
+}
+
+#[test]
+fn mixed_font_keyframes_restore_ratios_after_the_minimum_size() {
+    let mut p = project();
+    let first = &mut Arc::make_mut(&mut p.shows[0]).cues[0];
+    let layer = crate::show::Layer::read(
+        0,
+        &json!({"lines":[{"text":[{"value":"Big","style":"font-size:90px;"},{"value":"small","style":"font-size:27px;"}]}]}),
+    );
+    let original = format!("{:?}", layer.rich);
+    let size = layer.size;
+    Arc::make_mut(&mut Arc::make_mut(first).layers)[0] = layer;
+    let frame =
+        |time, value| json!({"type":"style","time":time,"data":{"key":"font-size","value":value}});
+    Scope::Slide
+        .write(
+            &mut p,
+            0,
+            0,
+            json!({"actions":[frame(0,1.),frame(1000,size)]}),
+        )
+        .unwrap();
+    let mut screen = crate::Screen::default();
+    screen.take(&p.shows[0], 0);
+    assert_eq!(screen.current.as_ref().unwrap().layers[0].size, 1.);
+    for t in [1000, 0, 1000] {
+        screen.manual_slide_time(t);
+    }
+    let restored = &screen.current.as_ref().unwrap().layers[0];
+    assert_eq!(restored.size, size);
+    assert_eq!(format!("{:?}", restored.rich), original);
 }
