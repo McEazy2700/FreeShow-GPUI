@@ -79,11 +79,18 @@ def run(binary, folder):
         try:
             desk = wait_for(lambda: window("FreeShow GPUI - Frame ready"))
             original = wait_for(rows)
-            time.sleep(.9)
+            def thumbnail_loaded():
+                shot = grab(desk, "resize-loaded").crop((275, 94, 456, 191))
+                return sum(n for n, rgb in shot.getcolors(20000)
+                           if rgb[1] > 220 and max(rgb[0], rgb[2]) < 35) > 300
+            wait_for(thumbnail_loaded)
             click(desk, (354, 126))
             send("2")
-            time.sleep(.9)
-            initial = grab(desk, "resize-original")
+
+            def canvas_ready():
+                shot = grab(desk, "resize-original")
+                return shot if all(marks(shot)) else None
+            initial = wait_for(canvas_ready)
             green, locked = marks(initial)
             assert green and locked and abs(green[2] - green[0] - 157) < 3, (green, locked)
             left, top, right, bottom = green
@@ -116,10 +123,28 @@ def run(binary, folder):
                 measure("undo", (0, 0, 0, 0), 0)
 
             def guide(case, x_pos, color, visible=True):
-                band = grab(desk, "resize-" + case).crop((x_pos - 3, 138, x_pos + 4, 404))
-                pixels = sum(n for n, rgb in band.getcolors(5000)
-                             if all(abs(a - b) < 5 for a, b in zip(color, rgb)))
-                assert (pixels > 260 if visible else pixels == 0), (case, pixels)
+                # A busy software renderer can still show the intermediate
+                # pointer position. Wait for the final geometry and guide
+                # together, including the no-guide cases.
+                def presented():
+                    shot = grab(desk, "resize-" + case)
+                    panel, pin = marks(shot)
+                    # The amber line paints over the first column of the
+                    # locked blue rectangle until the mouse is released.
+                    visible_pin = (locked[0] + 1, *locked[1:]) if case == "sibling" else locked
+                    if pin != visible_pin or not panel:
+                        return False
+                    if case == "sibling":
+                        if abs(panel[2] - right - 120) > 1:
+                            return False
+                    elif abs(panel[0] - left - (76 if case == "bypass" else 80)) > 1:
+                        return False
+                    band = shot.crop((x_pos - 3, 138, x_pos + 4, 404))
+                    pixels = sum(n for n, rgb in band.getcolors(5000)
+                                 if all(abs(a - b) < 5 for a, b in zip(color, rgb)))
+                    return pixels > 260 if visible else pixels == 0
+
+                wait_for(presented)
 
             for handle in ("nw", "n", "ne", "e", "se", "s", "sw", "w"):
                 dx = -20 if "w" in handle else 20 if "e" in handle else 0

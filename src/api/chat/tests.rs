@@ -106,3 +106,32 @@ fn history_rate_limit_timeout_and_cancel_are_bounded() {
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
 }
+
+#[test]
+fn history_is_chronological_with_reply_timestamps_and_no_waiter_data() {
+    let mut log = Log::default();
+    let now = Instant::now();
+    log.receive(
+        &json!({"action":"send_chat_message","id":"q","text":"Confirm","options":["OK"]}),
+        None,
+        false,
+        now,
+    )
+    .unwrap();
+    log.send("Checking", sent).unwrap();
+    let items = log.history();
+    assert_eq!(items[0]["id"], "q");
+    assert_eq!(items[0]["read"], false);
+    assert_eq!(items[1]["text"], "Checking");
+    assert_eq!(items[1]["read"], true);
+    assert_eq!(items[1]["direction"], "outgoing");
+    assert_eq!(log.unread, 1);
+    log.respond(log.entries[1].key, 0, now, sent).unwrap();
+    let item = &log.history()[0];
+    assert_eq!(item["response"]["value"], "OK");
+    assert!(item["response"]["timestamp"].is_i64());
+    assert_eq!(item["read"], true);
+    assert!(item.get("waiter").is_none() && item.get("key").is_none());
+    log.clear();
+    assert_eq!(log.history(), json!([]));
+}

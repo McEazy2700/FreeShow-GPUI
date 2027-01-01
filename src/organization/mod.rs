@@ -4,8 +4,8 @@ mod categories;
 mod panel;
 mod rail;
 pub(crate) use rail::Nav;
-mod shelf;
 pub(crate) mod remote;
+mod shelf;
 #[cfg(test)]
 mod tests;
 use crate::{

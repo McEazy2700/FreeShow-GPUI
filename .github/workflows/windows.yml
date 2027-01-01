@@ -139,6 +139,16 @@ jobs:
           } finally {
             if (!$app.HasExited) { $app.Kill() }
           }
+      - name: Rehearse four shows with the packaged Windows executable
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          python -m pip install --only-binary=:all: Pillow==12.2.0
+          if ($LASTEXITCODE) { throw 'Pixel inspection dependency unavailable' }
+          python -u scripts/windows_rehearsal.py
+          if ($LASTEXITCODE) { throw 'Windows rehearsal failed' }
       - name: Save Windows operator inspection
         if: always()
         uses: actions/upload-artifact@v6
@@ -149,6 +159,13 @@ jobs:
             windows-audience.png
             windows-stage.png
             windows-recording.png
+          if-no-files-found: warn
+      - name: Save Windows rehearsal frames
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Windows-rehearsal
+          path: windows-rehearsal/*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v6
         with:

@@ -65,7 +65,14 @@ impl Desk {
             return head;
         }
         let count = self.api.chat.unread();
-        head.when(count > 0, |h| {
+        head.when(self.api.chat.sharing, |h| {
+            h.child(
+                ui::button(cx, "", "Chat shared", Page("Chat"))
+                    .h_full()
+                    .bg(rgb(0x752737)),
+            )
+        })
+        .when(count > 0, |h| {
             h.child(
                 ui::button(cx, "", format!("Chat • {count}"), Page("Chat"))
                     .h_full()

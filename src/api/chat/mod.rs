@@ -24,7 +24,7 @@ struct Entry {
     outgoing: bool,
     timestamp: i64,
     options: Vec<String>,
-    response: Option<String>,
+    response: Option<(String, i64)>,
     waiter: Option<Waiter>,
 }
 impl Entry {
@@ -177,7 +177,9 @@ impl Log {
             "This prompt is closed"
         );
         let value = entry.options.get(index).context("Missing choice")?;
-        let response = json!({"messageId":entry.id,"sender":entry.sender,"value":value,"timestamp":chrono::Utc::now().timestamp_millis()});
+        let at = chrono::Utc::now().timestamp_millis();
+        let response =
+            json!({"messageId":entry.id,"sender":entry.sender,"value":value,"timestamp":at});
         let mut sent = publish(Event::Response(response.clone()));
         if let Some(waiter) = &entry.waiter {
             sent.clients += 1;
@@ -189,9 +191,30 @@ impl Log {
             sent.accepted > 0,
             "No authenticated client accepted this reply"
         );
-        entry.response = Some(value.clone());
+        entry.response = Some((value.clone(), at));
         entry.waiter = None;
         Ok(sent)
+    }
+    fn history(&self) -> V {
+        let mut unread = self.unread;
+        let mut items = Vec::with_capacity(self.entries.len());
+        for e in &self.entries {
+            let read = e.outgoing || unread == 0;
+            if !read {
+                unread -= 1;
+            }
+            let mut item = json!({"id":e.id,"direction":if e.outgoing{"outgoing"}else{"incoming"},"sender":e.sender,"text":e.text,"timestamp":e.timestamp,"read":read});
+            if !e.options.is_empty() {
+                item["options"] = json!(e.options);
+            }
+            if let Some((v, at)) = &e.response {
+                item["response"] = json!({"value":v,"timestamp":at});
+                item["read"] = json!(true);
+            }
+            items.push(item);
+        }
+        items.reverse();
+        V::Array(items)
     }
     fn clear(&mut self) {
         self.entries.clear();

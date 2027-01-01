@@ -85,7 +85,8 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
         print("Connected",flush=True)
         if playback:
             playback["exercise"](desk,query,send_cmd,profile,path)
-        hit(449,52,"show")
+        hit(449,52)
+        time.sleep(.45)
         edit_service(query,send_cmd)
         send_cmd("interaction_start",id="survey")
         send_cmd("interaction_next",id="survey")
