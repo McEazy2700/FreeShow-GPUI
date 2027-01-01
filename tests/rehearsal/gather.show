@@ -1,0 +1,284 @@
+[
+  "rehearsal-gather",
+  {
+    "name": "Community Day",
+    "settings": {
+      "activeLayout": "main"
+    },
+    "slides": {
+      "gather1": {
+        "group": "Welcome",
+        "settings": {
+          "color": "#092f32"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:106px;width:1630px;height:90px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "COMMUNITY DAY    /    WELCOME",
+                    "style": "font-size:48px;color:#b9f384;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:117px;top:274px;width:1670px;height:389px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Come on in.",
+                    "style": "font-size:161px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:128px;top:770px;width:1660px;height:170px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Coffee and conversation in the courtyard.",
+                    "style": "font-size:70px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   House lights up"
+      },
+      "gather2": {
+        "group": "Backup",
+        "settings": {
+          "color": "#092f32"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:106px;width:1630px;height:90px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "COMMUNITY DAY    /    BACKUP",
+                    "style": "font-size:48px;color:#b9f384;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:117px;top:274px;width:1670px;height:389px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Rain plan",
+                    "style": "font-size:161px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:128px;top:770px;width:1660px;height:170px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Move to the hall.",
+                    "style": "font-size:70px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Skip in dry weather"
+      },
+      "gather3": {
+        "group": "Morning",
+        "settings": {
+          "color": "#092f32"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:106px;width:1630px;height:90px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "COMMUNITY DAY    /    MORNING",
+                    "style": "font-size:48px;color:#b9f384;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:117px;top:274px;width:1670px;height:389px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Workshops",
+                    "style": "font-size:161px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:128px;top:770px;width:1660px;height:170px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Meet the guides by the garden gate.",
+                    "style": "font-size:70px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Open side doors"
+      },
+      "gather4": {
+        "group": "Lunch",
+        "settings": {
+          "color": "#092f32"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:106px;width:1630px;height:90px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "COMMUNITY DAY    /    LUNCH",
+                    "style": "font-size:48px;color:#b9f384;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:117px;top:274px;width:1670px;height:389px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Long tables",
+                    "style": "font-size:161px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:128px;top:770px;width:1660px;height:170px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Find a seat and introduce yourself.",
+                    "style": "font-size:70px;color:#fbf9e8;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Bring out water"
+      }
+    },
+    "layouts": {
+      "main": {
+        "name": "Service",
+        "slides": [
+          {
+            "id": "gather1",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "gather2",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            },
+            "disabled": true
+          },
+          {
+            "id": "gather3",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "gather4",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

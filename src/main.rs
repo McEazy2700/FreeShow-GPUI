@@ -260,6 +260,9 @@ fn launch(args: Vec<PathBuf>, ready: impl FnOnce(Entity<Desk>, &mut Window, &mut
                                 return false;
                             }
                             d.broadcast.stop();
+                            if let Err(e) = d.writer.remember(d.project(), d.selection.show, d.selection.cue) {
+                                eprintln!("Could not remember operator position: {e}");
+                            }
                             true
                         })
                         .unwrap_or(true);
@@ -763,14 +766,20 @@ impl Desk {
         locale::init();
         let (project, writer, status) = session::Writer::open(&home());
         let status = profiles::initial_status(status);
-        let show = 1.min(project.shows.len() - 1);
+        let saved = writer.position(&project);
+        let (show, cue) = saved.unwrap_or_else(|| {
+            if writer.fresh { (1, 0) } else { (0, 0) }
+        });
         let init = &project.shows[show];
-        let editor = Editor::new(init, &init.cues[0], w, cx);
+        let editor = Editor::new(init, &init.cues[cue], w, cx);
         let focus = cx.focus_handle();
         w.focus(&focus);
         let mut screen = Screen::default();
-        screen.take(init, 0);
-        screen.advance = None;
+        // Only the factory example preloads the program. A restored cue is private.
+        if writer.fresh {
+            screen.take(init, 0);
+            screen.advance = None;
+        }
         let prefs = views::Preferences::read();
         let rows = views::Rows::new(init, prefs.mode, project.cols);
         let displays = displays::Manager::new(prefs.display, w, cx);
@@ -846,11 +855,7 @@ impl Desk {
             agenda: field(&project.agenda, "Event notes", 2, w, cx),
             order: sections::List::new(&project, w, cx),
             import_target: Default::default(),
-            selection: Selection {
-                project,
-                show,
-                cue: 0,
-            },
+            selection: Selection { project, show, cue },
             scripture: Default::default(),
             templates: Default::default(),
             player: Player::default(),
@@ -865,6 +870,10 @@ impl Desk {
             wait_for_video: false,
             remote: None,
         };
+        if saved.is_some() {
+            d.order.name = field(d.project().section(show).unwrap_or(""), "Section title", 1, w, cx);
+            d.reveal();
+        }
         d.refresh_values(true);
         cx.spawn(async move |this, cx| {
             let mut last_tick = Instant::now();

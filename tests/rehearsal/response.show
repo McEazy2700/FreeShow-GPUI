@@ -1,0 +1,235 @@
+[
+  "rehearsal-response",
+  {
+    "name": "A Shared Reading",
+    "settings": {
+      "activeLayout": "main"
+    },
+    "slides": {
+      "response1": {
+        "group": "All",
+        "settings": {
+          "color": "#241940"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:96px;width:1664px;height:100px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "A SHARED READING",
+                    "style": "font-size:43px;color:#e2b6ff;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:90px;top:310px;width:1740px;height:316px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "We gather here.",
+                    "style": "font-size:107px;color:#fff9ee;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:90px;top:644px;width:1740px;height:230px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Aquí nos reunimos.",
+                    "style": "font-size:82px;color:#e2b6ff;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Invite everyone"
+      },
+      "response2": {
+        "group": "Reader",
+        "settings": {
+          "color": "#241940"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:96px;width:1664px;height:100px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "A SHARED READING",
+                    "style": "font-size:43px;color:#e2b6ff;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:90px;top:310px;width:1740px;height:316px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "May every voice",
+                    "style": "font-size:107px;color:#fff9ee;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              },
+              {
+                "text": [
+                  {
+                    "value": "be heard.",
+                    "style": "font-size:107px;color:#fff9ee;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:90px;top:644px;width:1740px;height:230px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Que se escuche cada voz.",
+                    "style": "font-size:82px;color:#e2b6ff;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Reader at lectern"
+      },
+      "response3": {
+        "group": "Leader",
+        "settings": {
+          "color": "#241940"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:128px;top:96px;width:1664px;height:100px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "A SHARED READING",
+                    "style": "font-size:43px;color:#e2b6ff;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:90px;top:310px;width:1740px;height:316px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Together we listen.",
+                    "style": "font-size:107px;color:#fff9ee;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:90px;top:644px;width:1740px;height:230px",
+            "align": "align-items:center;text-align:center;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Juntos escuchamos.",
+                    "style": "font-size:82px;color:#e2b6ff;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Wait for response"
+      }
+    },
+    "layouts": {
+      "main": {
+        "name": "Service",
+        "slides": [
+          {
+            "id": "response1",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "response2",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "response3",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "response1",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

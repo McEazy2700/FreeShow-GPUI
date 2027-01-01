@@ -1,5 +1,6 @@
 //! Serialize off the presentation thread. Keep at most one pending snapshot.
 //! A single writer guarantees that a stale snapshot cannot win a save race.
+mod resume;
 use crate::show::{Project, save_json};
 use std::{
     path::PathBuf,
@@ -16,7 +17,8 @@ struct Queue {
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 pub struct Writer {
     path: PathBuf,
-    _guard: Option<std::fs::File>,
+    pub fresh: bool,
+    guard: Option<std::fs::File>,
     shared: Shared,
     worker: Option<JoinHandle<()>>,
 }
@@ -49,7 +51,9 @@ impl Writer {
                 None
             }
         };
-        let project = match primary.try_exists() {
+        let exists = primary.try_exists();
+        let fresh = matches!(exists, Ok(false)) && guard.is_some();
+        let project = match exists {
             Ok(false) => Project::example(),
             _ => match Project::read(&primary) {
                 Ok(project) => project,
@@ -71,7 +75,8 @@ impl Writer {
             },
         };
         let mut writer = Self::new(path);
-        writer._guard = guard;
+        writer.guard = guard;
+        writer.fresh = fresh;
         (project, writer, status)
     }
     pub fn path(&self) -> &std::path::Path {
@@ -114,7 +119,8 @@ impl Writer {
         });
         Self {
             path,
-            _guard: None,
+            guard: None,
+            fresh: false,
             shared,
             worker: Some(worker),
         }

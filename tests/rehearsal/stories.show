@@ -1,0 +1,244 @@
+[
+  "rehearsal-stories",
+  {
+    "name": "Field Notes",
+    "settings": {
+      "activeLayout": "main"
+    },
+    "slides": {
+      "stories1": {
+        "group": "Chapter one",
+        "settings": {
+          "color": "#f3ebd9"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:138px;top:101px;width:1630px;height:105px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "FIELD NOTES    /    CHAPTER ONE",
+                    "style": "font-size:48px;color:#934321;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:132px;top:325px;width:1630px;height:393px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "At sunrise we followed",
+                    "style": "font-size:100px;color:#1f2834;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              },
+              {
+                "text": [
+                  {
+                    "value": "the river past the mill.",
+                    "style": "font-size:100px;color:#1f2834;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:137px;top:820px;width:1646px;height:106px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "North bank   /   06.10",
+                    "style": "font-size:56px;color:#934321;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Pause here"
+      },
+      "stories2": {
+        "group": "Chapter two",
+        "settings": {
+          "color": "#f3ebd9"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:138px;top:101px;width:1630px;height:105px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "FIELD NOTES    /    CHAPTER TWO",
+                    "style": "font-size:48px;color:#934321;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:132px;top:325px;width:1630px;height:393px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "Beyond the last bridge,",
+                    "style": "font-size:100px;color:#1f2834;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              },
+              {
+                "text": [
+                  {
+                    "value": "the reeds began to sing.",
+                    "style": "font-size:100px;color:#1f2834;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:137px;top:820px;width:1646px;height:106px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "East crossing   /   07.40",
+                    "style": "font-size:56px;color:#934321;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Raise house lights"
+      },
+      "stories3": {
+        "group": "Chapter three",
+        "settings": {
+          "color": "#f3ebd9"
+        },
+        "items": [
+          {
+            "type": "text",
+            "style": "left:138px;top:101px;width:1630px;height:105px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "FIELD NOTES    /    CHAPTER THREE",
+                    "style": "font-size:48px;color:#934321;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:132px;top:325px;width:1630px;height:393px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "We left our boots to dry",
+                    "style": "font-size:100px;color:#1f2834;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              },
+              {
+                "text": [
+                  {
+                    "value": "in the afternoon sun.",
+                    "style": "font-size:100px;color:#1f2834;font-family:DejaVu Sans;font-weight:normal;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "style": "left:137px;top:820px;width:1646px;height:106px",
+            "align": "align-items:center;text-align:left;",
+            "lines": [
+              {
+                "text": [
+                  {
+                    "value": "South landing   /   14.20",
+                    "style": "font-size:56px;color:#934321;font-family:DejaVu Sans;font-weight:bold;"
+                  }
+                ],
+                "align": ""
+              }
+            ]
+          }
+        ],
+        "notes": "PRIVATE   Thank volunteers"
+      }
+    },
+    "layouts": {
+      "main": {
+        "name": "Service",
+        "slides": [
+          {
+            "id": "stories1",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "stories2",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          },
+          {
+            "id": "stories3",
+            "transition": {
+              "type": "none"
+            },
+            "mediaTransition": {
+              "type": "none"
+            }
+          }
+        ]
+      }
+    },
+    "media": {}
+  }
+]

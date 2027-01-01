@@ -282,6 +282,16 @@ jobs:
             fi
             exit 1
           fi
+      - name: Package the three verified rehearsal shows
+        run: |
+          git diff --exit-code -- tests/rehearsal
+          zip -j Rehearsal-shows.zip tests/rehearsal/{README.md,gather.show,response.show,stories.show} docs/rehearsal.jpg LICENSE
+          unzip -t Rehearsal-shows.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rehearsal-shows
+          path: Rehearsal-shows.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -302,6 +312,9 @@ jobs:
         with:
           name: Windows-operator
           path: screenshots
+      - uses: actions/download-artifact@v7
+        with:
+          name: rehearsal-shows
       - name: Publish preview
         env:
           GH_TOKEN: ${{ github.token }}
@@ -311,4 +324,4 @@ jobs:
           for view in operator audience stage recording; do
             test -s "screenshots/windows-$view.png"
           done
-          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE screenshots/windows-{operator,audience,stage,recording}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."
+          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE Rehearsal-shows.zip screenshots/windows-{operator,audience,stage,recording}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. Rehearsal-shows.zip includes three sample presentations and screenshots. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."

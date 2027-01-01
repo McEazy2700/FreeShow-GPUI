@@ -2,6 +2,14 @@
 
 The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.com/ChurchApps/FreeShow/tree/9107f605f925970dae4e52cb71cf4c1b4ffb4765). A green build certifies only the scenarios exercised on that commit. The Windows executable is unsigned. Keep a separate backup of the original service.
 
+## Rehearsals
+
+[Three example shows](../tests/rehearsal/README.md) · [Audience and stage comparison](rehearsal.jpg)
+
+On an isolated X11 desktop, `scripts/rehearsal.py` opens three separate services with disposable profiles. The ten cues include an announcement skipped during normal navigation, a light background, and a repeated bilingual response. The script checks the audience and the stage separately, verifies clearing to black and tests session recovery.
+
+The [1,000-key run on 12b0ae4](rehearsal-soak.json) completed all 200 navigation blocks with 5,000 layout references in 464.85 seconds. The Linux debug build used software rendering. The thread count held at 21. Resident memory measured 186.7 MiB at the start and 199.0 MiB at the end. This test includes OCR, input delays and concurrent workloads. Use it to check stability rather than frame rate.
+
 ## Automated coverage
 
 | Area | Evidence in this repository | Outstanding checks |
@@ -10,6 +18,7 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 | Planning Center | [Synthetic plan](services.png) through the GTK file chooser, matching two local shows, one unmatched media item, omitted private description and Undo. Tests cover paging, fixed origin and malformed metadata. | No live Planning Center credentials used. |
 | Positioned video | [Two crops of one moving source](positioned-video.png). Verified synchronized frames, lock, media visibility, retake and revocation. [Independent trims](video-trims.png) show a loop on the left and a held frame on the right. | Physical multi-output timing and hardware decoding. |
 | Stage following | [Host and guest](stage-follow.jpg) on a private loopback connection. Verified separate permission, cue changes, speaker notes and Stop with chat still active. Compared current and next styled text thumbnails pixel for pixel before and after advancing. | Actual LAN performance, embedded media and complex slide previews. |
+| Playlist exchange | [Browser](playlist-browser.png) with 12 playlists. Checks position, sorting, paging, idle playback and unchanged storage. Operator test includes local M3U8 import and export. | Other playlist producers and removable drives. |
 | Audio cue processing | [Native panel](audio-effects.png) with synthetic PCM. EQ, compression, peak limiting, Apply, persistence, Bypass and lock. | Live speaker routing and long recordings. |
 | Video recording | Windows Media Foundation encodes sample frames, checks video track, frame count, dimensions and refusal to overwrite. The [Windows capture test](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53064555347/job/164317322864) records a covered window and checks 100 decoded pixels across four colors, then tests loss of the source. The GPUI rehearsal rejects a stage window and stale recording settings. | Long services, audio and actual deployment GPUs. |
 | Library backups | ZIP round trip restores shows, projects, stage layouts, settings and quiz definitions. Checks for skipped secrets, private material and refusal to overwrite an existing file. | Restore in upstream FreeShow and verify large real libraries. |
