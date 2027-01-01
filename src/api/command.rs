@@ -46,7 +46,7 @@ pub(super) enum Command {
     Speech(crate::captions::SpeechRequest),
     AudioStream(crate::audio::StreamRequest),
     LiveSource(crate::live::SourceRequest),
-    Icecast,
+    Icecast(Option<bool>),
     Spotify(crate::spotify::Action),
     Midi(freeshow_controls::MidiRequest),
     Recording(crate::recording::ApiRequest),
@@ -303,10 +303,19 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         | "spotify_fade_out" => return Ok(Command::Spotify(crate::spotify::Action::parse(data)?)),
         "toggle_icecast" => {
             ensure!(
-                data.as_object().is_some_and(|o| o.len() == 1),
+                data.as_object()
+                    .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "action" | "value"))),
                 "Review Icecast on the desk"
             );
-            return Ok(Command::Icecast);
+            let requested = match data.get("value") {
+                None => None,
+                Some(V::Bool(value)) => Some(*value),
+                Some(V::String(value)) if matches!(value.as_str(), "true" | "false") => {
+                    Some(value == "true")
+                }
+                _ => anyhow::bail!("Invalid Icecast toggle"),
+            };
+            return Ok(Command::Icecast(requested));
         }
         "send_midi" => return Ok(Command::Midi(freeshow_controls::MidiRequest::parse(data)?)),
         "start_output_recording"
@@ -713,7 +722,8 @@ impl Desk {
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
                 cx,
             )?,
-            Command::Icecast => self.api_icecast(
+            Command::Icecast(requested) => self.api_icecast(
+                requested,
                 queued.ok_or_else(|| anyhow::anyhow!("Use a live local API connection"))?,
             )?,
             Command::Spotify(action) => self.api_spotify(

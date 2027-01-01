@@ -910,12 +910,19 @@ fn output_api_rejects_ambiguous_targets_and_legacy_payloads() {
 }
 
 #[test]
-fn icecast_toggle_cannot_take_parameters_or_change_the_mount() {
+fn icecast_toggle_supports_explicit_state_but_never_a_remote_mount() {
     let p = sample();
     assert!(matches!(
         parse(&json!({"action":"toggle_icecast"}), &p, 0),
-        Ok(Command::Icecast)
+        Ok(Command::Icecast(None))
     ));
+    for value in [json!(true), json!("true"), json!(false), json!("false")] {
+        let expected = value == true || value == "true";
+        assert_eq!(
+            parse(&json!({"action":"toggle_icecast","value":value}), &p, 0).unwrap(),
+            Command::Icecast(Some(expected))
+        );
+    }
     for field in ["url", "value", "mount", "password", "id"] {
         assert!(parse(&json!({"action":"toggle_icecast",field:"other"}), &p, 0).is_err());
     }

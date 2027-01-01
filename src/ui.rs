@@ -1031,7 +1031,7 @@ impl Desk {
             "OBS" => self.obs_panel(main, cx),
             "Camera" => self.camera_panel(main, width, height, cx),
             "Microphone" => self.microphone_panel(main, cx),
-            "Icecast"=>self.icecast_panel(main,cx),
+            "Icecast" => self.icecast_panel(main, cx),
             "Captions" => self.caption_panel(main, cx),
             "Actions" => self.macros_panel(main, cx),
             "Timeline" => self.timeline_panel(main, width, cx),
@@ -1472,7 +1472,7 @@ impl Desk {
                 let (head, content) = self.live_tray(cx);
                 controls = controls
                     .child(button(cx, "", "Microphone", Page("Microphone")))
-                    .child(button(cx,"","Icecast",Page("Icecast")))
+                    .child(button(cx, "", "Icecast", Page("Icecast")))
                     .child(button(cx, "text", "Captions", Page("Captions")))
                     .child(head);
                 body = body.child(content);
@@ -1782,7 +1782,7 @@ impl Render for Desk {
         head = self.recording_badge(head, cx);
         head = self.stage_chat_badge(head, cx);
         head = self.microphone_badge(head, cx);
-        head = self.icecast_badge(head,cx);
+        head = self.icecast_badge(head, cx);
         head = self.metronome_badge(head, cx);
         head = self.caption_badge(head, cx);
         head = self.camera_alert(head, cx);
