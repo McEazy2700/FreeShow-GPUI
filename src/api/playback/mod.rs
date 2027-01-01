@@ -15,7 +15,8 @@ use std::{path::PathBuf, sync::Arc};
 
 pub(crate) use files::Stamp;
 pub(crate) use request::Start;
-use request::{Kind, Selector, public_id};
+pub(in crate::audio) use request::public_id;
+use request::{Kind, Selector};
 
 const MAX_GRANTS: usize = 24;
 const MAX_IMAGES: usize = 6;

@@ -73,7 +73,7 @@ fn flag(data: &V, key: &str) -> Result<bool> {
         v.as_bool().context("Expected a playback flag")
     })
 }
-pub(super) fn public_id(id: &str) -> bool {
+pub(in crate::audio) fn public_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id.trim() == id

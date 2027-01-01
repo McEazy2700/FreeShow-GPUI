@@ -1,20 +1,34 @@
 //! Local audio feedback and transport. Only session-reviewed playlists
 //! can be started remotely. No song paths are included in responses.
-use super::{Control, Desk, Playlist};
+use super::{Control, Desk, Playlist, playback::public_id};
 use crate::api::Track;
 use anyhow::{Context as _, Result, ensure};
 use freeshow_media::Status;
 use serde_json::{Value as V, json};
 fn summary(id: &str, list: &Playlist) -> V {
-    json!({"id":id.chars().take(128).collect::<String>(),"name":list.name.chars().take(128).collect::<String>(),
-        "songCount":list.songs.len(),"mode":list.mode,"volume":list.volume,"loop":list.looping,
-        "autoNext":list.auto_next,"crossfade":list.crossfade})
+    // The legacy map and mode may include arbitrary profile strings. Never
+    // expose a path-shaped identifier or unrelated custom mode payload.
+    let mode = if list.mode == "shuffle" {
+        "shuffle"
+    } else {
+        "default"
+    };
+    json!({
+        "id": public_id(id).then_some(id),
+        "name": list.name.chars().take(128).collect::<String>(),
+        "songCount": list.songs.len(),
+        "mode": mode,
+        "volume": list.volume,
+        "loop": list.looping,
+        "autoNext": list.auto_next,
+        "crossfade": list.crossfade
+    })
 }
 impl Desk {
     pub(crate) fn api_playlists(&self) -> V {
         let mut result = json!({});
         for (id, p) in self.audio.lists.iter().take(256) {
-            if id.len() <= 128 && !id.contains(['/', '\\']) {
+            if public_id(id) {
                 result[id] = summary(id, p);
                 result[id]["canStart"] = json!(self.api.playback.list_allowed(id, p));
             }
@@ -22,6 +36,9 @@ impl Desk {
         result
     }
     pub(crate) fn api_playlist(&self, id: Option<&str>) -> V {
+        if id.is_some_and(|id| !public_id(id)) {
+            return V::Null;
+        }
         for (n, deck) in self.player.1.decks.iter().enumerate() {
             if let Some(d) = deck
                 && id.is_none_or(|k| k == d.id)
@@ -96,5 +113,10 @@ mod tests {
         assert_eq!(info["songCount"], 1);
         assert!(!info.to_string().contains("private"));
         assert!(!info.to_string().contains("confidential"));
+        p.mode = "private/token".into();
+        let info = summary("/private/list", &p);
+        assert!(info["id"].is_null());
+        assert_eq!(info["mode"], "default");
+        assert!(!info.to_string().contains("private"));
     }
 }
