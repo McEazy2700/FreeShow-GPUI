@@ -928,3 +928,6 @@ fn icecast_toggle_supports_explicit_state_but_never_a_remote_mount() {
         assert!(parse(&json!({"action":"toggle_icecast",field:"other"}), &p, 0).is_err());
     }
 }
+
+#[path = "remote_tests.rs"]
+mod remote_connection;
