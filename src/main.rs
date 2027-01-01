@@ -444,6 +444,7 @@ struct Editor {
     original_delays: [String; 2],
     chord_mode: bool,
     angle: Field,
+    _angle_enter: Subscription,
     canvas_focus: gpui::FocusHandle,
     drag: Option<position::Drag>,
     position: position::Group,
@@ -505,9 +506,12 @@ impl Editor {
         let listener = cx.subscribe(&body, |_, _, _: &gpui_component::input::InputEvent, cx| {
             cx.notify()
         });
+        let angle = field("", "Degrees", 1, w, cx);
+        let angle_enter = Self::listen_angle(&angle, w, cx);
         Self {
             chord_mode: false,
-            angle: field("", "Degrees", 1, w, cx),
+            angle,
+            _angle_enter: angle_enter,
             canvas_focus: cx.focus_handle(),
             drag: None,
             position: Default::default(),
