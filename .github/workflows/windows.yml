@@ -57,6 +57,15 @@ jobs:
             throw "Subtitle timing or decoder identity check failed"
           }
           Write-Host "::notice::WinRT subtitle transport passed paused seeks, pixel checks, replacement and end of stream"
+      - name: Check positioned video trim and loop boundaries on WinRT
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p freeshow-gpui --bin freeshow-gpui video_item::tests::native_trim_transport -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath trim.log
+          if ($LASTEXITCODE -or @(Select-String -Path trim.log -Pattern 'Trim .+ verified, repeat=').Count -ne 2) {
+            Get-Content trim.log | Select-Object -Last 22 | ForEach-Object { Write-Host "::error::$_" }
+            throw "Positioned video trim check failed"
+          }
+          Write-Host "::notice::WinRT trimmed clips passed pixel checks, looping, hold and restart"
       - name: Report executable size and slide compilation time
         shell: pwsh
         run: |

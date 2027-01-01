@@ -22,6 +22,8 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/charts.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/player.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/video_item/desktop.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/video_item/desktop.py "$1" target/debug/freeshow-gpui --trim
+cargo test --locked --bin freeshow-gpui video_item::tests::native_trim_transport -- --ignored --exact --nocapture --test-threads=1
 /usr/bin/python3 scripts/symbols.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
