@@ -8,6 +8,7 @@ use std::{
     thread::JoinHandle,
 };
 mod device;
+pub(crate) mod mp4;
 mod signal;
 mod spectrum;
 #[cfg(test)]

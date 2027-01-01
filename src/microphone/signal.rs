@@ -15,6 +15,7 @@ pub(super) const MUTE: u64 = 2;
 
 #[derive(Default)]
 pub(super) struct Control {
+    pub(super) mp4: super::mp4::Bridge,
     pub spectrum: super::spectrum::Tap,
     pub stop: AtomicBool,
     pub state: AtomicU64,
@@ -71,6 +72,7 @@ where
         let stamp = Instant::now();
         let token = control.spectrum.token();
         let gain = control.gain.load(Relaxed).min(200) as f32 / 100.;
+        let mut remaining = data.len() / channels;
         for input in data.chunks(SAMPLES / width * channels) {
             let state = control.state.load(Acquire);
             if state & PAUSE != 0 || control.stop.load(Acquire) {
@@ -114,6 +116,14 @@ where
                         .feed(token, state, width, &b.pcm[..b.len], stamp);
                 }
             }
+            control.mp4.feed(
+                stamp,
+                control.rate.load(Relaxed),
+                remaining,
+                width,
+                &b.pcm[..b.len],
+            );
+            remaining -= count;
             if let Some(q) = &monitor
                 && state & MUTE == 0
                 && control.monitor.load(Acquire)

@@ -12,6 +12,7 @@ use std::{
     },
     thread::JoinHandle,
 };
+pub mod audio;
 #[cfg(any(windows, test))]
 mod color;
 #[cfg(windows)]
@@ -33,6 +34,15 @@ pub struct Saved {
 impl Recording {
     #[cfg(windows)]
     pub fn start(hwnd: isize, path: PathBuf, fps: u32) -> Result<Self> {
+        Self::start_with_audio(hwnd, path, fps, None)
+    }
+    #[cfg(windows)]
+    pub fn start_with_audio(
+        hwnd: isize,
+        path: PathBuf,
+        fps: u32,
+        audio: Option<audio::Audio>,
+    ) -> Result<Self> {
         check(&path, fps)?;
         let binding = capture::Binding::new(hwnd)?;
         let target = binding.target();
@@ -41,7 +51,7 @@ impl Recording {
         let (stop, stats) = (stopped.clone(), status.clone());
         let worker = std::thread::Builder::new()
             .name("freeshow-record".into())
-            .spawn(move || run(target, path, fps, &stop, &stats))?;
+            .spawn(move || run(target, path, fps, &stop, &stats, audio))?;
         Ok(Self {
             binding: Some(binding),
             status,
@@ -129,6 +139,7 @@ fn run(
     fps: u32,
     stop: &AtomicBool,
     stats: &Mutex<Status>,
+    mut mic: Option<audio::Audio>,
 ) -> Result<Saved> {
     use anyhow::Context;
     use std::time::{Duration, Instant};
@@ -149,7 +160,14 @@ fn run(
         .prefix(".freeshow-")
         .tempdir_in(path.parent().context("Recording folder unavailable")?)?;
     let temp = folder.path().join("audience.mp4");
-    let mut encoder = encoder::Encoder::new(&temp, crop.width, height, fps)?;
+    let mut encoder = encoder::Encoder::with_audio(
+        &temp,
+        crop.width,
+        height,
+        fps,
+        mic.as_ref().map(audio::Audio::rate),
+    )?;
+    let mut audio_end = 0;
     let start = Instant::now();
     let mut clock = None;
     let mut next = 0;
@@ -188,7 +206,14 @@ fn run(
             }
             source.check()?;
             let (t, d) = timing(tick, fps);
+            if let (Some(audio), Some(origin)) = (&mut mic, clock) {
+                // Keep a short interleave delay for callback arrival jitter.
+                audio.write_until(origin, (t - 1_000_000).max(0), |pcm, start, duration| {
+                    encoder.audio(pcm, start, duration)
+                })?;
+            }
             encoder.write(&data[..crop.width as usize * height as usize * 4], t, d)?;
+            audio_end = t + d;
             state.skipped += tick.saturating_sub(next);
             next = tick + 1;
             state.sent += 1;
@@ -197,7 +222,16 @@ fn run(
         Ok(())
     })();
     drop(source);
+    let tail = if let (Some(audio), Some(origin)) = (&mut mic, clock) {
+        audio.write_until(origin, audio_end, |pcm, start, duration| {
+            encoder.audio(pcm, start, duration)
+        })
+    } else {
+        Ok(())
+    };
+    drop(mic);
     encoder.finish().context("Finalizing MP4")?;
+    let result = result.and(tail);
     if state.sent == 0 {
         result?;
         anyhow::bail!("Recording ended before the first frame")

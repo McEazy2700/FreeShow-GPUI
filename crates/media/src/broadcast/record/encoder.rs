@@ -1,4 +1,4 @@
-//! One H.264 track using the Windows Media Foundation sink writer. The caller
+//! H.264 and optional stereo AAC tracks using the Windows Media Foundation sink writer. The caller
 //! owns the worker's COM apartment, capture clock and private staging folder.
 use super::color::nv12;
 use anyhow::{Context, Result, ensure};
@@ -21,6 +21,7 @@ impl Drop for MediaFoundation {
 pub(super) struct Encoder {
     writer: IMFSinkWriter,
     stream: u32,
+    sound: Option<u32>,
     width: usize,
     pixels: usize,
     next_time: i64,
@@ -46,8 +47,48 @@ fn media_type(format: &GUID, width: u32, height: u32, fps: u32) -> Result<IMFMed
     }
 }
 
+fn audio_type(rate: u32, compressed: bool) -> Result<IMFMediaType> {
+    unsafe {
+        let media = MFCreateMediaType()?;
+        media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        media.SetGUID(
+            &MF_MT_SUBTYPE,
+            if compressed {
+                &MFAudioFormat_AAC
+            } else {
+                &MFAudioFormat_PCM
+            },
+        )?;
+        media.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+        media.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+        media.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        media.SetUINT32(
+            &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+            if compressed { 16_000 } else { rate * 4 },
+        )?;
+        if compressed {
+            media.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+            media.SetUINT32(&MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29)?;
+        } else {
+            media.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+            media.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
+        }
+        Ok(media)
+    }
+}
+
 impl Encoder {
+    #[cfg(test)]
     pub(super) fn new(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
+        Self::with_audio(path, width, height, fps, None)
+    }
+    pub(super) fn with_audio(
+        path: &Path,
+        width: u32,
+        height: u32,
+        fps: u32,
+        rate: Option<u32>,
+    ) -> Result<Self> {
         ensure!(
             (64..=4096).contains(&width)
                 && (64..=2160).contains(&height)
@@ -80,11 +121,24 @@ impl Encoder {
             let writer = MFCreateSinkWriterFromURL(PCWSTR::null(), &file, &attributes)
                 .context("Opening the Windows MP4 sink")?;
             let output = media_type(&MFVideoFormat_H264, width, height, fps)?;
-            let rate = (pixels * fps / 8).clamp(600_000, 30_000_000);
-            output.SetUINT32(&MF_MT_AVG_BITRATE, rate)?;
+            let bitrate = (pixels * fps / 8).clamp(600_000, 30_000_000);
+            output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             let stream = writer
                 .AddStream(&output)
                 .context("Adding the H.264 video track")?;
+            let sound = rate
+                .map(|rate| -> Result<_> {
+                    ensure!(
+                        matches!(rate, 44_100 | 48_000),
+                        "Unsupported AAC sample rate"
+                    );
+                    let output = audio_type(rate, true)?;
+                    let stream = writer
+                        .AddStream(&output)
+                        .context("Adding the stereo AAC track")?;
+                    Ok(stream)
+                })
+                .transpose()?;
             let input = media_type(&MFVideoFormat_NV12, width, height, fps)?;
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, width)?;
             input.SetUINT32(&MF_MT_SAMPLE_SIZE, pixels * 3 / 2)?;
@@ -93,10 +147,17 @@ impl Encoder {
             writer
                 .SetInputMediaType(stream, &input, None)
                 .context("Configuring the Windows H.264 encoder")?;
+            if let (Some(stream), Some(rate)) = (sound, rate) {
+                let input = audio_type(rate, false)?;
+                writer
+                    .SetInputMediaType(stream, &input, None)
+                    .context("Configuring the Windows AAC encoder")?;
+            }
             writer.BeginWriting().context("Beginning MP4 recording")?;
             Ok(Self {
                 writer,
                 stream,
+                sound,
                 width: width as usize,
                 pixels: pixels as usize,
                 next_time: 0,
@@ -150,6 +211,37 @@ impl Encoder {
         Ok(())
     }
 
+    pub(super) fn audio(&self, pcm: &[i16], time: i64, duration: i64) -> Result<()> {
+        let id = self.sound.context("No MP4 audio stream")?;
+        ensure!(
+            time >= 0 && duration > 0 && (2..=2048).contains(&pcm.len()) && pcm.len() % 2 == 0,
+            "Invalid PCM block"
+        );
+        let bytes = std::mem::size_of_val(pcm) as u32;
+        unsafe {
+            let buffer = MFCreateMemoryBuffer(bytes)?;
+            let mut dst = ptr::null_mut();
+            let mut capacity = 0;
+            buffer.Lock(&mut dst, Some(&mut capacity), None)?;
+            let valid = !dst.is_null() && capacity >= bytes;
+            if valid {
+                // Windows PCM is little-endian, interleaved signed 16-bit.
+                ptr::copy_nonoverlapping(pcm.as_ptr().cast::<u8>(), dst, bytes as usize);
+            }
+            buffer.Unlock()?;
+            ensure!(valid, "Invalid media audio buffer");
+            buffer.SetCurrentLength(bytes)?;
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(time)?;
+            sample.SetSampleDuration(duration)?;
+            self.writer
+                .WriteSample(id, &sample)
+                .context("Encoding MP4 audio")?;
+        }
+        Ok(())
+    }
+
     pub(super) fn finish(self) -> Result<()> {
         // No asynchronous callback was registered. Finalize drains pending
         // frames and writes the MP4 index before the caller publishes the file.
@@ -157,6 +249,9 @@ impl Encoder {
     }
 }
 
+#[cfg(test)]
+#[path = "verify.rs"]
+mod verify;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +345,9 @@ mod tests {
             movie,
             "Existing recording overwritten"
         );
+        for rate in [44_100, 48_000] {
+            super::verify::verify(&folder.path().join(format!("Audio {rate}.mp4")), rate)?;
+        }
         println!("FREESHOW_H264_RECORDING_TEST=PASS");
         Ok(())
     }

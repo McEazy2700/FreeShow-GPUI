@@ -190,7 +190,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - name: Encode and verify a local H.264 recording
+      - name: Encode H.264 and decode stereo AAC at two rates
         shell: pwsh
         run: |
           cargo test --locked --release -p freeshow-media --lib broadcast::record::encoder::tests::synthetic_h264_mp4 -- --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath recording.log
@@ -200,6 +200,9 @@ jobs:
             }
             exit 1
           }
+          $audio = @(Select-String -Path recording.log -Pattern 'FREESHOW_AAC_TEST=PASS')
+          if ($audio.Count -ne 2) { throw 'Both AAC decode checks are required' }
+          foreach ($result in $audio) { Write-Host "::notice::$($result.Line)" }
           Write-Host "::notice::Windows Media Foundation encoded H.264 MP4 and verified dimensions, sample count and video track"
       - name: Benchmark recording color conversion
         shell: pwsh

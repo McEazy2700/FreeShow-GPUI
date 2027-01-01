@@ -8,6 +8,7 @@ use freeshow_media::broadcast::{
 type Audience = WindowHandle<Output>;
 #[derive(Clone, PartialEq)]
 struct Review {
+    mic: Option<microphone::mp4::Permission>,
     window: Audience,
     index: usize,
     title: String,
@@ -19,6 +20,7 @@ pub(super) struct Panel {
     index: usize,
     fps: Option<u32>,
     selecting: Option<Arc<()>>,
+    mic: Option<microphone::mp4::Permission>,
     review: Option<Review>,
     session: Option<(Review, Recording)>,
     message: String,
@@ -30,6 +32,7 @@ impl Panel {
     }
     fn guard(&mut self, allowed: bool) {
         if !allowed {
+            self.mic = None;
             self.review = None;
             self.selecting = None;
         }
@@ -45,6 +48,7 @@ impl Panel {
 #[derive(Clone, Copy, Debug)]
 enum Action {
     Choose(usize),
+    Microphone,
     Rate(u32),
     Destination,
     Confirm,
@@ -92,7 +96,8 @@ fn start(request: &Review, cx: &mut Context<Desk>) -> Result<Recording> {
         let RawWindowHandle::Win32(native) = handle.as_raw() else {
             anyhow::bail!("Windows audience output required")
         };
-        Recording::start(native.hwnd.get(), request.path.clone(), request.fps)
+        let audio = request.mic.as_ref().map(|m| m.attach()).transpose()?;
+        Recording::start_with_audio(native.hwnd.get(), request.path.clone(), request.fps, audio)
     })?
 }
 #[cfg(not(windows))]
@@ -169,7 +174,20 @@ impl Desk {
             p.review = None;
         }
         match action {
-            Action::Cancel => return Ok(()),
+            Action::Cancel => {
+                p.mic = None;
+                return Ok(());
+            }
+            Action::Microphone => {
+                if p.mic.take().is_none() {
+                    p.mic = Some(self.microphone.mp4_input().ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Start an unmuted 44.1 or 48 kHz microphone session in Live first"
+                        )
+                    })?);
+                }
+                return Ok(());
+            }
             Action::Rate(fps) => {
                 p.fps = Some(fps);
                 return Ok(());
@@ -182,6 +200,7 @@ impl Desk {
         }
         let index = p.index;
         let fps = p.rate();
+        let mic = p.mic.clone();
         let window = self
             .record_target(index, cx)
             .ok_or_else(|| anyhow::anyhow!("Open the selected audience output first"))?;
@@ -198,6 +217,11 @@ impl Desk {
                     && request.fps == fps
                     && request.title == title,
                 "Output changed. Review again."
+            );
+            self.recording.mic = None;
+            ensure!(
+                request.mic == mic && (mic.is_none() || mic == self.microphone.mp4_input()),
+                "Microphone changed. Review again."
             );
             let encoder = start(&request, cx)?;
             self.recording.state = Status::default();
@@ -236,6 +260,7 @@ impl Desk {
                             match record::check(&path, fps) {
                                 Ok(()) => {
                                     d.recording.review = Some(Review {
+                                        mic,
                                         index,
                                         title,
                                         window,
@@ -265,6 +290,14 @@ impl Desk {
                 cx,
                 if session.stopping() {
                     "Saving MP4…"
+                } else if let Some((review, _)) = &self.recording.session
+                    && let Some(source) = &review.mic
+                {
+                    if source.active() {
+                        "REC + Mic • Stop"
+                    } else {
+                        "REC • Mic lost • Stop"
+                    }
                 } else {
                     "REC • Stop"
                 },
@@ -277,7 +310,7 @@ impl Desk {
         let p = &self.recording;
         let mut body=col().id("record-output").p_4().size_full().gap_3().overflow_y_scroll().text_sm()
             .child(row().gap_2().child(ui::button(cx,"back","Settings",Page("Settings"))).child(div().font_weight(FontWeight::BOLD).child("Record audience video")))
-            .child("Windows • H.264 MP4 • Video only. Stage notes, audio and operator controls are excluded.");
+            .child("Windows • H.264 MP4 • Excludes stage notes, operator controls and system playback audio.");
         if !p.message.is_empty() {
             body = body.child(div().text_color(rgb(0xffcf88)).child(p.message.clone()));
         }
@@ -289,6 +322,13 @@ impl Desk {
                     live.title, s.size[0], s.size[1], live.fps
                 ))
                 .child(live.path.display().to_string())
+                .child(match &live.mic {
+                    Some(source) if source.active() => source.label(),
+                    Some(_) => {
+                        "Microphone stopped. The audio track will continue with silence.".into()
+                    }
+                    None => "Video only".into(),
+                })
                 .child(format!(
                     "{} frames recorded • {} intervals missed",
                     s.sent, s.skipped
@@ -312,6 +352,7 @@ impl Desk {
         if let Some(r) = &p.review {
             return main.child(body.child(format!("Record {} at {} fps?",r.title,r.fps))
                 .child(r.path.display().to_string())
+                .child(r.mic.as_ref().map_or_else(||"Video only".to_string(),|m|format!("Record audio from this active input? {}. Mute and pause insert silence.",m.label())))
                 .child("The recording includes future slides, cameras and shared screens visible on this output. Make sure everyone involved has agreed. Recording continues when you leave this page.")
                 .child(row().gap_2().child(control(cx,"Cancel",Action::Cancel)).child(control(cx,"Start recording",Action::Confirm))));
         }
@@ -338,6 +379,9 @@ impl Desk {
         }));
         main.child(body.child("Choose one visible audience window. Resizing, minimizing or closing it ends recording. Stop NDI sharing on this window first.")
             .child(choices).child(rate)
+            .child(row().gap_2()
+                .child(control(cx,if p.mic.is_some(){"Remove microphone"}else{"Include microphone"},Action::Microphone))
+                .child(p.mic.as_ref().map_or_else(||"Video only • Start an input in Live → Microphone to include sound.".to_string(),|m|m.label())))
             .child("Select a new local file. Allow enough disk space for the entire recording. Maximum duration is 12 hours.")
             .child(row().child(control(cx,"Choose MP4 file…",Action::Destination))))
     }
@@ -350,9 +394,12 @@ impl Desk {
         assert!(self.outputs[1].is_some());
         assert!(self.record_target(1, cx).is_none(), "stage privacy");
         self.handle(Cmd::Page("Record"), w, cx);
+        assert!(self.record_action(Action::Microphone, cx).is_err());
+        assert!(self.recording.mic.is_none());
         self.record_action(Action::Choose(0), cx).unwrap();
         self.record_action(Action::Rate(25), cx).unwrap();
         let mut request = Review {
+            mic: None,
             window: audience,
             index: 0,
             title: self.displays.title(0),
@@ -400,6 +447,7 @@ impl Probe {
                 d.record_action(Action::Choose(0), cx).unwrap();
                 d.record_action(Action::Rate(15), cx).unwrap();
                 d.recording.review = Some(Review {
+                    mic: None,
                     window: d.record_target(0, cx).unwrap(),
                     index: 0,
                     title: d.displays.title(0),
