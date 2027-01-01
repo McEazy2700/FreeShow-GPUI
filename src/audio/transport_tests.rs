@@ -2,6 +2,7 @@ use super::*;
 use std::cell::Cell;
 
 struct Fake {
+    path: std::path::PathBuf,
     state: Cell<Status>,
     output: Option<Endpoint>,
     broken: Cell<bool>,
@@ -18,6 +19,7 @@ impl Stream for Fake {
     fn start(path: &Path, volume: u8, output: Option<Endpoint>) -> Result<Self> {
         ensure!(path != Path::new("missing.wav"), "Missing test file");
         Ok(Self {
+            path: path.to_owned(),
             state: Cell::new(Status {
                 volume,
                 duration_ms: 10_000,
@@ -226,4 +228,24 @@ fn route_stays_with_each_deck_and_crossfades_do_not_leak_to_an_old_device() {
     .unwrap();
     assert_eq!(active(&new).output, b);
     assert!(new.tail.is_none());
+}
+
+#[test]
+fn processed_cue_uses_a_deck_snapshot_and_bypass_selects_the_original() {
+    let mut p = list();
+    let leaf = "fx-abcdefghijklmnopqrstuvwx.wav";
+    p.gpui_cues[0].effects = Some(
+        serde_json::from_value(serde_json::json!({
+            "file":leaf,"settings":{"gain":-6},"bypass":false
+        }))
+        .unwrap(),
+    );
+    let first = play(p.clone());
+    p.gpui_cues[0].effects.as_mut().unwrap().bypass = true;
+    let second = play(p);
+    assert_eq!(
+        active(&first).path,
+        crate::home().join("audio-renders").join(leaf)
+    );
+    assert_eq!(active(&second).path, Path::new("first.wav"));
 }

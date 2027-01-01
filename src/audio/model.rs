@@ -21,6 +21,8 @@ pub struct Cue {
     pub fade_in_ms: u64,
     pub fade_out_ms: u64,
     pub level: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<super::effects::Applied>,
 }
 impl Default for Cue {
     fn default() -> Self {
@@ -31,11 +33,15 @@ impl Default for Cue {
             fade_in_ms: 0,
             fade_out_ms: 0,
             level: 100,
+            effects: None,
         }
     }
 }
 impl Cue {
     pub fn validate(&self) -> Result<()> {
+        if let Some(active) = &self.effects {
+            active.validate()?;
+        }
         ensure!(
             self.start_ms < MAX_TIME
                 && self

@@ -59,10 +59,14 @@ impl Desk {
         assert!(crate::operator::DATA.get().is_some());
         self.handle(Page("Playlists"), w, cx);
         let original = self.selection.project.audio.clone();
-        self.selection.project.audio = vec!["synthetic.wav".into()];
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("synthetic.wav");
+        self.write_effects_fixture(&source);
+        self.selection.project.audio = vec![source];
         self.playlist_action(Button::New, w, cx).unwrap();
         self.playlist_action(Button::Append(0), w, cx).unwrap();
         self.playlist_action(Button::Duplicate(0), w, cx).unwrap();
+        self.exercise_cue_effects(w, cx);
         self.playlist_action(Button::Select(1), w, cx).unwrap();
         self.audio
             .start

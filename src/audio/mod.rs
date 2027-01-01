@@ -5,6 +5,7 @@ use freeshow_media::Control;
 #[path = "../api/playlist.rs"]
 mod api_playlist;
 mod deck;
+mod effects;
 mod model;
 mod panel;
 #[cfg(test)]
@@ -33,6 +34,7 @@ fn read() -> Result<Lists> {
 #[derive(Clone, Copy, Debug)]
 enum Button {
     Import,
+    Fx(effects::Action),
     Switch(isize),
     New,
     Save,
@@ -70,6 +72,7 @@ pub(super) struct Library {
     key: String,
     target: usize,
     selected: Option<usize>,
+    effects: Option<effects::Panel>,
     confirm: bool,
     load_error: Option<String>,
     name: Field,
@@ -114,6 +117,7 @@ impl Library {
             lists,
             key,
             selected: None,
+            effects: None,
             target: 0,
             confirm: false,
             load_error,
@@ -165,6 +169,7 @@ impl Library {
             field.update(cx, |f, cx| f.set_value(v, w, cx));
         }
         self.selected = None;
+        self.effects = None;
     }
     fn select(&mut self, i: usize, w: &mut Window, cx: &mut Context<Desk>) -> Result<()> {
         let cue = self
@@ -183,12 +188,17 @@ impl Library {
             field.update(cx, |f, cx| f.set_value(v, w, cx));
         }
         self.selected = Some(i);
+        self.effects = None;
         Ok(())
     }
     fn settings(&self, cx: &App) -> Result<TrackCue> {
         let end = value(&self.end, cx);
         let cue = TrackCue {
             name: value(&self.title, cx).trim().into(),
+            effects: self
+                .selected
+                .and_then(|i| self.current().gpui_cues.get(i))
+                .and_then(|cue| cue.effects.clone()),
             start_ms: millis(&value(&self.start, cx))?,
             end_ms: if end.trim().is_empty() {
                 None
@@ -206,6 +216,17 @@ impl Library {
 
 impl Desk {
     pub(super) fn tick_audio(&mut self, cx: &mut Context<Self>) {
+        if self.page == "Playlists"
+            && self
+                .audio
+                .effects
+                .as_ref()
+                .is_some_and(effects::Panel::busy)
+            && self.audio.paint.elapsed() >= Duration::from_millis(250)
+        {
+            self.audio.paint = Instant::now();
+            cx.notify();
+        }
         if !self.player.1.running() {
             return;
         }
@@ -232,6 +253,7 @@ impl Desk {
             a.confirm = false;
         }
         match button {
+            Button::Fx(op) => return self.cue_effect_action(op, w, cx),
             Button::Import => {
                 self.handle(Open("Audio"), w, cx);
                 return Ok(());
@@ -349,6 +371,7 @@ impl Desk {
                     Ok(())
                 })?;
                 a.selected = None;
+                a.effects = None;
             }
             Button::Duplicate(i) | Button::Shift(i, _) | Button::Remove(i) => {
                 a.edit(|l| {
@@ -367,6 +390,7 @@ impl Desk {
                     Ok(())
                 })?;
                 a.selected = None;
+                a.effects = None;
             }
             Button::Target(n) => a.target = n,
             Button::Play(index) => {

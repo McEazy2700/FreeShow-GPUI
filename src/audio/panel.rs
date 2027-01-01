@@ -1,9 +1,9 @@
 use super::*;
 const ACTIVE: u32 = 0xb90972;
-fn line() -> Div {
+pub(super) fn line() -> Div {
     row().flex_wrap().gap_1().flex_none()
 }
-fn button(cx: &Context<Desk>, text: &'static str, cmd: Button) -> Stateful<Div> {
+pub(super) fn button(cx: &Context<Desk>, text: &'static str, cmd: Button) -> Stateful<Div> {
     row()
         .id(SharedString::from(format!("playlist-{cmd:?}")))
         .flex_none()
@@ -23,7 +23,7 @@ fn button(cx: &Context<Desk>, text: &'static str, cmd: Button) -> Stateful<Div> 
             cx.notify();
         }))
 }
-fn note(text: impl Into<SharedString>) -> Div {
+pub(super) fn note(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     div().text_color(crate::theme::chrome(0xc3c5d2)).child(text)
 }
@@ -202,6 +202,9 @@ impl Desk {
                             .gap_1()
                             .child(note(format!("Cue {}", i + 1)))
                             .child(div().min_w_0().flex_1().child(Input::new(&a.title)))
+                            .when(a.effects.is_none(), |r| {
+                                r.child(button(cx, "Effects", Button::Fx(effects::Action::Open)))
+                            })
                             .child(button(cx, "Save cue", Button::Update)),
                     )
                     .child(note(
@@ -219,7 +222,10 @@ impl Desk {
                             .child(entry(&a.fade_out, 61.))
                             .child(note("Level %"))
                             .child(entry(&a.level, 61.)),
-                    ),
+                    )
+                    .when_some(a.effects.as_ref(), |r, panel| {
+                        r.child(panel.controls(&current.gpui_cues[i], &current.songs[i], cx))
+                    }),
             );
         }
         let needle = value(&a.query, cx).trim().to_lowercase();
@@ -258,6 +264,9 @@ impl Desk {
                                         .gap_1()
                                         .child(button(cx, "Play", Button::Play(Some(i))))
                                         .child(fill(format!("{}  {}", i + 1, list.title(i))))
+                                        .when_some(cue.effects.as_ref(), |r, applied| {
+                                            r.child(note(if applied.bypass { "Dry" } else { "FX" }))
+                                        })
                                         .child(note(range))
                                         .child(button(cx, "Cue", Button::Select(i)))
                                         .child(button(cx, "↑", Button::Shift(i, -1)))

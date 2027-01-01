@@ -13,3 +13,23 @@ Playlists are local to this installation and are stored in `audioPlaylists.json`
 The player follows native media positions. Cue and fade accuracy depends on codec seek behavior and the operator event loop. It does not provide sample-accurate editing or individual hardware output routing.
 
 The `audio::` tests use simulated media positions and a deterministic clock. They do not play audio. Rehearse the transitions on the intended output system before a live event.
+
+## Processing a local track
+
+1. Open **Audio → Playlists**, choose **Cue**, save any new trim points, then open **Cue → Effects** on that occurrence.
+2. Set input gain and the six equalizer bands in dB. The 60 Hz and 12 kHz bands are shelves. The four bells at 170 Hz, 500 Hz, 1.5 kHz and 4.5 kHz have Q = 1. For low sample rates, leave bands at or above half the sample rate at 0 dB.
+3. Optionally enable the **Compressor**. Adjust its threshold, knee, ratio, attack and release. The **Peak limiter** catches sample peaks with an instant attack and adjustable release. Both dynamics stages link the two stereo channels. The ceiling applies to individual samples and does not guarantee a true-peak limit between samples.
+4. Choose **Render copy**. This runs locally in the background, without playing sound. Review duration, peak levels and maximum gain reduction. If samples clipped, lower gain or enable the limiter and render again. **Reset controls** restores the draft defaults.
+5. Choose **Apply to cue** to save this version. **Bypass effects** switches back to the original and **Use processed** restores the saved copy. These changes take effect on the next playlist start. They preserve the deck's output route, cue points, fades and level. Locking output blocks rendering, applying and bypassing.
+
+Each render reads the entire original file. Repeated occurrences can have different settings. A playing deck keeps its current version until restarted. This is offline processing for playlist cues. It does not process live inputs, slide soundtracks or the final mix. Selecting another cue, saving cue points or closing the effects editor discards an unapplied render.
+
+The native decoder accepts supported mono and stereo WAV, FLAC, MP3, AAC, M4A and Ogg Vorbis sources at 8–192 kHz. Local input files must be regular files up to 192 MiB. Each copy is a 16-bit PCM WAV at the original sample rate, limited to one hour or 256 MiB, whichever comes first.
+
+Back up the current profile's `audioPlaylists.json`, `audio-renders/` and original tracks together. The playlist stores effect settings and references, without embedding audio. The render folder has a 2 GiB and 4096-entry limit. Applied versions remain on disk because other cues or active decks may still use them. If space runs low, close the app and back up the folder before removing any unreferenced copies. The original tracks are never overwritten.
+
+The effects tests process generated sample data in temporary directories. They check transfer levels for each frequency band, sample clipping, stereo linking, cancellation and playlist persistence without starting a physical audio output.
+
+### Desktop regression
+
+The [effects screenshot](../../docs/audio-effects.png) shows the review step with a generated calibration signal and idle decks. In an isolated 1920×1280 Xvfb session with xfwm4, run `FREESHOW_TEST_DISPLAY=$DISPLAY /usr/bin/python3 scripts/audio_effects.py OUTPUT_DIR target/debug/freeshow-gpui`. The script uses a private profile, clicks the native controls and verifies both the stored settings and the resulting PCM peaks. See [the test script](../../scripts/audio_effects.py) for the fixture.

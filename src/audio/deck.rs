@@ -120,7 +120,18 @@ impl<T: Stream> Voice<T> {
         } else {
             cue.gain(list.level(), 0, cue.end_ms, cross)
         };
-        let stream = T::start(&list.songs[i], level, output)?;
+        let processed = cue
+            .effects
+            .as_ref()
+            .filter(|fx| !fx.bypass)
+            .map(|fx| fx.path(&crate::home()))
+            .transpose()?;
+        // The selected audio route, transitions and cue points remain identical.
+        let stream = T::start(
+            processed.as_deref().unwrap_or(&list.songs[i]),
+            level,
+            output,
+        )?;
         Ok(Self {
             stream,
             cross,
