@@ -36,6 +36,7 @@ pub(crate) enum Nav {
     MoveTo(String, String),
     Archive(bool),
     Template(bool),
+    BrowseShows,
     Duplicate,
     Update,
     History,
@@ -179,7 +180,7 @@ impl Rail {
     }
 }
 impl Desk {
-    pub(super) fn project_switch_guard(&self, cx: &App) -> Result<()> {
+    pub(crate) fn project_switch_guard(&self, cx: &App) -> Result<()> {
         ensure!(!self.locked, "Unlock the desk first");
         self.check_quick_edit(cx)?;
         self.check_scene_draft(cx)?;
@@ -290,6 +291,19 @@ impl Desk {
             }
             History => {
                 r.history = !r.history;
+                return Ok(());
+            }
+            BrowseShows => {
+                let key = selected()?;
+                let shelf = o.shelf.clone();
+                ensure!(
+                    shelf
+                        .items
+                        .get(&key)
+                        .is_some_and(|i| !i.archived && i.count.is_some()),
+                    "Choose a saved project"
+                );
+                self.browse_saved(move || shelf.open(&home().join("shelf"), &key), w, cx);
                 return Ok(());
             }
             Review(id) => {

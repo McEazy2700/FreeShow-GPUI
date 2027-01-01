@@ -18,6 +18,7 @@ pub(super) enum Command {
     Control(A),
     Scripture(V),
     Arrangement(arrangement::Edit),
+    Transpose(crate::transpose::Request),
     PlaybackStyle(crate::timeline::PlaybackStyle),
     OutputStyle(Option<String>, String),
     StageLayout(Option<String>, String),
@@ -227,6 +228,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         }
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
+        }
+        "transpose_show_up" | "transpose_show_down" => {
+            return Ok(Command::Transpose(crate::transpose::Request::parse(data)?));
         }
         "change_transition" | "change_slide_timeline_speed" => {
             return Ok(Command::PlaybackStyle(
@@ -509,6 +513,7 @@ impl Desk {
             _ if self.locked => anyhow::bail!("Output locked"),
             Command::Scripture(data) => self.api_scripture(&data, w, cx)?,
             Command::Arrangement(edit) => self.api_arrangement(edit, w, cx)?,
+            Command::Transpose(edit) => self.api_transpose(edit, w, cx)?,
             Command::PlaybackStyle(setting) => self.api_playback_style(setting, w, cx)?,
             Command::OutputStyle(output, style) => {
                 self.api_apply_style(output.as_deref(), &style, cx)?

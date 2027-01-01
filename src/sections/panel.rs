@@ -32,6 +32,15 @@ impl Desk {
                     .text_color(chrome(0x67dcff)),
             )
             .child(button(cx, "", "All", Cmd::ProjectRows(Action::All)).px_1())
+            .child(
+                button(
+                    cx,
+                    "duplicate",
+                    "",
+                    Cmd::Pool(crate::catalog::drawer::Action::Copy),
+                )
+                .px_1(),
+            )
             .child(button(cx, "up", "", Cmd::Sort(-1)).px_1())
             .child(button(cx, "down", "", Cmd::Sort(1)).px_1())
             .child(button(cx, "delete", "", Cmd::Remove).px_1())

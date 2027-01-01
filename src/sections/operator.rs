@@ -28,7 +28,7 @@ impl List {
             document: Arc::downgrade(s),
         }
     }
-    fn resolve(&self, p: &Project, t: &Token) -> Result<usize> {
+    pub(crate) fn resolve(&self, p: &Project, t: &Token) -> Result<usize> {
         ensure!(
             t.generation == self.generation
                 && p.shows
@@ -114,7 +114,8 @@ impl Desk {
             "escape" => Cmd::ProjectRows(Action::Done),
             "a" if m.control || m.platform => Cmd::ProjectRows(Action::All),
             "d" if m.control || m.platform => Cmd::ProjectRows(Action::Duplicate),
-            "c" | "x" | "v" if m.control || m.platform => {
+            "c" if m.control || m.platform => Cmd::Pool(crate::catalog::drawer::Action::Copy),
+            "x" | "v" if m.control || m.platform => {
                 w.prevent_default();
                 cx.stop_propagation();
                 self.status = "Finish selecting project items to use the slide clipboard".into();

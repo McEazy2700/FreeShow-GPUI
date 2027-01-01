@@ -342,78 +342,7 @@ pub fn transpose_text(text: &str, step: i8) -> String {
     encode(&text, Some(&sheet))
 }
 pub fn transpose_show(show: &mut Show, step: i8) -> Result<usize> {
-    use crate::position::writable;
-    ensure!(writable(&show.data), "This show is locked or read-only");
-    // Transposition affects all layouts, including inactive ones. Gather
-    // protected references before mutating any key or chord-bearing source.
-    let mut locked = HashSet::new();
-    for layout in show.data["layouts"]
-        .as_object()
-        .into_iter()
-        .flat_map(|m| m.values())
-    {
-        for entry in layout["slides"].as_array().into_iter().flatten() {
-            if (!writable(layout) || !writable(entry))
-                && let Some(id) = entry["id"].as_str()
-            {
-                locked.insert(id.to_owned());
-            }
-            if let Some(children) = entry["children"].as_object() {
-                locked.extend(
-                    children
-                        .iter()
-                        .filter(|(_, v)| !writable(v))
-                        .map(|(id, _)| id.clone()),
-                );
-            }
-        }
-    }
-    let slides = show.data["slides"].as_object_mut().context("No slides")?;
-    let protected: HashSet<_> = slides
-        .iter()
-        .filter(|(id, s)| !writable(s) || locked.contains(*id))
-        .flat_map(|(id, s)| {
-            std::iter::once(id.clone()).chain(
-                s["children"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str().or_else(|| v[0].as_str()).map(String::from)),
-            )
-        })
-        .collect();
-    let mut changes = vec![];
-    // Visit source slides once, regardless of repeated layout references.
-    for (key, slide) in slides.iter() {
-        for (i, item) in slide["items"].as_array().into_iter().flatten().enumerate() {
-            for (j, line) in item["lines"].as_array().into_iter().flatten().enumerate() {
-                for (k, c) in line["chords"].as_array().into_iter().flatten().enumerate() {
-                    if let Some(symbol) = c["key"].as_str() {
-                        let next = transpose(symbol, step);
-                        if symbol != next {
-                            ensure!(
-                                !protected.contains(key)
-                                    && writable(item)
-                                    && writable(line)
-                                    && writable(c),
-                                "Unlock chord-bearing slides and text boxes first"
-                            );
-                            changes.push((key.clone(), i, j, k, next));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let n = changes.len();
-    ensure!(n > 0, "No transposable chords in this show");
-    for (key, i, j, k, symbol) in changes {
-        slides[&key]["items"][i]["lines"][j]["chords"][k]["key"] = json!(symbol);
-    }
-    if let Some(key) = show.data["meta"]["key"].as_str() {
-        show.data["meta"]["key"] = json!(transpose(key, step));
-    }
-    Ok(n)
+    crate::transpose::transpose_show(show, step)
 }
 
 // Import a pasted lead sheet without guessing at bracket directives or

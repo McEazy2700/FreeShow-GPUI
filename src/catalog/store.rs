@@ -93,6 +93,10 @@ pub(super) struct Entry {
     pub title: String,
     pub author: String,
     pub category: String,
+    #[serde(default)]
+    pub number: String,
+    #[serde(default)]
+    pub timestamps: [i64; 3],
     pub count: usize,
     pub favorite: bool,
     pub archived: bool,
@@ -119,6 +123,17 @@ impl Entry {
             clean(string(&s["meta"]["title"]), 128),
             clean(string(&s["meta"]["CCLI"]), 32)
         );
+        let number = [&s["quickAccess"]["number"], &s["meta"]["number"]]
+            .into_iter()
+            .find_map(|v| {
+                v.as_str()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|v| clean(v, 32))
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            })
+            .unwrap_or_default();
+        search.push(' ');
+        search.push_str(&number);
         for cue in &show.cues {
             if search.len() >= 1250 {
                 break;
@@ -131,6 +146,9 @@ impl Entry {
             title: name(s),
             category: string(&s["category"]).to_owned(),
             author,
+            number,
+            timestamps: ["modified", "created", "used"]
+                .map(|k| s["timestamps"][k].as_i64().unwrap_or_default()),
             count: show.cues.len(),
             archived: false,
             favorite: crate::organization::favorite(show),

@@ -12,8 +12,14 @@ In **Show**, the left column lists the current project's items. Click a title to
 
 Moving a show leaves headings and unsupported project entries in their original positions. When removing shows, the app retains those entries in their original sequence for export. Finish any draft section title before rearranging. A locked project, a locked affected row, a move across a locked boundary or an attempt to empty a locked section prevents the edit. The app also discards a drag if its source or destination changed in the meantime.
 
+## Copy between projects
+
+Mark the project rows you want to reuse and press **Ctrl+C**. Open the destination service. Under **Shows → Copied**, select the rows to bring over. Drag them onto a project row to insert before it or use **Add to project** to append the selection. Undo reverses the insertion as a group.
+
+The copied list stays in app memory until you replace it, clear it with the cross beside **Copied** or quit. It skips archive categories and excludes private shows. See [Adding shows to a project](../catalog/bundle/README.md) for dependency handling.
+
 ## Limits
 
 - The service must retain one show. Section headings cannot be dragged as blocks. A heading with no following show survives export but has no visible row.
-- Project row selection is separate from slide selection. Copying and pasting project rows across services and inserting a file at a drop position are unavailable. Use **Library** to bring an individual show into another service.
+- Project row selection is separate from slide selection. The system clipboard handles slide text. Use the Shows drawer for project rows. Files dropped directly from a file manager still use the regular import flow.
 - Reordering leaves the live frame intact. Removing the live row detaches its navigation cursor and stops automatic advance. Even after Undo, take a cue explicitly to resume live navigation.

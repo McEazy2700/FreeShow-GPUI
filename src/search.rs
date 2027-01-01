@@ -21,6 +21,9 @@ impl Finder {
         let query = field("", "Search…", 1, w, cx);
         let events = cx.subscribe_in(&query, w, |d, _, evt: &InputEvent, w, cx| match evt {
             InputEvent::Change => {
+                if d.drawer != "Shows" && d.pool.active() {
+                    d.pool.reset();
+                }
                 d.drawer = "Shows";
                 d.find(w, cx);
             }

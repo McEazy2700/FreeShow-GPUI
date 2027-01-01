@@ -747,6 +747,8 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
         "disable_slide",
         "add_group",
         "rearrange_groups",
+        "transpose_show_up",
+        "transpose_show_down",
         "change_output_style",
         "id_select_output_style",
         "change_stage_output_layout",
@@ -785,6 +787,9 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     call.reply.send(None).unwrap();
     response(socket, 204);
 }
+
+#[path = "../transpose/transport.rs"]
+mod transpose_transport;
 
 #[test]
 fn transport_settings_reject_invalid_targets_before_dispatch() {

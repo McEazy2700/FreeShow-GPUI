@@ -285,6 +285,12 @@ impl Desk {
                             .text_color(chrome(ACCENT))
                             .child(title.to_owned()),
                     )
+                    .when(
+                        choice.is_some_and(|(_, i)| i.count.is_some() && !i.archived)
+                            && !r.history
+                            && r.confirm.is_none(),
+                        |h| h.child(nav(cx, "shows", "Shows", Nav::BrowseShows)),
+                    )
                     .child(nav(cx, "close", "", Nav::Cancel)),
             );
         if let Some((Nav::Update, _)) = &r.confirm {

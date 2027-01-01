@@ -2,7 +2,7 @@
 //! library into a service. I/O, indexing and preview compilation run off the UI.
 mod backup;
 mod bundle;
-mod drawer;
+pub(crate) mod drawer;
 pub(crate) use bundle::insert_project_shows;
 #[path = "../importers/mod.rs"]
 pub(crate) mod importers;
@@ -219,7 +219,10 @@ impl Desk {
                 let c = &mut d.catalog;
                 c.busy = false;
                 match result {
-                    Err(e) => d.status = format!("Library • {e:#}"),
+                    Err(e) => {
+                        d.pool.waiting = false;
+                        d.status = format!("Library • {e:#}");
+                    }
                     Ok(ResultPage::Review(pending)) => d.migration_review(pending, w, cx),
                     Ok(ResultPage::Install(kind, doc)) => {
                         if let Err(e) = d.install_migrated(kind, doc, w, cx) {
@@ -241,12 +244,14 @@ impl Desk {
                             q.update(cx, |f, cx| f.set_value("", w, cx));
                         }
                         d.catalog_query(w, cx);
+                        d.pool_loaded(w, cx);
                     }
                     Ok(ResultPage::Updated(book)) => {
                         c.book = Some(Arc::new(book));
                         c.preview = None;
                         d.status = "Saved a library copy".into();
                         d.catalog_query(w, cx);
+                        d.pool_loaded(w, cx);
                     }
                     Ok(ResultPage::Preview(i, preview)) => {
                         if let Some(book) = &c.book

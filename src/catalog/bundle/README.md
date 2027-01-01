@@ -2,6 +2,10 @@
 
 In the Shows drawer, choose **All shows** for the local library or **Copied** for rows copied from a project. Filter or sort the list, then use Ctrl-click to toggle individual rows or Shift-click for a range. **Add to project** appends the selected rows in the order shown. Drag the selection onto a project row to insert before it. The existing row keeps its section heading and any attached items.
 
+To use an individual saved service as the source, open Projects with the arrow beside the service name. Click the pencil beside a copy and choose **Shows** in the inspector heading. The original service stays open.
+
+Search covers titles, authors, numbers, categories and opening text. With the search field focused, use the arrow keys to highlight a row. Shift extends a range. Enter adds the highlighted rows. With no selection, Enter highlights the first result. Click the sort label to cycle between source order, title, number, modification date, creation date, last use, author and slide count. Click the adjacent arrow to reverse the order. Library copies indexed before the number and date fields were added may need a fresh import to populate those columns.
+
 Each new row gets an independent occurrence key. It keeps its selected arrangement, slide content, notes, scheduling metadata and custom fields. The played mark starts clear. The source project’s headings, unsupported hidden rows, unrelated definitions, timeline and project settings stay behind. Editing a copy leaves the source unchanged.
 
 ## What happens to linked resources?

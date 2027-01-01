@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
     show["layouts"]["short"]={"name":"Short","slides":main["slides"][:2]}
     main["timeline"]={"actions":[{"time":t,"type":"slide","id":"key-"+str(i),"name":"Reading "+str(i),"data":{"index":i,"id":cue["id"]}} for i,(t,cue) in enumerate(zip([0,10000,20000,30000],main["slides"]))]}
     show["slides"]["response1"]["items"][0]["lines"][0]["text"][0]["value"]="GROUP {$count}"
+    show.setdefault("meta", {})["key"]="C"
+    show["slides"]["response1"]["items"][0]["lines"][0]["chords"]=[{"id":"one","pos":1,"key":"C"}]
     variables={"n":{"name":"Count","type":"number","number":4,"step":2}}
     path.write_text(json.dumps(dict(name="Local lab",cols=4,shows=[dict(key="demo",data=show)],
         interchange_data=dict(manifest=dict(project=dict(id="main"),variables=variables)))))
@@ -90,6 +92,17 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
             return frame.tobytes()
         send_cmd("first_slide")
         first=confirm("first","GATHER")
+        def transposed(key):
+            source=json.loads((profile/"session.json").read_text())["shows"][0]["data"]
+            annotation=source["slides"]["response1"]["items"][0]["lines"][0]["chords"][0]
+            return source["meta"]["key"]==key and annotation==dict(id="one",pos=1,key=key)
+        send_cmd("transpose_show_up",id="active")
+        wait_for(lambda:transposed("C#"))
+        assert grab(audience,"api-transpose-up").tobytes()==first
+        send_cmd("transpose_show_down",id="demo")
+        wait_for(lambda:transposed("C"))
+        assert grab(audience,"api-transpose-down").tobytes()==first
+        print("Chords, show key and held audience frame passed",flush=True)
         assert query("get_variable",id="n")["value"]==4
         outputs=query("get_outputs")
         assert [o["id"] for o in outputs]==["audience","stage"]

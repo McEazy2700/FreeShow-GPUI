@@ -28,6 +28,7 @@ cargo test --locked --bin freeshow-gpui video_item::tests::native_trim_transport
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/position.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/layers.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/crop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/indicators.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/spectrum.py "$1" target/debug/freeshow-gpui
@@ -39,6 +40,7 @@ xvfb-run -a -s "-screen 0 1920x1280x24 -nolisten tcp" dbus-run-session -- bash s
 /usr/bin/python3 scripts/live_api.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/project_home.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/project_rows.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/show_sources.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/selection.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/context_menu.py "$1" target/debug/freeshow-gpui

@@ -92,7 +92,7 @@ impl Desk {
                 .child(div().flex_1())
                 .child(ui::button(cx,"settings","Settings",Page("Settings")))
                 .child(ui::button(cx,"back","Show",Page("Show"))))
-            .child("Local tools with the password can read slides, present scripture, control live outputs and edit arrangements, timers, variables and output settings.");
+            .child("Local tools with the password can read slides, present scripture, control live outputs and edit chords, arrangements, timers, variables and output settings.");
         if let Some(server) = &api.server {
             panel = panel
                 .child(

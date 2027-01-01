@@ -8,6 +8,7 @@ use crate::{Cmd, Desk, Editor, col, row, value};
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::input::Input;
+pub(crate) use notation::transpose;
 pub use notation::{
     Sheet, apply, encode, parse, parse_line, reanchor, transpose_show, transpose_text,
 };
@@ -99,7 +100,7 @@ impl Desk {
                 let count = sheet.0.iter().map(Vec::len).sum::<usize>();
                 header = header.child(format!("{count} chords on stage"));
             }
-            return panel.child(header);
+            return panel.child(header).child(self.transpose_controls(cx));
         }
         let field = value(&editor.body, cx);
         let (text, sheet) = parse(&field);
@@ -117,10 +118,7 @@ impl Desk {
             .gap_1()
             .child("This box")
             .child(button(cx, "−1", Cmd::Chords(Action::Transpose(-1))))
-            .child(button(cx, "+1", Cmd::Chords(Action::Transpose(1))))
-            .child("Entire show")
-            .child(button(cx, "−1", Cmd::ChordShow(-1)))
-            .child(button(cx, "+1", Cmd::ChordShow(1)));
+            .child(button(cx, "+1", Cmd::Chords(Action::Transpose(1))));
         let preview = Frame {
             width: (width - 44.).max(120.),
             height: 120.,
@@ -141,6 +139,7 @@ impl Desk {
             ))
             .child(symbols)
             .child(transpose)
+            .child(self.transpose_controls(cx))
             .child(preview)
             .child(
                 row()

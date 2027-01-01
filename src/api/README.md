@@ -2,7 +2,7 @@
 
 ## Connection
 
-Open **Settings → FreeShow API**, copy the session password and enable WebSockets or WebSockets + REST. The server binds to IPv4 loopback and accepts up to four connections. Keep the password private. An authenticated client can read show content and control live outputs, including taking slides with linked media. Clients can also edit arrangements, choose scripture, change output styles and stage layouts, and update played marks, local variables and saved timer settings. Stopping the API disconnects clients and discards their subscriptions.
+Open **Settings → FreeShow API**, copy the session password and enable WebSockets or WebSockets + REST. The server binds to IPv4 loopback and accepts up to four connections. Keep the password private. An authenticated client can read show content and control live outputs, including taking slides with linked media. Clients can also edit chords and arrangements, choose scripture, change output styles and stage layouts, and update played marks, local variables and saved timer settings. Stopping the API disconnects clients and discards their subscriptions.
 
 - Raw WebSockets use `ws://127.0.0.1:5505/` by default. Include an HTTP `Authorization` header with a Bearer token in the upgrade request.
 - Socket.IO clients use Engine.IO 4 with WebSocket transport and a `password` field in connection auth. Send and receive objects on the `data` event.
@@ -23,6 +23,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | Area | Requests |
 | --- | --- |
 | Project and shows | `get_projects`, `get_project`, `get_shows`, `get_show`, `get_show_layout`, `get_groups`, `get_slide`, `get_plain_text`, `get_categories`, `get_actions` |
+| [Show transposition](../transpose/README.md) | `transpose_show_up`, `transpose_show_down` |
 | [Arrangement edits](arrangement/README.md) | `change_layout`, `disable_slide`, `add_group`, `rearrange_groups` |
 | [Local scripture](../scripture/API.md) | `start_scripture`, `scripture_next`, `scripture_previous` |
 | [Transitions and slide animation](../timeline/API.md) | `change_transition`, `change_slide_timeline_speed` |
@@ -44,7 +45,7 @@ Send one JSON object per request. Successful control commands are silent over We
 
 ### Styles and stage layouts
 
-Use authenticated WebSockets or REST POST for the changes in the four rows above Played marks. The operator lock and Edit mode block those changes. A scripture request **presents immediately** unless you specify `"play":false`. Slide animation speed ranges from −10× to 10×. Zero holds the current position. Media and show timelines run independently.
+Use authenticated WebSockets or REST POST for the changes from Show transposition through Output styles and stage layouts. The operator lock and Edit mode block those changes. A scripture request **presents immediately** unless you specify `"play":false`. Slide animation speed ranges from −10× to 10×. Zero holds the current position. Media and show timelines run independently.
 
 The three output lists are local extensions. Query `get_outputs` for each window's ID, name, type, active state and stage assignment. The primary IDs are `audience` and `stage`. Additional IDs persist in the local display configuration. Refresh IDs when changing computers. No request needs a file path.
 
@@ -144,5 +145,5 @@ Only `action` and `text` are required. The default sender is External. Missing I
 
 - Operator lock and Edit mode block transport changes. An API client cannot release a local operator lock. Requests waiting more than 1.2 seconds for the desk expire.
 - Limits include 8 KiB per input message, 512 KiB per query reply and 64 KiB per event. Subscriptions coalesce missed intervals and retain only the latest sent value per topic.
-- The API exposes the active project, compiled arrangements and selected metadata. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, show editing, stored action execution, camera and screen startup, recording, broadcasting, launching programs and third-party callbacks are unavailable.
+- The API exposes the active project, compiled arrangements and selected metadata. It omits private presenter notes, full action configurations, playlist file lists and arbitrary file reads. Project deletion, arbitrary show editing, stored action execution, camera and screen startup, recording, broadcasting, launching programs and third-party callbacks are unavailable.
 - The native LAN remote is independently enabled. Its session link allows basic presentation controls, group navigation, text and background visibility, and clear. It does not grant access to the loopback API. Use it on trusted private networks.

@@ -81,6 +81,8 @@ fn parse_query(query: &str) -> Checked<V> {
             | "disable_slide"
             | "add_group"
             | "rearrange_groups"
+            | "transpose_show_up"
+            | "transpose_show_down"
             | "change_transition"
             | "change_slide_timeline_speed"
             | "change_output_style"

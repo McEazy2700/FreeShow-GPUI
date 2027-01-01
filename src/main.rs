@@ -78,6 +78,7 @@ mod theme;
 mod timeline;
 mod timing;
 mod transition;
+mod transpose;
 mod ui;
 mod variables;
 mod video;
@@ -382,6 +383,7 @@ enum Cmd {
     Scene(scenes::Action),
     Quick(quickedit::Action),
     Organize(organization::Action),
+    Pool(catalog::drawer::Action),
     Catalog(catalog::Action),
     OverlayTool(overlays::Action),
     AddOverlay,
@@ -733,12 +735,14 @@ struct Desk {
     cycle: bool,
     drawing: drawing::Board,
     editor: Editor,
+    layer_shelf: position::Shelf,
     replacer: replace::Panel,
     media_browser: media_browser::Browser,
     finder: search::Finder,
     scenes: Option<scenes::State>,
     quick: Option<quickedit::Draft>,
     organization: organization::State,
+    pool: catalog::drawer::Drawer,
     catalog: catalog::Catalog,
     overlay: Field,
     overlay_editor: Option<overlays::Editor>,
@@ -819,6 +823,7 @@ impl Desk {
             rows,
             fonts: w.text_system().clone(),
             editor,
+            layer_shelf: Default::default(),
             focus,
             status,
             screen,
@@ -850,6 +855,7 @@ impl Desk {
             scenes: None,
             quick: None,
             organization: Default::default(),
+            pool: Default::default(),
             catalog: Default::default(),
             overlay: field("", "Message", 1, w, cx),
             overlay_editor: None,
@@ -1125,6 +1131,9 @@ impl Desk {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.performance_guard(cx);
+        if self.page != "Edit" && self.layer_shelf.open {
+            self.layer_shelf = Default::default();
+        }
         self.calendar_feed_guard();
         self.feeds.guard(self.page == "Feeds", self.locked);
         self.interaction
@@ -1702,6 +1711,7 @@ impl Desk {
             Scene(action) => self.scene_action(action, w, cx)?,
             Quick(action) => self.quick_action(action, w, cx)?,
             Organize(action) => self.organize(action, w, cx)?,
+            Pool(a) => self.pool_action(a, w, cx)?,
             Catalog(action) => self.catalog_action(action, w, cx)?,
             OverlayTool(action) => self.overlay_action(action, w, cx)?,
             Playback(video, cmd) => {
@@ -1782,7 +1792,10 @@ impl Desk {
             }
             Search => {
                 self.drawer = "Shows";
-                self.finder.query.update(cx, |f, cx| f.focus(w, cx));
+                self.pool
+                    .query()
+                    .unwrap_or(&self.finder.query)
+                    .update(cx, |f, cx| f.focus(w, cx));
             }
             Locate(i, n) => {
                 self.execute(Select(i), w, cx)?;
@@ -2133,6 +2146,7 @@ impl Desk {
                         self.status = format!("Removed {} item(s)", ids.len());
                     }
                     ChordShow(step) => {
+                        self.check_transpose_edit(cx)?;
                         selected_box = c
                             .layers
                             .iter()
@@ -2143,7 +2157,7 @@ impl Desk {
                             self.editor.commit(&mut s, cx)?;
                         }
                         let n = chords::transpose_show(&mut s, step)?;
-                        self.status = format!("Transposed {n} chords by {step:+} semitone");
+                        self.status = transpose::summary(n, step);
                     }
                     Apply => {
                         selected_box = c

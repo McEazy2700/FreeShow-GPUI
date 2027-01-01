@@ -228,6 +228,7 @@ impl Desk {
                         let s = &d.project().shows[i];
 
                         let token = d.order.token(i, s);
+                        let drop_target = token.clone();
                         let active = d.selection.show == i;
                         row().w_full().h(px(30.)).child(
                             button(
@@ -252,6 +253,22 @@ impl Desk {
                                 DragShow(token.clone(), s.name().to_owned()),
                                 |info, _, _, cx| cx.new(|_| info.clone()),
                             )
+                            .drag_over::<catalog::drawer::Dragging>(|s, _, _, _| {
+                                s.border_t_2().border_color(theme::chrome(PINK))
+                            })
+                            .on_drop(cx.listener(
+                                move |d, drag: &catalog::drawer::Dragging, w, cx| {
+                                    d.handle(
+                                        Pool(catalog::drawer::Action::Drop(
+                                            drag.0,
+                                            drag.1,
+                                            drop_target.clone(),
+                                        )),
+                                        w,
+                                        cx,
+                                    )
+                                },
+                            ))
                             .drag_over::<DragShow>(|s, _, _, _| {
                                 s.bg(crate::theme::chrome(DARK))
                                     .border_color(crate::theme::chrome(PINK))
@@ -599,14 +616,24 @@ impl Desk {
                     .justify_between()
                     .px_2()
                     .text_color(crate::theme::chrome(MUTED))
-                    .child(div().flex_1().truncate().child(s.name().to_owned()))
-                    .when_some(self.screen.reveal.as_ref(), |d, r| {
-                        let (i, n) = r.progress();
-                        d.child(format!("Reveal {i}/{n}  "))
-                    })
+                    .when_else(
+                        self.page == "Edit",
+                        |d| d.child(self.layer_tabs(cx)),
+                        |d| d.child(div().flex_1().truncate().child(s.name().to_owned())),
+                    )
+                    .when_some(
+                        self.screen.reveal.as_ref().filter(|_| self.page != "Edit"),
+                        |d, r| {
+                            let (i, n) = r.progress();
+                            d.child(format!("Reveal {i}/{n}  "))
+                        },
+                    )
                     .child(format!("{}/{}", self.selection.cue + 1, s.cues.len())),
             );
         if self.page == "Edit" {
+            if self.layer_shelf.open {
+                return right.child(self.layers_panel(cx));
+            }
             let e = &self.editor;
             if e.position.active() {
                 let [x, y, w, h] = e.group_bounds();
@@ -1187,6 +1214,7 @@ impl Desk {
                 .id("editor")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.layer_shelf.body_scroll)
                 .p_4()
                 .gap_2()
                 .child(
@@ -1385,7 +1413,11 @@ impl Desk {
                     .flex_none()
                     .w(px((width * 0.193).clamp(162., 310.)
                         - if self.drawer.is_empty() { 0. } else { 36. }))
-                    .child(input(&self.finder.query)),
+                    .child(input(if self.drawer == "Shows" {
+                        self.pool.query().unwrap_or(&self.finder.query)
+                    } else {
+                        &self.finder.query
+                    })),
             );
         } else if self.drawer != "Shows" {
             bar = bar.child(button(cx, "search", "", Search));
@@ -1437,7 +1469,11 @@ impl Desk {
                 body = body.child(content);
             }
             "Shows" => {
-                controls = controls
+                if self.pool.active() {
+                    return self.pool_panel(width, tray_height, bar, controls, cx);
+                }
+                controls = self
+                    .pool_controls(controls, cx)
                     .child(button(cx, "folder", "Library", Page("Library")))
                     .child(button(cx, "", "Organize", Page("Organize")))
                     .child(
@@ -1747,6 +1783,7 @@ impl Render for Desk {
             .text_color(crate::theme::chrome(TEXT))
             .bg(crate::theme::chrome(PANEL))
             .capture_key_down(cx.listener(Self::context_key))
+            .capture_key_down(cx.listener(Self::pool_key))
             .capture_key_down(cx.listener(Self::project_key))
             .capture_key_down(cx.listener(Self::inline_key))
             .on_key_down(cx.listener(Self::shortcut_key))
