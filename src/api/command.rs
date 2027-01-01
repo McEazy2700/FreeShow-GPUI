@@ -258,8 +258,11 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
         "change_layout" | "disable_slide" | "add_group" | "rearrange_groups" => {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
         }
-        "obs_set_scene" | "obs_start_livestream" | "obs_stop_livestream"
-        | "obs_start_recording" | "obs_stop_recording" => {
+        "obs_set_scene"
+        | "obs_start_livestream"
+        | "obs_stop_livestream"
+        | "obs_start_recording"
+        | "obs_stop_recording" => {
             return Ok(Command::Obs(crate::obs::ApiRequest::parse(data)?));
         }
         "set_plain_text" | "set_show" | "create_show" | "set_template" => {

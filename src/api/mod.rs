@@ -132,7 +132,9 @@ impl Desk {
             self.api.clients = clients;
             cx.notify();
         }
-        if self.guard_archive_access() { cx.notify(); }
+        if self.guard_archive_access() {
+            cx.notify();
+        }
         let begin = Instant::now();
         for _ in 0..4 {
             let Some(call) = self.api.server.as_ref().and_then(|s| s.rx.try_recv().ok()) else {
