@@ -45,6 +45,8 @@ fn operator_windows() {
         cx.spawn(async move |cx| {
             #[cfg(windows)]
             let mut pixel_check: Option<std::process::Child> = None;
+            #[cfg(windows)]
+            let mut recording_probe = crate::recording::Probe::default();
             let mut step = 0;
             let started = Instant::now();
             loop {
@@ -101,6 +103,11 @@ fn operator_windows() {
                 }
                 let advance = handle
                     .update(cx, |_, w, cx| {
+                        #[cfg(windows)]
+                        if step == 9 && pixel_check.is_some()
+                            && !desk.update(cx, |d,cx| recording_probe.advance(d,w,cx)) {
+                            return false;
+                        }
                         if step == 217 && !desk.read(cx).performance_ready() {
                             return false;
                         }

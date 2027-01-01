@@ -377,3 +377,81 @@ impl Desk {
         assert!(!home().join("never-record.mp4").exists());
     }
 }
+
+// Run only inside operator_windows with its generated rehearsal show. Compare
+// independent PrintWindow and WGC/MP4 decodes, including non-client cropping.
+#[cfg(all(windows, test))]
+#[derive(Default)]
+pub(crate) enum Probe {
+    #[default]
+    Start,
+    Capturing,
+    Playing(freeshow_media::Player),
+}
+#[cfg(all(windows, test))]
+impl Probe {
+    pub(crate) fn advance(&mut self, d: &mut Desk, w: &mut Window, cx: &mut Context<Desk>) -> bool {
+        assert_eq!(crate::operator::DATA.get(), Some(&home()));
+        let path = home().join("test audience.mp4");
+        match self {
+            Self::Start => {
+                assert_eq!(d.screen.current.as_ref().unwrap().text, "Original");
+                d.handle(Cmd::Page("Record"), w, cx);
+                d.record_action(Action::Choose(0), cx).unwrap();
+                d.record_action(Action::Rate(15), cx).unwrap();
+                d.recording.review = Some(Review {
+                    window: d.record_target(0, cx).unwrap(),
+                    index: 0,
+                    title: d.displays.title(0),
+                    path,
+                    fps: 15,
+                });
+                d.record_action(Action::Confirm, cx).unwrap();
+                d.handle(Cmd::Page("Show"), w, cx);
+                *self = Self::Capturing;
+            }
+            Self::Capturing => {
+                if let Some((_, recording)) = &d.recording.session {
+                    if !recording.stopping() && recording.status().sent >= 15 {
+                        d.record_action(Action::Stop, cx).unwrap();
+                    }
+                } else {
+                    assert!(
+                        path.is_file() && !d.recording.message.contains("Stopped early"),
+                        "{}",
+                        d.recording.message
+                    );
+                    *self = Self::Playing(freeshow_media::Player::open(&path, true).unwrap());
+                }
+            }
+            Self::Playing(player) => {
+                let Some(frame) = player.poll().unwrap() else {
+                    return false;
+                };
+                let original = image::open("windows-audience.png").unwrap().to_luma8();
+                assert_eq!(original.dimensions(), (frame.width, frame.height));
+                let decoded = image::GrayImage::from_fn(frame.width, frame.height, |x, y| {
+                    // The synthetic audience consists only of white text on black.
+                    image::Luma([frame.bgra[((y * frame.width + x) * 4 + 1) as usize]])
+                });
+                let mut bright = 0;
+                let mut changed = 0;
+                for (&a, &b) in original.as_raw().iter().zip(decoded.as_raw()) {
+                    bright += usize::from(a >= 128);
+                    changed += usize::from((a >= 128) != (b >= 128));
+                }
+                assert!(
+                    bright > 60 && changed * 10 < bright,
+                    "Recording changed {changed} foreground pixels with {bright} in the audience"
+                );
+                decoded.save("windows-recording.png").unwrap();
+                println!(
+                    "FREESHOW_AUDIENCE_MP4=PASS {bright} bright pixels, {changed} differences"
+                );
+                *self = Self::Start;
+                return true;
+            }
+        }
+        false
+    }
+}

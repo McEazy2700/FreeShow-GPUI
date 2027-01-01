@@ -96,6 +96,9 @@ jobs:
             Get-Content operator.log | Select-String -Pattern 'Operator step' | Select-Object -Last 1 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
+          $proof = Select-String -Path operator.log -Pattern 'FREESHOW_AUDIENCE_MP4=PASS'
+          if (!$proof) { throw 'Missing GPUI audience recording verification' }
+          Write-Host "::notice::$($proof.Line)"
       - name: Check Windows GUI startup and shutdown
         env:
           FREESHOW_FRAME_PROBE: 1
@@ -136,6 +139,7 @@ jobs:
             windows-operator.png
             windows-audience.png
             windows-stage.png
+            windows-recording.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v6
         with:
@@ -286,8 +290,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c FreeShow-GPUI.exe.sha256
-          # Only these three synthetic presentations belong in the public release.
-          for view in operator audience stage; do
+          # Only these synthetic presentations belong in the public release.
+          for view in operator audience stage recording; do
             test -s "screenshots/windows-$view.png"
           done
-          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE screenshots/windows-{operator,audience,stage}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."
+          gh release create "$GITHUB_REF_NAME" FreeShow-GPUI.exe FreeShow-GPUI.exe.sha256 LICENSE screenshots/windows-{operator,audience,stage,recording}.png --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "FreeShow GPUI $GITHUB_REF_NAME · Windows x64" --notes "Native, unsigned Windows x64 preview. Download FreeShow-GPUI.exe. This port is incomplete. Please use copies of your shows and review the README for supported features and limitations before use."
