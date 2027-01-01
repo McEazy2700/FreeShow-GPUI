@@ -141,8 +141,16 @@ impl Styles {
                     // Scaling the previous frame compounds rounding and the
                     // minimum/maximum point size clamps on mixed-size runs.
                     let base = source
-                        .and_then(|cue| cue.layers.get(index))
-                        .filter(|l| l.item == item && l.text == layer.text)
+                        .and_then(|cue| {
+                            // Timed items can expire earlier in the stack.
+                            // A visual index then points to a different item
+                            // in the unscaled snapshot, even with identical text.
+                            cue.layers
+                                .get(index)
+                                .filter(|l| l.item == item)
+                                .or_else(|| cue.layers.iter().find(|l| l.item == item))
+                        })
+                        .filter(|l| l.text == layer.text)
                         .unwrap_or(layer);
                     layer.rich = base.rich.for_output(
                         new / base.size.max(1.),
@@ -179,4 +187,38 @@ fn ease(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
         }
     }
     bezier((lo + hi) / 2., y1, y2)
+}
+
+#[cfg(test)]
+#[test]
+fn an_expired_sibling_does_not_change_the_font_keyframe_source() {
+    use crate::{Screen, Show, json};
+    use std::time::{Duration, Instant};
+    let mut show = Show::new("Title", &[("A", "Caption")]);
+    let id = show.cues[0].id.clone();
+    let slide = &mut show.data["slides"][&id];
+    let mut fleeting = crate::show::make_item("Big small");
+    fleeting["actions"]["displayDuration"] = json!(0.3);
+    let caption = json!({"lines":[{"text":[
+        {"value":"Big ","style":"font-size:90px;"},
+        {"value":"small","style":"font-size:27px;"}
+    ]}]});
+    slide["items"] = json!([fleeting, caption]);
+    let frame = |time, value| {
+        json!({"type":"style","time":time,
+        "data":{"key":"font-size","value":value,"indexes":[1]}})
+    };
+    slide["timeline"] = json!({"actions":[frame(0,1),frame(1000,90)]});
+    show.compile().unwrap();
+    let original = show.cues[0].layers[1].rich.animation_metrics().unwrap();
+    let mut screen = Screen::default();
+    screen.take(&show, 0);
+    assert_eq!(screen.current.as_ref().unwrap().layers[1].size, 1.);
+    assert!(screen.expire_items(Instant::now() + Duration::from_secs(1)));
+    screen.manual_slide_time(1000);
+    let visible = &screen.current.as_ref().unwrap().layers;
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].item, 1);
+    assert_eq!(visible[0].size, 90.);
+    assert_eq!(visible[0].rich.animation_metrics().unwrap(), original);
 }

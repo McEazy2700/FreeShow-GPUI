@@ -6,17 +6,21 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Timing {
     pub delays: [u32; 2],
+    pub display_ms: u32,
     pub custom: Option<crate::animation::Phases>,
 }
 impl Timing {
     pub fn read(v: &Value) -> Self {
         let delay = |k: &str| {
             v[k].as_f64()
+                .or_else(|| v[k].as_str()?.trim().parse::<f64>().ok())
+                .filter(|n| n.is_finite())
                 .map_or(0, |s| (s.clamp(0., 86400.) * 1000.).round() as u32)
         };
         let t = &v["transition"];
         Self {
             delays: [delay("showTimer"), delay("hideTimer")],
+            display_ms: delay("displayDuration"),
             custom: crate::animation::Phases::read(t),
         }
     }

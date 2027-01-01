@@ -19,6 +19,7 @@ pub struct Screen {
     pub(crate) change: Option<Change>,
     pub(crate) item_visibility: Option<crate::animation::Visibility>,
     pub(crate) slide_animation: Option<crate::timeline::Live>,
+    pub(crate) expiry: Option<Arc<crate::animation::Expiry>>,
     item_clock: Option<Instant>,
     previous_clock: Option<Instant>,
     was_hidden: [bool; 2],
@@ -120,6 +121,7 @@ impl Screen {
             defaults.speed,
             Instant::now(),
         );
+        self.sync_durations(true, Instant::now());
         self.restore_slide_keys();
         self.next = s.cues.iter().skip(index + 1).find(|c| !c.disabled).cloned();
         self.position = Some((s.key.clone(), index));
@@ -140,6 +142,7 @@ impl Screen {
             current
         });
         self.next = next;
+        self.sync_durations(false, Instant::now());
         self.restore_slide_keys();
         self.stage_labels = Default::default();
     }
@@ -151,6 +154,7 @@ impl Screen {
             return false;
         }
         self.current = Some(reveal.visible());
+        self.sync_durations(false, Instant::now());
         self.restore_slide_keys();
         self.stage_labels = Default::default();
         self.change = None;
@@ -191,7 +195,12 @@ impl Screen {
     // The ordinary operator tick wakes delayed transitions. Idle waits should
     // not redraw a full projector at the display refresh rate.
     pub fn pulse(&mut self) -> bool {
-        self.slide_pulse(Instant::now()) | self.transition_pulse()
+        let now = Instant::now();
+        let expired = self.expire_items(now);
+        if expired {
+            self.stage_labels = Default::default();
+        }
+        expired | self.slide_pulse(now) | self.transition_pulse()
     }
     fn transition_pulse(&mut self) -> bool {
         if self
