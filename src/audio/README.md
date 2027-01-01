@@ -43,3 +43,7 @@ Choose **Audio → Playlists → Browse** to see the saved playlists alphabetica
 - **Export M3U8** writes the selected saved playlist's name, ordered original paths and cue labels into a new UTF-8 file. Repeated entries remain separate. Tracks under the export folder use relative paths. **Other tracks use absolute paths, which can reveal usernames and folder names.** Review before sharing. M3U files omit trims, fades, processing, volume and playback options. No sound files are embedded. Choose a fresh destination name because existing files are never replaced.
 
 The import limit is 8 MiB, 256 playlists and 4096 tracks total per file. M3U supports `#PLAYLIST` and `#EXTINF` names. Duration hints do not change cue times. Streaming playlists, URLs, UNC paths, Windows mapped network drives, special devices, symbolic links, Windows reparse points and nested playlist references are rejected. Use trusted files on a local disk. A mounted remote filesystem on Unix can appear to be an ordinary directory.
+
+## Local API playback
+
+To let an authenticated controller start specific audio files or playlists, enable the local API and open **Review playback**. See [approved playback](../api/playback/README.md) for the session controls, deck routing and example requests.
