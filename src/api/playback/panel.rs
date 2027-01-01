@@ -32,7 +32,7 @@ fn action(cx: &Context<Desk>, i: usize, label: &'static str, op: Op) -> Stateful
         Op::Revoke(_) | Op::Reset => 0x882c50,
         _ => 0x343c4e,
     };
-    row()
+    let button = row()
         .id(SharedString::from(format!("api-playback-{label}-{i}")))
         .flex_none()
         .h(px(28.))
@@ -49,7 +49,29 @@ fn action(cx: &Context<Desk>, i: usize, label: &'static str, op: Op) -> Stateful
                 d.api.playback.notice = error.to_string();
             }
             cx.notify();
-        }))
+        }));
+    // The private Xvfb exercise uses real XTest input without taking
+    // screenshots of the API panel. No paths or operator input are logged.
+    #[cfg(debug_assertions)]
+    let button = if std::env::var_os("FREESHOW_PLAYBACK_TEST").is_some_and(|v| v == "1") {
+        button.relative().child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    let center = bounds.center();
+                    let x = f32::from(center.x).round() as i32;
+                    let y = f32::from(center.y).round() as i32;
+                    eprintln!("PlaybackButton {label} {i} {x} {y}");
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
+    } else {
+        button
+    };
+    button
 }
 
 fn line() -> Div {
