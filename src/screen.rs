@@ -689,6 +689,8 @@ fn items_with_media(
         let Some(pose) = p else {
             continue;
         };
+        let cased = layer.display_case();
+        let layer = cased.as_ref().unwrap_or(layer);
         let scale = w * pose.scale / 1920.;
         let [mut x, mut y, width, height] = layer.bounds.map(|v| v * scale);
         let center = (1. - pose.scale) * 0.5;

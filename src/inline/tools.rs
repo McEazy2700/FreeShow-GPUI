@@ -164,6 +164,18 @@ impl Desk {
                             .label(locale::tr("Highlight"))
                             .anchor(Corner::TopRight),
                     )
+                    .child(
+                        row().flex_wrap().children(
+                            [
+                                ("AA", "uppercase"),
+                                ("aa", "lowercase"),
+                                ("Aa", "capitalize-line"),
+                                ("Aa Bb", "capitalize"),
+                                ("Reset case", "none"),
+                            ]
+                            .map(|(name, mode)| ui::button(cx, "", name, Cmd::Format(mode)).px_1()),
+                        ),
+                    )
                     .child(ui::button(
                         cx,
                         "",

@@ -1,9 +1,11 @@
 //! Keep inline font attributes in UTF-8 byte runs as expected by GPUI. Fitting
 //! uses the same text shaper as drawing and is cached at slide design resolution.
+mod case;
 #[path = "styles/runs.rs"]
 mod output_runs;
 mod typography;
 use crate::show::{Layer, css, string};
+use case::{Case, Plan};
 use gpui::{
     FontStyle, FontWeight, Hsla, StrikethroughStyle, StyledText, TextRun, UnderlineStyle,
     WindowTextSystem, font, px, rgb,
@@ -14,6 +16,7 @@ use typography::{Metric, Typography};
 
 #[derive(Debug, Clone, Default)]
 pub struct Rich {
+    casing: Option<Arc<Plan>>,
     typography: Option<Arc<Typography>>,
     runs: Arc<Vec<TextRun>>,
     size: Arc<OnceLock<f32>>,
@@ -103,6 +106,7 @@ impl Rich {
         let mut output = String::new();
         let mut runs = vec![];
         let mut metrics = vec![];
+        let mut cases = Vec::new();
         let mut styles = self.runs.iter().enumerate();
         let mut style = styles.next();
         let mut end = style.map_or(0, |(_, s)| s.len);
@@ -125,6 +129,9 @@ impl Rich {
                 if let Some(info) = &self.typography {
                     metrics.push(info.metrics[index]);
                 }
+                if let Some(plan) = &self.casing {
+                    cases.push(plan.cases[index]);
+                }
                 runs.push(TextRun {
                     len: stop - pos,
                     ..s.clone()
@@ -142,6 +149,9 @@ impl Rich {
                 if let Some(info) = &self.typography {
                     metrics.push(info.metrics[index]);
                 }
+                if let Some(plan) = &self.casing {
+                    cases.push(plan.cases[index]);
+                }
                 runs.push(TextRun {
                     len: value.len(),
                     ..s.clone()
@@ -152,6 +162,7 @@ impl Rich {
         (
             output,
             Self {
+                casing: Plan::new(cases),
                 typography: self.typography.as_ref().map(|_| Typography::new(metrics)),
                 runs: Arc::new(runs),
                 size: Default::default(),
@@ -171,6 +182,10 @@ impl Rich {
             runs.push(piece);
         }
         Self {
+            casing: self
+                .casing
+                .as_ref()
+                .and_then(|plan| Plan::new(plan.cases[..runs.len()].to_vec())),
             typography: self
                 .typography
                 .as_ref()
@@ -182,15 +197,25 @@ impl Rich {
     pub fn parse(layer: &Layer, item: &Value) -> Self {
         let mut runs = vec![];
         let mut metrics = Vec::new();
+        let mut cases = Vec::new();
+        let inherited = Case::read(string(&item["style"]), Case::Original);
         let default = Metric::new(layer, "", "");
         for (i, line) in item["lines"].as_array().into_iter().flatten().enumerate() {
             if i > 0 {
                 metrics.push(default);
+                if !cases.is_empty() {
+                    cases.push(Case::Original);
+                }
                 runs.push(run(layer, "", 1));
             }
             for span in line["text"].as_array().into_iter().flatten() {
                 let len = string(&span["value"]).len();
                 if len > 0 {
+                    let mode = Case::read(string(&span["style"]), inherited);
+                    if mode != Case::Original || !cases.is_empty() {
+                        cases.resize(runs.len(), Case::Original);
+                        cases.push(mode);
+                    }
                     metrics.push(Metric::new(
                         layer,
                         string(&span["style"]),
@@ -202,6 +227,7 @@ impl Rich {
         }
         debug_assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), layer.text.len());
         Self {
+            casing: Plan::new(cases),
             typography: metrics
                 .iter()
                 .any(|m| *m != default)
@@ -212,6 +238,7 @@ impl Rich {
     }
     pub fn plain(layer: &Layer) -> Self {
         Self {
+            casing: None,
             typography: None,
             runs: Arc::new(vec![run(layer, "", layer.text.len())]),
             size: Default::default(),

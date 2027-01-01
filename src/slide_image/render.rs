@@ -256,7 +256,13 @@ pub(super) fn draw(cue: &Cue) -> Result<RgbaImage> {
     let mut fonts = None;
     let mut crops = super::crop::Source::default();
     for l in cue.layers.iter() {
-        layer(&mut dst, l, &mut fonts, &mut crops)?;
+        let cased = l.display_case();
+        layer(
+            &mut dst,
+            cased.as_ref().unwrap_or(l),
+            &mut fonts,
+            &mut crops,
+        )?;
     }
     RgbaImage::from_raw(1920, 1080, dst.take()).context("Invalid frame")
 }

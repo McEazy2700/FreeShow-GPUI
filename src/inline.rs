@@ -156,7 +156,9 @@ fn style_ranges(item: &mut V, base: &Layer, selected: Range<usize>, style: Chang
     let k = key.context("Select some text first")?;
     // The first run is also the fallback for unstyled runs on import.
     // When it changes, freeze the old inherited value everywhere else.
-    if selected.start == 0 && !matches!(k, "text-decoration" | "background-color") {
+    if selected.start == 0
+        && !matches!(k, "text-decoration" | "background-color" | "text-transform")
+    {
         let prior = fallback(k, base);
         for line in lines {
             for run in line["text"]
@@ -241,6 +243,9 @@ impl Desk {
                 )
             }
             Cmd::Color(c) => Change::Set("color", format!("#{c:06x}")),
+            Cmd::Format(
+                mode @ ("uppercase" | "lowercase" | "capitalize" | "capitalize-line" | "none"),
+            ) => Change::Set("text-transform", (*mode).to_owned()),
             Cmd::Format("bold") => Change::Weight,
             Cmd::Format("italic") => Change::Italic,
             Cmd::Format("underline") => Change::Underline,
@@ -267,7 +272,17 @@ impl Desk {
             ensure!(
                 !matches!(
                     cmd,
-                    Cmd::Format("underline" | "strike" | "points" | "family")
+                    Cmd::Format(
+                        "underline"
+                            | "strike"
+                            | "points"
+                            | "family"
+                            | "uppercase"
+                            | "lowercase"
+                            | "capitalize"
+                            | "capitalize-line"
+                            | "none"
+                    )
                 ),
                 "Return to lyrics to format selected text"
             );
@@ -278,7 +293,17 @@ impl Desk {
             ensure!(
                 !matches!(
                     cmd,
-                    Cmd::Format("underline" | "strike" | "points" | "family")
+                    Cmd::Format(
+                        "underline"
+                            | "strike"
+                            | "points"
+                            | "family"
+                            | "uppercase"
+                            | "lowercase"
+                            | "capitalize"
+                            | "capitalize-line"
+                            | "none"
+                    )
                 ),
                 "Enter slide text first"
             );

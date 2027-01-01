@@ -48,6 +48,10 @@ impl Rich {
             Typography::new(metrics)
         });
         Self {
+            casing: self
+                .casing
+                .as_ref()
+                .and_then(|plan| super::Plan::new(plan.cases.clone())),
             runs,
             typography,
             size: Default::default(),
