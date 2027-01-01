@@ -9,6 +9,7 @@ use std::{
 };
 #[derive(Default)]
 struct Queue {
+    revision: u64,
     pending: Option<Project>,
     writing: bool,
     shutdown: bool,
@@ -126,8 +127,15 @@ impl Writer {
         }
     }
     pub fn enqueue(&self, p: &Project) {
-        self.shared.0.lock().unwrap().pending = Some(p.clone());
+        let mut queue = self.shared.0.lock().unwrap();
+        queue.revision = queue.revision.wrapping_add(1);
+        queue.pending = Some(p.clone());
+        drop(queue);
         self.shared.1.notify_one();
+    }
+    /// The revision increments when an edit is queued, even before it reaches disk.
+    pub(crate) fn revision(&self) -> u64 {
+        self.shared.0.lock().unwrap().revision
     }
     pub fn error(&self) -> Option<String> {
         self.shared.0.lock().unwrap().error.clone()

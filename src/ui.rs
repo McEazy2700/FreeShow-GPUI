@@ -41,7 +41,13 @@ pub(super) fn button(
         .when(!label.is_empty(), |d| {
             d.child(div().min_w_0().truncate().child(label))
         })
-        .on_click(cx.listener(move |d, _, w, cx| d.handle(cmd.clone(), w, cx)))
+        .on_click(cx.listener(move |d, e, w, cx| {
+            if let Cmd::Select(i) = &cmd {
+                d.project_click(*i, e, w, cx);
+            } else {
+                d.handle(cmd.clone(), w, cx);
+            }
+        }))
 }
 fn title(text: &'static str) -> Div {
     div()
@@ -64,7 +70,7 @@ fn input(f: &Field) -> Input {
 }
 
 #[derive(Clone)]
-struct DragShow(usize, String);
+struct DragShow(sections::Token, String);
 #[derive(Clone)]
 struct DragSlide(usize, String);
 fn ghost(name: &str) -> Div {
@@ -188,6 +194,9 @@ impl Desk {
                         .child(button(cx, "delete", "", Delete)),
                 );
         }
+        if self.project_home_visible() {
+            return self.project_home(pane, cx);
+        }
         let list = uniform_list(
             "order",
             self.order.rows.len(),
@@ -218,6 +227,7 @@ impl Desk {
                         };
                         let s = &d.project().shows[i];
 
+                        let token = d.order.token(i, s);
                         let active = d.selection.show == i;
                         row().w_full().h(px(30.)).child(
                             button(
@@ -238,21 +248,33 @@ impl Desk {
                                     d.open_context(context_menu::Target::Show(i), event, w, cx)
                                 }),
                             )
-                            .on_drag(DragShow(i, s.name().to_owned()), |info, _, _, cx| {
-                                cx.new(|_| info.clone())
-                            })
+                            .on_drag(
+                                DragShow(token.clone(), s.name().to_owned()),
+                                |info, _, _, cx| cx.new(|_| info.clone()),
+                            )
                             .drag_over::<DragShow>(|s, _, _, _| {
                                 s.bg(crate::theme::chrome(DARK))
                                     .border_color(crate::theme::chrome(PINK))
                             })
                             .on_drop(cx.listener(move |d, row: &DragShow, w, cx| {
-                                d.handle(ReorderShow(row.0, i), w, cx)
+                                d.handle(
+                                    ProjectRows(sections::Action::Drop(
+                                        row.0.clone(),
+                                        token.clone(),
+                                    )),
+                                    w,
+                                    cx,
+                                )
                             }))
                             .gap_3()
                             .justify_start()
                             .border_1()
                             .border_color(crate::theme::chrome(if active { PINK } else { LIGHT }))
                             .when(active, |x| x.bg(crate::theme::chrome(DARK)))
+                            .when(d.order.marked(i), |x| {
+                                x.bg(crate::theme::chrome(0x254760))
+                                    .border_color(crate::theme::chrome(0x67dcff))
+                            })
                             .when(
                                 d.screen
                                     .position
@@ -265,10 +287,20 @@ impl Desk {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(self.order.scroll.clone())
         .flex_1();
         pane.child(
             bar()
-                .child(button(cx, "folder", "", Open("Project")))
+                .child(if self.page == "Show" {
+                    button(
+                        cx,
+                        "back",
+                        "",
+                        Organize(organization::Action::Home(organization::Nav::Show)),
+                    )
+                } else {
+                    button(cx, "folder", "", Open("Project"))
+                })
                 .child(
                     button(cx, "", p.name.clone(), Drawer("Calendar"))
                         .flex_1()
@@ -278,13 +310,15 @@ impl Desk {
                 .child(button(cx, "add", "", New)),
         )
         .child(list)
-        .child(
+        .child(if self.order.has_marks() {
+            self.row_toolbar(cx)
+        } else {
             bar()
                 .child(button(cx, "up", "", Sort(-1)))
                 .child(button(cx, "down", "", Sort(1)))
                 .child(button(cx, "import", "", Open("Shows")))
-                .child(button(cx, "delete", "", Remove)),
-        )
+                .child(button(cx, "delete", "", Remove))
+        })
     }
     fn grid(&self, width: f32, cx: &Context<Self>) -> Div {
         let cols = self.project().cols;
@@ -583,7 +617,7 @@ impl Desk {
                     .child(format!("X {x:.0}   Y {y:.0}"))
                     .child(format!("{w:.0} × {h:.0}"))
                     .child("Drag to move. Resize with the pink handle.")
-                    .child("Ctrl-click items to change the selection. Shift snaps to the grid. Alt keeps proportions.")
+                    .child("Shift- or Ctrl-click to select. Shift-drag snaps. Alt keeps proportions. Arrows move 1 px, Ctrl+arrows 10. Escape deselects.")
                     .child(self.align_controls(cx))
                     .child(button(cx,"","Text controls",Position("text")))
                     .when(e.position.changed(),|v|v.child(button(cx,"undo","Reset positions",Position("reset"))))
@@ -1177,15 +1211,45 @@ impl Desk {
                 .child(title("Speaker notes"))
                 .child(input(&e.notes).h(px(67.))),
         )
-        .child(
-            bar()
-                .bg(crate::theme::chrome(PANEL))
-                .p_1()
-                .child(button(cx, "undo", tr("Undo"), Undo(false)))
-                .child(button(cx, "duplicate", tr("Duplicate"), Duplicate))
+        .child(bar().bg(crate::theme::chrome(PANEL)).p_1().when_else(
+            e.position.discard_pending,
+            |d| {
+                d.child(button(cx, "", "Keep editing", Position("keep")))
+                    .child(spacer())
+                    .child(
+                        button(cx, "", "Discard draft?", Position("confirm-discard"))
+                            .bg(crate::theme::chrome(RED)),
+                    )
+            },
+            |d| {
+                let compact = width < 500.;
+                d.child(button(
+                    cx,
+                    "undo",
+                    if compact { tr("") } else { tr("Undo") },
+                    Undo(false),
+                ))
+                .child(button(
+                    cx,
+                    "duplicate",
+                    if compact { tr("") } else { tr("Duplicate") },
+                    Duplicate,
+                ))
+                .when(e.changed(self.show(), cx), |d| {
+                    d.child(button(cx, "", "Discard", Position("discard")))
+                })
                 .child(spacer())
-                .child(button(cx, "save", "Apply changes", Apply).bg(crate::theme::chrome(LIGHT))),
-        )
+                .child(
+                    button(
+                        cx,
+                        "save",
+                        if compact { "Apply" } else { "Apply changes" },
+                        Apply,
+                    )
+                    .bg(crate::theme::chrome(LIGHT)),
+                )
+            },
+        ))
     }
     fn settings_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         let list = col()
@@ -1683,6 +1747,7 @@ impl Render for Desk {
             .text_color(crate::theme::chrome(TEXT))
             .bg(crate::theme::chrome(PANEL))
             .capture_key_down(cx.listener(Self::context_key))
+            .capture_key_down(cx.listener(Self::project_key))
             .capture_key_down(cx.listener(Self::inline_key))
             .on_key_down(cx.listener(Self::shortcut_key))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {

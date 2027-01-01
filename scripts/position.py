@@ -68,9 +68,18 @@ def run(binary,folder):
             c,d=marks(grab(desk,"position-resized"))
             print("Resized",c,d,flush=True)
             assert abs(c[0]-a[0])<4 and abs(c[2]-a[2]-20)<5 and abs(d[2]-b[2]-52)<5
+            # The canvas owns arrows. At 25% zoom a 10 px nudge is 2.5 screen pixels.
+            send("Control_L+Right")
+            time.sleep(.45)
+            nudged=marks(grab(desk,"position-nudge"))
+            for new,old in zip(nudged,(c,d)):
+                assert 1<=new[0]-old[0]<=4 and abs(new[1]-old[1])<=1
+            send("Control_L+z")
+            time.sleep(.45)
+            assert marks(grab(desk,"position-draft-undo"))==(c,d)
             # Align tops within the selection. Only the right-hand picture moves.
             assert d[1]-c[1]>15
-            drag(desk,(1043,645),(1043,645))
+            drag(desk,(1043,681),(1043,681))
             time.sleep(1.1)
             aligned=marks(grab(desk,"position-aligned"))
             print("Aligned",aligned,flush=True)

@@ -2,6 +2,8 @@
 //! smart searches are part of the project and use its regular undo/autosave.
 mod categories;
 mod panel;
+mod rail;
+pub(crate) use rail::Nav;
 mod shelf;
 #[cfg(test)]
 mod tests;
@@ -26,6 +28,7 @@ fn label(name: &str) -> Result<String> {
 }
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
+    Home(Nav),
     Filter(Filter),
     Page(usize),
     Picking,
@@ -62,18 +65,20 @@ pub(crate) struct State {
     folder: String,
     selection: Option<String>,
     name: Option<Field>,
+    rail: rail::Rail,
 }
 enum Request {
     Read,
     Change(Change),
-    Open(String),
+    Open(String, Option<String>),
 }
 enum Response {
     Index(Shelf),
-    Project(Project),
+    Project(String, Project, bool),
 }
 impl Desk {
     pub(crate) fn open_organization(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.organization.rail.hide();
         self.organization.page = 0;
         self.organization.picking = false;
         self.org_fields(w, cx);
@@ -103,7 +108,10 @@ impl Desk {
     }
     fn org_request(&mut self, req: Request, w: &mut Window, cx: &mut Context<Self>) {
         self.organization.busy = true;
-        if matches!(req, Request::Open(_)) {
+        let revision = self.writer.revision();
+        let from_rail = self.organization.rail.visible;
+        let generation = self.organization.rail.generation;
+        if matches!(req, Request::Open(..)) {
             self.import_target.invalidate();
         }
         let expected = self.import_target;
@@ -115,7 +123,14 @@ impl Desk {
                 Request::Change(change) => {
                     (*shelf).clone().update(&root, change).map(Response::Index)
                 }
-                Request::Open(key) => shelf.open(&root, &key).map(Response::Project),
+                Request::Open(key, version) => {
+                    let result = if let Some(id) = version.as_deref() {
+                        shelf.open_version(&root, &key, id)
+                    } else {
+                        shelf.open(&root, &key)
+                    };
+                    result.map(|p| Response::Project(key, p, version.is_some()))
+                }
             }
         });
         cx.spawn_in(w, async move |this, cx| {
@@ -130,13 +145,26 @@ impl Desk {
                             o.folder.clear();
                         }
                         o.shelf = Arc::new(s);
+                        o.rail.rebuild(&o.shelf);
+                        o.rail.form = false;
+                        o.rail.confirm = None;
                         o.selection = None;
                         o.loaded = true;
                         o.name = Some(field("", "Folder or project name", 1, w, cx));
                         o.page = 0;
                     }
-                    Ok(Response::Project(project)) => {
-                        if d.import_target != expected || d.page != "Organize" || !o.projects {
+                    Ok(Response::Project(key, project, history)) => {
+                        let still_here = if from_rail {
+                            d.page == "Show" && o.rail.visible && o.rail.generation == generation
+                        } else {
+                            d.page == "Organize" && o.projects
+                        };
+                        if d.import_target != expected
+                            || !still_here
+                            || d.locked
+                            || d.writer.revision() != revision
+                            || d.project_switch_guard(cx).is_err()
+                        {
                             d.status = "Open cancelled".into();
                         } else if let Err(e) = d.archive_session() {
                             d.status = format!("Cannot back up current project • {e}");
@@ -151,8 +179,15 @@ impl Desk {
                             d.drawer = "";
                             d.organization.filter = Filter::All;
                             d.changed(w, cx);
-                            d.status =
-                                "Opened an editable copy • previous service backed up".into();
+                            d.status = if history {
+                                "Opened an earlier version • saved project unchanged"
+                            } else {
+                                "Opened an editable copy • previous service backed up"
+                            }
+                            .into();
+                            if !history {
+                                d.org_request(Request::Change(Change::Opened(key)), w, cx);
+                            }
                         }
                     }
                 }
@@ -167,6 +202,12 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if let Action::Home(nav) = a {
+            return self.project_navigation(nav, w, cx);
+        }
+        if matches!(a, Action::Open(_) | Action::Create(true)) {
+            self.project_switch_guard(cx)?;
+        }
         let o = &mut self.organization;
         let f = o.filter.clone();
         let input = |s: &Option<Field>| -> Result<String> {
@@ -279,7 +320,7 @@ impl Desk {
                         o.name = Some(field("", "Folder or project name", 1, w, cx));
                         return Ok(());
                     }
-                    Action::Open(key) => Request::Open(key),
+                    Action::Open(key) => Request::Open(key, None),
                     Action::Create(is_project) => {
                         ensure!(o.loaded, "Reload the folder list");
                         let mut name = input(&o.name)?;

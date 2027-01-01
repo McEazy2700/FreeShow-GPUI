@@ -320,7 +320,7 @@ enum Cmd {
     ToggleEnd,
     Shift(i32),
     Reorder(usize, usize),
-    ReorderShow(usize, usize),
+    ProjectRows(sections::Action),
     New,
     NewProject,
     Archive,
@@ -363,6 +363,7 @@ enum Cmd {
     WeatherRequest(usize, weather::Request),
     RemoveWidget(usize),
     RemoveBox,
+    RemoveCanvas(std::collections::BTreeSet<usize>),
     Position(&'static str),
     TransitionEdit(bool, &'static str),
     Animate(animation::Action),
@@ -432,6 +433,7 @@ struct Editor {
     animation: animation::Draft,
     original_delays: [String; 2],
     chord_mode: bool,
+    canvas_focus: gpui::FocusHandle,
     drag: Option<position::Drag>,
     position: position::Group,
     title: Field,
@@ -494,6 +496,7 @@ impl Editor {
         });
         Self {
             chord_mode: false,
+            canvas_focus: cx.focus_handle(),
             drag: None,
             position: Default::default(),
             table,
@@ -552,10 +555,11 @@ impl Editor {
             .parse::<u64>()
             .map_err(|_| anyhow::anyhow!("Use whole seconds"))?;
         ensure!(seconds <= 86400, "Maximum 86400 seconds");
-        if self.position.changed() {
-            s.ensure_slide_editable(c)?;
-        }
-        if self.position.changed() && !self.item_changed(cx) && self.inline.is_none() {
+        position::validate(s, c)?;
+        if !self.item_changed(cx)
+            && self.inline.is_none()
+            && !self.position.moving_new_box(layer.item, c)
+        {
             // A media-only slide can have no editable text. Keep unrelated items untouched.
             let parent = string(&s.order()[c.index]["id"]).to_owned();
             let group = value(&self.group, cx);
@@ -567,7 +571,7 @@ impl Editor {
             s.data["slides"][&c.id]["notes"] = json!(value(&self.notes, cx));
         } else {
             ensure!(
-                s.data["slides"][&c.id]["items"][layer.item]["locked"] != true,
+                position::writable(&s.data["slides"][&c.id]["items"][layer.item]),
                 "This item is locked"
             );
             if let Some(inline) = &self.inline {
@@ -872,6 +876,7 @@ impl Desk {
             remote: None,
         };
         if saved.is_some() {
+            d.order.reveal(&d.selection.project, show);
             d.order.name = field(
                 d.project().section(show).unwrap_or(""),
                 "Section title",
@@ -1083,6 +1088,8 @@ impl Desk {
         }
         self.reset_editor(w, cx);
         self.order.refresh(&self.selection.project);
+        self.order
+            .reveal(&self.selection.project, self.selection.show);
         if self.finder.active {
             if self.organization.filter.label(self.project()).is_empty() {
                 self.organization.filter = organization::Filter::All;
@@ -1128,6 +1135,11 @@ impl Desk {
         self.screen.hold_slide(self.locked);
         self.guard_stage_chat();
         self.sync_marks();
+        if self.order.has_marks()
+            && (self.marks.active() || self.page != "Show" || self.project_home_visible())
+        {
+            self.order.clear_marks();
+        }
         self.tick_captions(cx);
         self.sync_context();
         if self.page != "Replace" {
@@ -1335,6 +1347,9 @@ impl Desk {
         self.sync(cx);
     }
     fn execute(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if self.discard_canvas(&cmd, w, cx) {
+            return Ok(());
+        }
         if !self.macros.dispatching {
             if matches!(cmd, Clear("All") | Lock | Quit | Page("Edit" | "Timeline")) {
                 self.macros.disarm();
@@ -1362,6 +1377,8 @@ impl Desk {
                     | Weather(_, _)
                     | RemoveWidget(_)
                     | AddBox
+                    | RemoveCanvas(_)
+                    | RemoveBox
                     | AddShape
                     | ShapeOrder(_)
                     | Quick(quickedit::Action::Open(_))
@@ -1377,7 +1394,9 @@ impl Desk {
                     | Section(_)
                     | Shift(_)
                     | Reorder(_, _)
-                    | ReorderShow(_, _)
+                    | ProjectRows(_)
+                    | Remove
+                    | Sort(_)
                     | Group(_)
                     | Layout(_)
                     | AddLayout
@@ -1430,6 +1449,9 @@ impl Desk {
             && matches!(
                 cmd,
                 Motion(_)
+                    | New
+                    | Planning
+                    | Section(_)
                     | Playback(_, _)
                     | MetroCue(_)
                     | Audio(_)
@@ -1456,6 +1478,9 @@ impl Desk {
             Profile(action) => self.profile_action(action, w, cx)?,
             Performance(action) => self.performance.command(action),
             Page(p) => {
+                if p != "Show" {
+                    self.leave_project_home();
+                }
                 if p == "Services" && self.services.is_none() && !self.locked {
                     self.services = Some(services::Panel::new(w, cx));
                 }
@@ -1530,18 +1555,14 @@ impl Desk {
                 self.drawer = "";
                 self.changed(w, cx);
             }
-            ReorderShow(from, to) => {
-                let n = self.project().shows.len();
-                ensure!(from < n && to < n, "Show no longer exists");
-                self.checkpoint();
-                let shows = &mut self.selection.project.shows;
-                let old = shows.remove(from);
-                shows.insert(to, old);
-                self.selection.show = to;
-                self.selection.cue = 0;
-                self.changed(w, cx);
-            }
+            ProjectRows(action) => self.row_action(action, w, cx)?,
+            Sort(step) => self.order_command(sections::Change::Step(step < 0), w, cx)?,
+            Remove => self.order_command(sections::Change::Remove, w, cx)?,
             Section(remove) => {
+                ensure!(
+                    !sections::locked(self.project(), self.show()),
+                    "This project entry is locked"
+                );
                 let mut project = self.project().clone();
                 let name = value(&self.order.name, cx);
                 project.set_section(self.selection.show, (!remove).then_some(name.as_str()))?;
@@ -1552,8 +1573,11 @@ impl Desk {
             Fold(i) => self.order.toggle(&self.selection.project, i),
             Bulk(action) => self.bulk_action(action, w, cx)?,
             Select(i) => {
+                self.leave_project_home();
                 self.marks = Default::default();
                 ensure!(i < self.project().shows.len(), "Show no longer available");
+                self.order.clear_marks();
+                self.order.reveal(&self.selection.project, i);
                 self.order.name = field(
                     self.project().section(i).unwrap_or(""),
                     "Section title",
@@ -1652,6 +1676,9 @@ impl Desk {
             }
             Dismiss => {}
             Undo(redo) => {
+                if self.canvas_history(redo, cx)? {
+                    return Ok(());
+                }
                 let Some(next) = (if redo { &mut self.redo } else { &mut self.undo }).pop() else {
                     return Ok(());
                 };
@@ -1785,7 +1812,20 @@ impl Desk {
                 self.status =
                     "Loaded chart data. Choose a type below the chart number to update it.".into();
             }
-            Table(action) => self.table_command(action, w, cx)?,
+            Table(action) => {
+                if !matches!(action, table::Action::Select(_)) {
+                    position::validate(self.show(), self.cue())?;
+                    if let table::Action::Remove(id) = &action {
+                        ensure!(
+                            position::writable(
+                                &self.show().data["slides"][&self.cue().id]["items"][*id]
+                            ),
+                            "This table is read-only"
+                        );
+                    }
+                }
+                self.table_command(action, w, cx)?;
+            }
             Shape(a) => self.shape_command(a)?,
             BoxAt(n) => self.editor = Editor::at(self.show(), self.cue(), n, w, cx),
             Animate(action) => self
@@ -1822,8 +1862,12 @@ impl Desk {
             }
             Position("reset") => self.editor.position_reset(),
             Position("text") => self.editor.position.clear_selection(),
-            Position(op) if self.editor.position.active() => self.editor.align_items(op)?,
+            Position(op) if self.editor.position.active() => {
+                self.editor.check_targets(self.show())?;
+                self.editor.align_items(op)?;
+            }
             Position(region) => {
+                self.editor.check_targets(self.show())?;
                 self.editor.position_preset(match region {
                     "Top" => [50., 50., 1820., 270.],
                     "Bottom" => [50., 760., 1820., 270.],
@@ -1853,25 +1897,14 @@ impl Desk {
                 self.writer.enqueue(self.project());
                 self.reveal();
             }
-            New | Remove | Sort(_) | Planning | AddOverlay => {
-                let i = self.selection.show;
+            New | Planning | AddOverlay => {
+                sections::writable(self.project())?;
                 let mut project = self.project().clone();
                 match cmd {
                     New => {
                         project.shows.push(Arc::new(Show::new("New show", &[])));
                         self.page = "Edit";
                         self.drawer = "";
-                    }
-                    Remove => {
-                        ensure!(project.shows.len() > 1, "Keep at least one show");
-                        project.detach_show(i)?;
-                        self.page = "Show";
-                    }
-                    Sort(delta) => {
-                        let j = i
-                            .saturating_add_signed(delta as isize)
-                            .min(project.shows.len() - 1);
-                        project.shows.swap(i, j);
                     }
                     Planning => {
                         let date = value(&self.date, cx);
@@ -1890,18 +1923,9 @@ impl Desk {
                     _ => unreachable!(),
                 }
                 self.checkpoint();
-                match cmd {
-                    Sort(delta) => {
-                        self.selection.show = i
-                            .saturating_add_signed(delta as isize)
-                            .min(project.shows.len() - 1)
-                    }
-                    New => {
-                        self.selection.show = project.shows.len() - 1;
-                        self.selection.cue = 0;
-                    }
-                    Remove => self.selection.cue = 0,
-                    _ => {}
+                if matches!(cmd, New) {
+                    self.selection.show = project.shows.len() - 1;
+                    self.selection.cue = 0;
                 }
                 self.selection.project = project;
                 self.changed(w, cx);
@@ -1909,7 +1933,10 @@ impl Desk {
             _ => {
                 let mut s = self.show().clone();
                 let c = &s.cues[self.selection.cue].clone();
-                ensure!(s.data["locked"] != true, "This show is locked");
+                ensure!(
+                    !sections::locked(self.project(), self.show()),
+                    "This project entry is locked"
+                );
                 let mut selected = self.selection.cue;
                 let mut moved_to = None;
                 let group = match &cmd {
@@ -1925,6 +1952,31 @@ impl Desk {
                     Crop(_) => Some(self.editor.position.ids.clone()),
                     _ => None,
                 };
+                let item_edit = matches!(
+                    cmd,
+                    Apply
+                        | ChordShow(_)
+                        | Indicator(..)
+                        | Symbol(_)
+                        | Visualizer(_)
+                        | Caption(_)
+                        | Chart(..)
+                        | Filter(_)
+                        | CameraBox(_)
+                        | Crop(_)
+                        | Widget(_)
+                        | MetroCue(_)
+                        | Weather(..)
+                        | RemoveWidget(_)
+                        | AddBox
+                        | AddShape
+                        | ShapeOrder(_)
+                        | RemoveCanvas(_)
+                        | RemoveBox
+                );
+                if item_edit {
+                    position::validate(&s, c)?;
+                }
                 let shifting = matches!(cmd, ChordShow(_));
                 let mut selected_box = 0;
                 let table_cursor = if matches!(cmd, Apply) {
@@ -2070,13 +2122,15 @@ impl Desk {
                         s.edit(c, &layer, &c.group, &c.notes, true)?;
                     }
                     RemoveBox => {
-                        let items = s.data["slides"][&c.id]["items"]
-                            .as_array_mut()
-                            .ok_or_else(|| anyhow::anyhow!("Missing items"))?;
-                        let item = self.editor.style.item;
-                        ensure!(item < items.len(), "No text box selected");
-                        ensure!(items[item]["locked"] != true, "This item is locked");
-                        items.remove(item);
+                        position::remove(
+                            &mut s,
+                            c,
+                            &[self.editor.style.item].into_iter().collect(),
+                        )?;
+                    }
+                    RemoveCanvas(ids) => {
+                        position::remove(&mut s, c, &ids)?;
+                        self.status = format!("Removed {} item(s)", ids.len());
                     }
                     ChordShow(step) => {
                         selected_box = c
@@ -2221,6 +2275,9 @@ impl Desk {
                         s.data["settings"]["activeLayout"] = json!(key);
                     }
                     _ => unreachable!(),
+                }
+                if item_edit {
+                    position::protected_intact(self.show(), &s, c)?;
                 }
                 s.data["timestamps"]["modified"] = json!(chrono::Utc::now().timestamp_millis());
                 s.compile()?;

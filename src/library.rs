@@ -275,6 +275,7 @@ impl Desk {
                 std::fs::copy(current, dest)?;
             }
         }
+        self.leave_project_home();
         // Every successful New/Open, including a project opened from the
         // catalog or organizer, passes this boundary just before replacement.
         self.import_target.invalidate();

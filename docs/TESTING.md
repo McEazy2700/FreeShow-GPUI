@@ -20,6 +20,9 @@ The [1,000-key run on 12b0ae4](rehearsal-soak.json) completed all 200 navigation
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| [Saved projects](project-folders.png) | A private profile contains a project nested in an older folder index. The test marks a template, confirms an update, reviews history, reopens the current copy and verifies that the original file remains unchanged. | Large collections on removable media and concurrent Windows operators. |
+| [Order of service](project-rows.png) | A native pointer and keyboard test marks a range, moves items, confirms removal, checks two Undo steps, drags across a locked row, duplicates one show and verifies identical audience frames. | Multi-monitor drag across workspaces and screen readers. |
+| [Canvas keyboard](position-nudge.png) | Ctrl+Right after a grouped resize moves both items by ten design pixels. Undo restores both bounding boxes before alignment and Apply. Focused-field and protected-item checks run in the operator exercise. | Layouts other than the tested keyboard and high-DPI hardware. |
 | Slide item editing | [Position](position.png) uses real Ctrl-click, drag, resize, alignment and Undo on a text panel and a picture. [Image crops](crop.png) exercise 192 pixel samples including malformed crops. | High DPI and pen input on Windows. |
 | Planning Center | [Synthetic plan](services.png) through the GTK file chooser, matching two local shows, one unmatched media item, omitted private description and Undo. Tests cover paging, fixed origin and malformed metadata. | No live Planning Center credentials used. |
 | Positioned video | [Two crops of one moving source](positioned-video.png). Verified synchronized frames, lock, media visibility, retake and revocation. [Independent trims](video-trims.png) show a loop on the left and a held frame on the right. | Physical multi-output timing and hardware decoding. |

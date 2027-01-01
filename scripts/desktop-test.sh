@@ -37,6 +37,8 @@ xvfb-run -a -s "-screen 0 1920x1280x24 -nolisten tcp" dbus-run-session -- bash s
 /usr/bin/python3 scripts/rehearsal.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/arrangement.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/live_api.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/project_home.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/project_rows.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/selection.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/context_menu.py "$1" target/debug/freeshow-gpui

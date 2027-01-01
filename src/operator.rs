@@ -122,7 +122,7 @@ fn operator_windows() {
                         {
                             return false;
                         }
-                        if (102..=109).contains(&step) && !desk.read(cx).organization_ready() {
+                        if ((102..=109).contains(&step) || (256..=265).contains(&step)) && !desk.read(cx).organization_ready() {
                             return false;
                         }
                         if (114..=120).contains(&step) && !desk.read(cx).quick_ready() {
@@ -170,7 +170,9 @@ fn operator_windows() {
                                         d.playlists_check(w, cx);
                                         d.obs_check(w, cx);
                                         d.shortcuts_check(w, cx);
+                                        d.canvas_check(w, cx);
                                         d.api_check(w, cx);
+                                        d.exercise_project_rows(w,cx);
                                         d.exercise_api_arrangement(w,cx);
                                         d.change_variable_check(w, cx);
                                         d.captions_check(w, cx);
@@ -479,7 +481,8 @@ fn operator_windows() {
                                     237..=241 => d.exercise_subscriptions(step - 237, w, cx),
                                     242..=247 => d.exercise_feeds(step - 242, w, cx),
                                     248..=254 => d.exercise_interaction(step-248,w,cx),
-                                    255 => {
+                                    255..=265 => d.exercise_project_home(step-255,w,cx),
+                                    266 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -489,7 +492,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 255 {
+                if step == 266 {
                     break;
                 }
                 if advance {
