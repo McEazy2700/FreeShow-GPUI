@@ -1,12 +1,17 @@
-//! Private, single-peer messages. This module never accesses project data,
-//! dynamic fields, remote-control commands, media or the audience screen.
+//! Private stage link. An encrypted chat alone never authorizes a stage view.
+pub(super) mod mirror;
+use mirror::{Choice, Mode};
 mod wire;
-use super::{Action, Designer};
+use super::{Action, Cache, Designer, Layout};
 use crate::{Desk, Field, field, value};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::{AppContext, ClipboardItem, Context, Window};
 use gpui_component::input::InputState;
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Weak},
+    time::Instant,
+};
 use wire::{Event, Invitation, Link};
 use zeroize::Zeroizing;
 
@@ -51,6 +56,8 @@ pub(super) enum Panel {
         session: Link,
         composer: Field,
         unread: u16,
+        cache: Cache,
+        project: Option<Weak<crate::Show>>,
     },
 }
 impl Panel {
@@ -59,7 +66,15 @@ impl Panel {
             session,
             composer: field("", "New message for both stages", 1, w, cx),
             unread: 0,
+            cache: Cache::default(),
+            project: None,
         }
+    }
+    pub fn followed(&self) -> Option<(Arc<Layout>, Cache)> {
+        let Self::Live { session, cache, .. } = self else {
+            return None;
+        };
+        Some((session.mirror.received.clone()?, cache.clone()))
     }
     pub fn clear_draft(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         if let Self::Live { composer, .. } = self {
@@ -83,6 +98,9 @@ impl Designer {
     pub(crate) fn chat_connected(&self) -> bool {
         matches!(self.link, Panel::Live { .. })
     }
+    pub(super) fn can_share_stage(&self) -> bool {
+        self.active().items.iter().any(mirror::supported)
+    }
     fn stop_link(&mut self) {
         if self.chat_connected() {
             self.posted.unpair();
@@ -91,7 +109,11 @@ impl Designer {
     }
     fn drain_link(&mut self, on_stage: bool) -> Result<bool> {
         let Panel::Live {
-            session, unread, ..
+            session,
+            unread,
+            cache,
+            project,
+            ..
         } = &mut self.link
         else {
             return Ok(false);
@@ -102,6 +124,13 @@ impl Designer {
             changed = true;
             match e {
                 Event::Ready(_) => {}
+                Event::Stage(signal) => {
+                    session.mirror.receive(signal)?;
+                    if session.mirror.mode == Mode::Chat {
+                        *cache = Cache::default();
+                        *project = None;
+                    }
+                }
                 Event::Posted(text) => self.posted.push(true, format!("You · {text}")),
                 Event::Incoming(text) => {
                     self.posted.push(true, format!("Peer · {text}"));
@@ -111,12 +140,31 @@ impl Designer {
                 }
             }
         }
+        ensure!(
+            !session.mirror.expired(Instant::now()),
+            "Stage view expired"
+        );
         Ok(changed)
     }
 }
 
 impl Desk {
     pub(crate) fn guard_stage_chat(&mut self) {
+        // Sharing is tied to the current project. Never carry consent over
+        // to a new project. Replacing the first show also ends the link.
+        if let Panel::Live {
+            project: Some(anchor),
+            ..
+        } = &self.designer.link
+            && !self
+                .project()
+                .shows
+                .first()
+                .is_some_and(|s| anchor.as_ptr() == Arc::as_ptr(s))
+        {
+            self.designer.stop_link();
+            return;
+        }
         let d = &mut self.designer;
         if matches!(d.link, Panel::Off) {
             return;
@@ -141,7 +189,18 @@ impl Desk {
         if !self.designer.chat_connected() {
             return true;
         }
-        match self.designer.drain_link(self.page == "Stage") {
+        let update = self.designer.drain_link(self.page == "Stage").and_then(|changed| {
+            let now = Instant::now();
+            if matches!(&self.designer.link, Panel::Live { session, .. } if session.mirror.due(now)) {
+                let scene = self.stage_snapshot().context("Stage unavailable")?;
+                let frame = scene.stage_frame(&self.screen);
+                if let Panel::Live { session, .. } = &mut self.designer.link {
+                    session.update_stage(now, frame)?;
+                }
+            }
+            Ok(changed)
+        });
+        match update {
             Ok(changed) => changed,
             Err(_) => {
                 self.designer.stop_link();
@@ -160,6 +219,20 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         use Action::*;
+        let anchor = if matches!(action, ShareStage(Choice::Review | Choice::Follow)) {
+            ensure!(
+                self.designer.can_share_stage() || matches!(action, ShareStage(Choice::Follow)),
+                "Select a layout containing stage text"
+            );
+            Some(Arc::downgrade(
+                self.project()
+                    .shows
+                    .first()
+                    .context("Project unavailable")?,
+            ))
+        } else {
+            None
+        };
         let d = &mut self.designer;
         if matches!(action, StopLink) {
             d.stop_link();
@@ -170,6 +243,26 @@ impl Desk {
             "Unlock Stage and select a saved chat layout"
         );
         match (&mut d.link, action) {
+            (
+                Panel::Live {
+                    session,
+                    cache,
+                    project,
+                    ..
+                },
+                ShareStage(choice),
+            ) => {
+                if let Err(error) = session.choose(choice) {
+                    d.stop_link();
+                    return Err(error);
+                }
+                if choice == Choice::Stop {
+                    *cache = Cache::default();
+                    *project = None;
+                } else if let Some(anchor) = anchor {
+                    *project = Some(anchor);
+                }
+            }
             (Panel::Off, SetupLink) => d.link = Panel::setup(w, cx),
             (Panel::Setup { interface, .. }, HostLink) => {
                 let session = Link::host(&value(interface, cx))?;

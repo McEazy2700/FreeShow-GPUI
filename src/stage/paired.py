@@ -71,15 +71,15 @@ sys.exit(0 if ok else 1)
     assert result.returncode==0,"Expected only the synthetic loopback address or invitation"
 
 
-def button(win,label,case,peer=False):
-    color=(35,97,90) if peer else (52,54,74)
+def button(win,label,case,peer=False,stop=False):
+    color=(132,43,70) if stop else (35,97,90) if peer else (52,54,74)
     xt.XTestFakeMotionEvent(display,0,525,123,0)
     x.XFlush(display)
     cache={}
     def locate():
         pic=grab(win,"paired-"+case)
         pixels=pic.load()
-        for y in range(149,320):
+        for y in range(149,420):
             left=None
             for pos in range(231,pic.width-240):
                 if pixels[pos,y]==color:
@@ -101,7 +101,7 @@ def button(win,label,case,peer=False):
 
 
 @contextmanager
-def operator(root,binary,role):
+def operator(root,binary,role,layout=None):
     folder=root/role
     profile=folder/"FreeShow-GPUI"
     profile.mkdir(parents=True)
@@ -109,7 +109,8 @@ def operator(root,binary,role):
     fixture(path)
     chat=dict(kind="Chat",rect=[100,80,1720,920],size=132,bold=True,fg=0xffdc88,
               align="center",visible=True,label="")
-    layout=dict(name="Presenter",items=[chat],background=0x161624)
+    if layout is None:
+        layout=dict(name="Presenter",items=[chat],background=0x161624)
     (profile/"stages.json").write_text(json.dumps(dict(active=0,layouts=[layout])))
     env=dict(os.environ,XDG_DATA_HOME=str(folder),XDG_CONFIG_HOME=str(folder/"config"),
              FREESHOW_FRAME_PROBE="1",LP_NUM_THREADS="2")

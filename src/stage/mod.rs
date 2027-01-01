@@ -23,6 +23,7 @@ use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    ShareStage(link::mirror::Choice),
     SetupLink,
     HostLink,
     ReviewLink,
@@ -396,7 +397,8 @@ impl Desk {
         let d = &mut self.designer;
         let confirmed = std::mem::take(&mut d.confirm);
         match action {
-            SetupLink | HostLink | ReviewLink | JoinLink | CopyLink | SendLink | StopLink => {
+            ShareStage(_) | SetupLink | HostLink | ReviewLink | JoinLink | CopyLink | SendLink
+            | StopLink => {
                 return self.link_action(action, w, cx);
             }
             SendChat | ClearChat => {

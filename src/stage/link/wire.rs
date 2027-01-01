@@ -1,6 +1,7 @@
 //! A single authenticated chat peer, never an application command channel.
 //! All socket I/O and Noise handshaking run on a bounded background worker.
 //! An invitation is a bearer secret. It has no Debug/serde implementation.
+use super::mirror::{Choice, Frame, Mirror, Signal};
 use anyhow::{Context, Result, bail, ensure};
 use snow::{Builder, TransportState};
 use std::{
@@ -17,7 +18,9 @@ use zeroize::Zeroizing;
 
 const PREFIX: &str = "FS-STAGE1-";
 const PROTOCOL: &str = "Noise_NNpsk2_25519_ChaChaPoly_SHA256";
-const MAX_FRAME: usize = 1024;
+// Snow's 16-bit transport limit includes its 16-byte authentication tag.
+const MAX_FRAME: usize = 48 * 1024;
+const HANDSHAKE_FRAME: usize = 1024;
 const HANDSHAKE: Duration = Duration::from_secs(3);
 const IO: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(50);
@@ -90,18 +93,25 @@ pub(in crate::stage) enum Event {
     Ready(Ipv4Addr),
     Posted(String),
     Incoming(String),
+    Stage(Signal),
+}
+
+enum Outgoing {
+    Chat(String),
+    Stage(Vec<u8>),
 }
 
 struct Worker {
     stop: Arc<AtomicBool>,
     events: SyncSender<Event>,
-    outbound: Receiver<String>,
+    outbound: Receiver<Outgoing>,
 }
 pub(in crate::stage) struct Link {
+    pub mirror: Mirror,
     pub invite: Option<Invitation>,
     pub connected: Option<Ipv4Addr>,
     events: Receiver<Event>,
-    outbound: SyncSender<String>,
+    outbound: SyncSender<Outgoing>,
     stop: Arc<AtomicBool>,
 }
 impl Drop for Link {
@@ -131,6 +141,7 @@ impl Link {
                 let _ = task(worker);
             })?;
         Ok(Self {
+            mirror: Mirror::new(invite.is_some()),
             invite,
             events,
             connected: None,
@@ -181,8 +192,28 @@ impl Link {
     pub fn post(&self, s: &str) -> Result<()> {
         ensure!(self.connected.is_some(), "Stage chat is not connected");
         self.outbound
-            .try_send(message(s)?.to_owned())
+            .try_send(Outgoing::Chat(message(s)?.to_owned()))
             .map_err(|_| anyhow::anyhow!("Stage chat busy or disconnected"))
+    }
+    fn send_signal(&self, signal: Option<Signal>) -> Result<()> {
+        let Some(signal) = signal else { return Ok(()) };
+        // A leading NUL is disjoint from the original validated single-line
+        // chat protocol. Invalid data is never interpreted as a chat message.
+        let mut frame = vec![0];
+        serde_json::to_writer(&mut frame, &signal)?;
+        ensure!(frame.len() <= MAX_FRAME - 16, "Stage view too large");
+        self.outbound
+            .try_send(Outgoing::Stage(frame))
+            .map_err(|_| anyhow::anyhow!("Stage link busy or disconnected"))
+    }
+    pub fn choose(&mut self, choice: Choice) -> Result<()> {
+        ensure!(self.connected.is_some(), "Stage link is not connected");
+        let signal = self.mirror.choose(choice)?;
+        self.send_signal(signal)
+    }
+    pub fn update_stage(&mut self, now: Instant, frame: Frame) -> Result<()> {
+        let signal = self.mirror.prepare(now, frame)?;
+        self.send_signal(signal)
     }
     pub fn receive(&mut self) -> Result<Option<Event>> {
         match self.events.try_recv() {
@@ -241,12 +272,17 @@ impl Worker {
         let mut received = start;
         let mut interval = start;
         let mut count = 0;
-        let mut output = [0u8; MAX_FRAME];
-        let mut input = [0u8; MAX_FRAME];
+        let mut output = vec![0u8; MAX_FRAME];
+        let mut input = vec![0u8; MAX_FRAME];
         while start.elapsed() < SESSION && received.elapsed() < HEARTBEAT * 3 {
             stream.check(start + SESSION)?;
             match self.outbound.try_recv() {
-                Ok(line) => {
+                Ok(Outgoing::Stage(frame)) => {
+                    let n = noise.write_message(&frame, &mut output)?;
+                    stream.send(&output[..n], Instant::now() + IO)?;
+                    sent = Instant::now();
+                }
+                Ok(Outgoing::Chat(line)) => {
                     let n = noise.write_message(line.as_bytes(), &mut output)?;
                     stream.send(&output[..n], Instant::now() + IO)?;
                     self.dispatch(Event::Posted(line))?;
@@ -276,7 +312,10 @@ impl Worker {
             ensure!(count <= 16, "Too many stage frames");
             let n = noise.read_message(stream.read_frame(Instant::now() + IO)?, &mut input)?;
             received = Instant::now();
-            if n > 0 {
+            if n > 0 && input[0] == 0 {
+                let signal = serde_json::from_slice(&input[1..n])?;
+                self.dispatch(Event::Stage(signal))?;
+            } else if n > 0 {
                 let text = message(std::str::from_utf8(&input[..n])?)?;
                 self.dispatch(Event::Incoming(text.to_owned()))?;
             }
@@ -295,7 +334,7 @@ fn retry(e: &io::Error) -> bool {
 struct Channel<'a> {
     socket: TcpStream,
     stop: &'a AtomicBool,
-    frame: [u8; MAX_FRAME],
+    frame: Vec<u8>,
 }
 impl<'a> Channel<'a> {
     fn new(socket: TcpStream, stop: &'a AtomicBool) -> Result<Self> {
@@ -306,7 +345,7 @@ impl<'a> Channel<'a> {
         Ok(Self {
             socket,
             stop,
-            frame: [0; MAX_FRAME],
+            frame: vec![0; HANDSHAKE_FRAME],
         })
     }
     fn check(&self, until: Instant) -> Result<()> {
@@ -332,7 +371,7 @@ impl<'a> Channel<'a> {
     fn read_frame(&mut self, until: Instant) -> Result<&[u8]> {
         self.read_exact(2, until)?;
         let n = u16::from_be_bytes([self.frame[0], self.frame[1]]) as usize;
-        ensure!((1..=MAX_FRAME).contains(&n), "Invalid stage frame");
+        ensure!((1..=self.frame.len()).contains(&n), "Invalid stage frame");
         self.read_exact(n, until)?;
         Ok(&self.frame[..n])
     }
@@ -363,7 +402,7 @@ impl<'a> Channel<'a> {
         } else {
             builder.build_responder()?
         };
-        let mut buf = [0u8; MAX_FRAME];
+        let mut buf = [0u8; HANDSHAKE_FRAME];
         for writing in [client, !client] {
             if writing {
                 let n = state.write_message(&[], &mut buf)?;
@@ -385,6 +424,7 @@ impl<'a> Channel<'a> {
                 ensure!(&buf[..n] == PREFIX.as_bytes(), "Invalid stage confirmation");
             }
         }
+        self.frame.resize(MAX_FRAME, 0);
         Ok(noise)
     }
 }
@@ -478,6 +518,58 @@ mod tests {
         assert!(matches!(next(&mut b), Ok(Event::Posted(_))));
         drop(a);
         assert!(next(&mut b).is_err());
+    }
+
+    #[test]
+    fn paired_stage_content_needs_two_consents_and_stops_without_ending_chat() {
+        use crate::stage::layout::{Item, Kind, Layout};
+        use std::borrow::Cow;
+        let mut host = host();
+        let mut guest = Link::join(invitation(&host)).unwrap();
+        ready(&mut host);
+        ready(&mut guest);
+        let layout = Layout {
+            items: vec![
+                Item::new(Kind::Current),
+                Item::new(Kind::Notes),
+                Item::new(Kind::Chat),
+            ],
+            ..Default::default()
+        };
+        let frame = || {
+            Frame::capture(&layout, |i, _| {
+                if i == 0 {
+                    Cow::Owned("A".repeat(2048))
+                } else {
+                    Cow::Borrowed("Private rehearsal")
+                }
+            })
+        };
+        fn transfer(to: &mut Link) {
+            let Event::Stage(signal) = next(to).unwrap() else {
+                panic!("Expected stage signal")
+            };
+            to.mirror.receive(signal).unwrap();
+        }
+        assert!(host.update_stage(Instant::now(), frame()).is_err());
+        host.choose(Choice::Review).unwrap();
+        host.choose(Choice::Offer).unwrap();
+        transfer(&mut guest);
+        assert!(guest.mirror.received.is_none());
+        assert!(host.update_stage(Instant::now(), frame()).is_err());
+        guest.choose(Choice::Follow).unwrap();
+        transfer(&mut host);
+        host.update_stage(Instant::now(), frame()).unwrap();
+        transfer(&mut guest);
+        let view = guest.mirror.received.as_ref().unwrap();
+        assert_eq!(view.items[0].label.len(), 2048);
+        assert_eq!(view.items[1].label, "Private rehearsal");
+        assert_eq!(view.items[2].label, "");
+        host.choose(Choice::Stop).unwrap();
+        transfer(&mut guest);
+        assert!(guest.mirror.received.is_none());
+        guest.post("Ready").unwrap();
+        assert!(matches!(next(&mut host), Ok(Event::Incoming(v)) if v=="Ready"));
     }
 
     #[test]

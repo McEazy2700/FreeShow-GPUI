@@ -61,7 +61,13 @@ impl Desk {
         else {
             return head;
         };
-        let label = if *unread > 0 {
+        let label = if session.mirror.mode == super::link::mirror::Mode::Active {
+            if session.mirror.host {
+                "Sharing stage".into()
+            } else {
+                "Viewing stage".into()
+            }
+        } else if *unread > 0 {
             format!("Stage • {unread} new")
         } else if session.connected.is_some() {
             "Stage linked".into()
@@ -119,13 +125,35 @@ impl Desk {
             Panel::Live { session, composer, .. } => {
                 if let Some(ip) = session.connected {
                     let status = format!("Linked to {ip} • encrypted • both stages see these messages");
-                    stack
+                    let paired = stack
                         .child(band().child(hint(status)).child(button(cx, "Stop link", StopLink)))
                         .child(
                             band()
                                 .child(div().flex().flex_1().min_w(px(142.)).child(Input::new(composer).w_full()))
                                 .child(button(cx, "Send to peer", SendLink).bg(rgb(0x23615a))),
-                        )
+                        );
+                    use super::link::mirror::{Choice, Mode};
+                    let choose = |label: &'static str, choice| button(cx, label, ShareStage(choice));
+                    match (session.mirror.host, session.mirror.mode) {
+                        (true, Mode::Chat) if self.designer.can_share_stage() =>
+                            paired.child(band().child(choose("Share layout…", Choice::Review))
+                                .child(hint("Only chat is shared."))),
+                        (_, Mode::Chat) => paired,
+                        (_, Mode::Review) => paired
+                            .child(hint("Offer the visible stage text, including private notes, upcoming cues and live fields, to this peer? Future cues are shared until stopped. Media and local chat stay private."))
+                            .child(band().child(choose("Offer with notes", Choice::Offer))
+                                .child(choose("Cancel", Choice::Stop))),
+                        (true, Mode::Offered) => paired.child(band()
+                            .child(hint("Waiting for the peer to accept. No stage content sent."))
+                            .child(choose("Cancel offer", Choice::Stop))),
+                        (false, Mode::Offered) => paired
+                            .child(hint("Replace your preview and primary stage window with the host’s text and private notes? Your audience and other stages stay local."))
+                            .child(band().child(choose("View stage", Choice::Follow))
+                                .child(choose("Decline", Choice::Stop))),
+                        (host, Mode::Active) => paired.child(band()
+                            .child(choose(if host { "Stop sharing" } else { "Stop viewing" }, Choice::Stop).bg(rgb(0x842b46)))
+                            .child(hint(if host { "Sharing stage text and notes" } else { "Following host on primary stage only" }))),
+                    }
                 } else if let Some(invite) = &session.invite {
                     let notice = "One use. Anyone with this invitation can join and post to your stage. Share it privately and clear the clipboard.";
                     stack
