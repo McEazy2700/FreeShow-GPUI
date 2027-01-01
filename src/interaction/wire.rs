@@ -46,7 +46,10 @@ enum Reply {
 
 fn random_id() -> Result<String> {
     let mut bytes = [0; 16];
-    rustls::crypto::ring::default_provider()
+    // Only the OS-backed RNG is used here, never the TLS algorithm list.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    provider
         .secure_random
         .fill(&mut bytes)
         .map_err(|_| anyhow::anyhow!("Cannot create a private session identifier"))?;
