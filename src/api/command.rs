@@ -242,7 +242,13 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             && data.get("callbackUrl").is_none(),
         "Local transport only"
     );
-    if action=="close"{ensure!(data.as_object().is_some_and(|m|m.len()==1),"Unexpected options");return Ok(Command::Close);}
+    if action == "close" {
+        ensure!(
+            data.as_object().is_some_and(|m| m.len() == 1),
+            "Unexpected options"
+        );
+        return Ok(Command::Close);
+    }
     let id = || text(data, "id");
     let value = || text(data, "value");
     let show_name = || by_name(p, value()?);
@@ -275,7 +281,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             return Ok(Command::Arrangement(arrangement::parse(data)?));
         }
         "start_audio_stream" => {
-            return Ok(Command::AudioStream(crate::audio::StreamRequest::parse(data)?));
+            return Ok(Command::AudioStream(crate::audio::StreamRequest::parse(
+                data,
+            )?));
         }
         "start_camera" | "start_screen" | "show_live_source" => {
             return Ok(Command::LiveSource(crate::live::SourceRequest::parse(
@@ -594,7 +602,14 @@ impl Desk {
                 self.api.owns_lock = desired;
             }
             _ if self.locked => anyhow::bail!("Output locked"),
-            Command::Close=>{ensure!(self.api_running()&&queued.is_some(),"Live request required");self.api.close.ask(Instant::now())?;cx.notify();},
+            Command::Close => {
+                ensure!(
+                    self.api_running() && queued.is_some(),
+                    "Live request required"
+                );
+                self.api.close.ask(Instant::now())?;
+                cx.notify();
+            }
             Command::Http(request) => self.emit_reviewed(request, queued, cx)?,
             Command::Live(live) => self.api_live(live)?,
             Command::Scripture(data) => self.api_scripture(&data, w, cx)?,

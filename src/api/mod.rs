@@ -11,10 +11,10 @@ mod command;
 mod content;
 mod emitters;
 mod live;
-mod panel;
-mod projects;
 #[cfg(test)]
 mod macro_checks;
+mod panel;
+mod projects;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -71,7 +71,7 @@ impl Panel {
         self.chat = chat::Chat::new(w, cx);
         self.emitter = emitters::Editor::new(w, cx);
         self.http_open = false;
-        self.close=Default::default();
+        self.close = Default::default();
         self.obs_session = Default::default();
         self.playback = Default::default();
         self.thumbnails.stop(w);
@@ -154,7 +154,13 @@ impl Desk {
             self.api.clients = clients;
             cx.notify();
         }
-        if self.api.close.expire(Instant::now(),self.locked||self.page=="Edit"){cx.notify();}
+        if self
+            .api
+            .close
+            .expire(Instant::now(), self.locked || self.page == "Edit")
+        {
+            cx.notify();
+        }
         if self.guard_emitter() {
             cx.notify();
         }

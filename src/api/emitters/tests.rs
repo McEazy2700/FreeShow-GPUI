@@ -1,6 +1,6 @@
-use super::{Grant,Signal,Request,client};
-use std::time::{Instant,Duration};
+use super::{Grant, Request, Signal, client};
 use serde_json::json;
+use std::time::{Duration, Instant};
 use std::{
     io::{Read, Write},
     net::TcpListener,
