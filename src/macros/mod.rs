@@ -5,6 +5,8 @@ use super::*;
 use edit::Edit;
 use model::{Op, Plan, Run, Target, entries, rows};
 use std::{collections::BTreeMap, sync::Weak};
+mod controller;
+pub(crate) use controller::Request as ApiRequest;
 mod edit;
 mod model;
 pub(crate) mod output;
@@ -16,19 +18,28 @@ pub(crate) use model::immediate;
 struct Revision {
     manifest: Option<Weak<V>>,
     shows: Vec<Weak<Show>>,
-    overlays: usize,
+    overlays: Vec<Weak<V>>,
 }
 impl Revision {
     fn new(p: &Project) -> Self {
         Self {
             manifest: p.interchange_data.as_ref().map(Arc::downgrade),
             shows: p.shows.iter().map(Arc::downgrade).collect(),
-            overlays: p.overlays.len(),
+            overlays: p
+                .overlays
+                .iter()
+                .map(|c| Arc::downgrade(c.history_document()))
+                .collect(),
         }
     }
     fn matches(&self, p: &Project) -> bool {
         self.manifest.as_ref().map(Weak::as_ptr) == p.interchange_data.as_ref().map(Arc::as_ptr)
-            && self.overlays == p.overlays.len()
+            && self.overlays.len() == p.overlays.len()
+            && self
+                .overlays
+                .iter()
+                .zip(&p.overlays)
+                .all(|(old, new)| old.as_ptr() == Arc::as_ptr(new.history_document()))
             && self.shows.len() == p.shows.len()
             && self
                 .shows
@@ -47,6 +58,8 @@ enum Button {
     Back,
     Arm,
     ArmOutput,
+    AllowApi,
+    RevokeApi(String),
     Play,
     Quick(Target),
     Unarm(Target),
@@ -66,6 +79,7 @@ pub(super) struct Deck {
     review: Option<Arc<Plan>>,
     output_buttons: std::collections::BTreeSet<String>,
     armed: BTreeMap<Target, Arc<Plan>>,
+    controller: controller::Access,
     running: Option<Run>,
     serial: u64,
     pub(super) dispatching: bool,
@@ -84,6 +98,7 @@ impl Deck {
             review: None,
             output_buttons: Default::default(),
             armed: BTreeMap::new(),
+            controller: controller::Access::default(),
             running: None,
             serial: 0,
             dispatching: false,
@@ -91,18 +106,20 @@ impl Deck {
     }
     pub(super) fn interrupt(&mut self) {
         self.serial = self.serial.wrapping_add(1);
+        self.controller.running = None;
         if self.running.take().is_some() {
             self.notice = "Sequence interrupted".into();
         }
     }
     pub(super) fn disarm(&mut self) {
         self.interrupt();
-        if !self.armed.is_empty() {
+        if !self.armed.is_empty() || self.controller.count() > 0 {
             self.notice = "Actions disarmed".into();
         }
         self.review = None;
         self.revision = None;
         self.armed.clear();
+        self.stop_controller();
         self.output_buttons.clear();
         self.deleting = false;
     }
@@ -112,12 +129,14 @@ impl Deck {
 }
 impl Desk {
     pub(super) fn macro_guard(&mut self) {
+        self.guard_controller();
         if self.page != "Actions" {
             self.macros.review = None;
             self.macros.deleting = false;
         }
         if !self.macros.dispatching
             && self.macros.armed.is_empty()
+            && self.macros.controller.count() == 0
             && self.macros.review.is_none()
             && self.macros.running.is_none()
         {
@@ -214,6 +233,14 @@ impl Desk {
                 self.macros.review = Some(Arc::new(plan));
             }
             Button::Back => self.macros.review = None,
+            Button::AllowApi => {
+                ensure!(
+                    !self.locked && self.macros.current(self.project()) && self.api_running(),
+                    "Start the local API and review the action first"
+                );
+                self.macros.grant_controller(self.api_generation())?;
+            }
+            Button::RevokeApi(key) => self.macros.revoke_controller(&key),
             Button::Arm | Button::ArmOutput => {
                 ensure!(
                     !self.locked && self.macros.current(self.project()),
@@ -332,7 +359,7 @@ impl Desk {
         {
             self.macros.dispatching = true;
             let result = if let Op::Variable(data) = &op {
-                let result = self.trigger_variable(data);
+                let result = self.run_macro_variable(data);
                 if result.is_ok() {
                     // This reviewed step changed only the variable table.
                     self.macros.revision = Some(Revision::new(self.project()));
@@ -352,6 +379,7 @@ impl Desk {
             }
         }
         if run.complete(now) {
+            self.macros.controller.running = None;
             self.macros.notice = format!("Completed • {}", run.plan.name);
             self.sync(cx);
             return None;

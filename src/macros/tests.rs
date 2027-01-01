@@ -270,3 +270,98 @@ fn pointer_assignments_are_private_cow_and_preserve_foreign_edges() {
     Arc::make_mut(&mut p.shows[0]).data["slides"][&id]["items"][0]["locked"] = json!(true);
     assert!(bind(&p, "release", true).is_err());
 }
+
+impl Desk {
+    /// Exercise authenticated dispatch, native operator buttons, live effects
+    /// and cancellation in a single update, before queued GPUI ticks can run.
+    pub(crate) fn exercise_macro_api(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(crate::operator::DATA.get().is_some());
+        let saved = self.selection.clone();
+        let screen = self.screen.clone();
+        self.selection.project = timed();
+        self.selection.show = 0;
+        self.selection.cue = 0;
+        self.handle(Cmd::Page("Actions"), w, cx);
+        self.handle(Cmd::Take(0), w, cx);
+        self.macro_test_api(true, w, cx);
+        let apply = |d: &mut Self, v: &V, w: &mut Window, cx: &mut Context<Self>| {
+            d.macro_test_request(v, Instant::now(), w, cx)
+        };
+        let review = |d: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+            d.macro_button(Button::Review(target()), w, cx).unwrap()
+        };
+        let list = json!({"action":"get_actions"});
+        let run = json!({"action":"run_action","id":"a"});
+        let by_name = json!({"action":"name_run_action","value":"Blackout"});
+        let toggle = json!({"action":"toggle_action","id":"a"});
+        let off = json!({"action":"toggle_action","id":"a","value":false});
+        let stale = Instant::now() - Duration::from_secs(1);
+        assert!(apply(self, &run, w, cx).is_err());
+        assert!(apply(self, &toggle, w, cx).is_err());
+        assert!(self.macro_button(Button::AllowApi, w, cx).is_err());
+        review(self, w, cx);
+        self.macro_button(Button::ArmOutput, w, cx).unwrap();
+        assert!(apply(self, &by_name, w, cx).is_err());
+        review(self, w, cx);
+        self.macro_button(Button::AllowApi, w, cx).unwrap();
+        let row = apply(self, &list, w, cx).unwrap().unwrap()["data"][0].clone();
+        assert_eq!(row["canRun"], true, "{row}");
+        assert_eq!(row["apiApproved"], true);
+        assert!(row.get("triggers").is_none());
+        assert!(self.api_request(&run, w, cx).is_err());
+        assert!(self.macro_test_request(&run, stale, w, cx).is_err());
+        apply(self, &off, w, cx).unwrap();
+        apply(self, &off, w, cx).unwrap();
+        assert!(apply(self, &run, w, cx).is_err());
+        apply(self, &toggle, w, cx).unwrap();
+        assert!(self.macros.output_buttons.contains("a"));
+        apply(self, &by_name, w, cx).unwrap();
+        assert_eq!(
+            apply(self, &list, w, cx).unwrap().unwrap()["data"][0]["apiRunning"],
+            true
+        );
+        let serial = self.macros.serial;
+        let now = Instant::now();
+        self.macro_tick(serial, now, w, cx);
+        assert!(!self.screen.hide_text);
+        self.macro_tick(serial, now + Duration::from_secs(1), w, cx);
+        assert!(self.screen.hide_text);
+        apply(self, &off, w, cx).unwrap();
+        assert!(self.macros.running.is_none());
+        self.macro_tick(serial, now + Duration::from_secs(5), w, cx);
+        assert!(!self.screen.hide_bg);
+        // A controller toggle cannot stop an operator's manual run.
+        self.macro_button(Button::Quick(target()), w, cx).unwrap();
+        apply(self, &off, w, cx).unwrap();
+        assert!(self.macros.running.is_some());
+        self.macro_button(Button::RevokeApi("a".into()), w, cx)
+            .unwrap();
+        assert!(self.macros.running.is_some() && self.macros.armed.contains_key(&target()));
+        assert!(apply(self, &toggle, w, cx).is_err());
+        self.macro_button(Button::Stop, w, cx).unwrap();
+        review(self, w, cx);
+        self.macro_button(Button::AllowApi, w, cx).unwrap();
+        assert!(self.macros.armed.is_empty() && self.macros.output_buttons.is_empty());
+        apply(self, &run, w, cx).unwrap();
+        self.macro_test_api(false, w, cx);
+        let serial = self.macros.serial;
+        self.macro_tick(serial, Instant::now() + Duration::from_secs(10), w, cx);
+        assert!(self.macros.running.is_none() && self.macros.controller.count() == 0);
+        self.macro_test_api(true, w, cx);
+        assert!(apply(self, &run, w, cx).is_err());
+        review(self, w, cx);
+        self.macro_button(Button::AllowApi, w, cx).unwrap();
+        self.handle(Cmd::Lock, w, cx);
+        assert!(apply(self, &toggle, w, cx).is_err());
+        self.handle(Cmd::Lock, w, cx);
+        assert!(apply(self, &run, w, cx).is_err());
+        review(self, w, cx);
+        self.macro_button(Button::AllowApi, w, cx).unwrap();
+        self.selection.project = timed();
+        assert!(apply(self, &run, w, cx).is_err());
+        self.macro_test_api(false, w, cx);
+        self.selection = saved;
+        self.screen = screen;
+        self.handle(Cmd::Page("Show"), w, cx);
+    }
+}

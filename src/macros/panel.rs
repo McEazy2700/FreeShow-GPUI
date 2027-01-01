@@ -20,8 +20,8 @@ fn button(cx: &Context<Desk>, name: impl crate::locale::ButtonLabel, b: Button) 
     let name = name.localized();
     let color = match b {
         Button::Play | Button::Quick(_) => 0x256252,
-        Button::Arm | Button::ArmOutput => 0x9d145d,
-        Button::Stop | Button::Edit(Edit::Delete) => 0x9c2542,
+        Button::Arm | Button::ArmOutput | Button::AllowApi => 0x9d145d,
+        Button::Stop | Button::RevokeApi(_) | Button::Edit(Edit::Delete) => 0x9c2542,
         _ => 0x343c4e,
     };
     row()
@@ -48,6 +48,12 @@ impl Desk {
         let deck = &self.macros;
         let title = if let Some(run) = &deck.running {
             format!("Action {} / {} • Stop", run.next, run.plan.steps.len())
+        } else if deck.controller.count() > 0 {
+            format!(
+                "{} API • {} local • Stop",
+                deck.controller.count(),
+                deck.armed.len()
+            )
         } else if !deck.armed.is_empty() {
             format!("{} armed • Stop", deck.armed.len())
         } else {
@@ -85,12 +91,22 @@ impl Desk {
         if !deck.notice.is_empty() {
             top = top.child(div().text_color(rgb(0xffcf91)).child(deck.notice.clone()))
         }
-        if deck.running.is_some() || !deck.armed.is_empty() {
+        if deck.running.is_some() || !deck.armed.is_empty() || deck.controller.count() > 0 {
             let status = deck
                 .running
                 .as_ref()
                 .map(|r| format!("{} • {} / {}", r.plan.name, r.next, r.plan.steps.len()))
-                .unwrap_or_else(|| format!("{} armed for this session", deck.armed.len()));
+                .unwrap_or_else(|| {
+                    if deck.controller.count() > 0 {
+                        format!(
+                            "{} approved for API • {} armed locally",
+                            deck.controller.count(),
+                            deck.armed.len()
+                        )
+                    } else {
+                        format!("{} armed for this session", deck.armed.len())
+                    }
+                });
             top = top.child(bar().child(fill(status)).child(button(
                 cx,
                 "Stop and disarm",
@@ -135,6 +151,12 @@ impl Desk {
             );
             if matches!(plan.target, Target::Button(_)) {
                 list=list.child("Arm output clicks also lets matching slide items run this action on the audience display. Choose Pin to Functions for operator use only.");
+                if self.api_running() {
+                    list=list.child("Allow authenticated API clients to run these steps repeatedly, including live changes and saved variable edits? Relative steps follow the current selection. Controllers can enable or disable their access until you revoke it.")
+                        .child(bar().child(button(cx,"Allow API control",Button::AllowApi)));
+                } else {
+                    list=list.child("To allow a controller to run this action, start the local API and review it again.");
+                }
             }
             return main.child(list);
         }
@@ -159,6 +181,15 @@ impl Desk {
                 .child(fill(name))
                 .child(button(cx, "Edit", Button::Select(id.clone())))
                 .child(button(cx, "Review", Button::Review(target.clone())));
+            if let Some(enabled) = deck.controller.enabled(id) {
+                line = line
+                    .child(label(if enabled {
+                        "API enabled"
+                    } else {
+                        "API disabled"
+                    }))
+                    .child(button(cx, "Revoke API", Button::RevokeApi(id.clone())));
+            }
             if deck.output_buttons.contains(id) {
                 line = line.child(label("Output clicks"));
             }
