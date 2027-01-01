@@ -139,6 +139,12 @@ impl Desk {
             return;
         }
         let k = &e.keystroke;
+        if self.canvas_key(e, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        let canvas = self.page == "Edit" && self.editor.canvas_focus.is_focused(w);
         let focused = self.focus.is_focused(w);
         if k.key == "escape"
             && !k.modifiers.control
@@ -160,7 +166,9 @@ impl Desk {
                 cx.notify();
                 return;
             }
-            let command = if !self.menu.is_empty() {
+            let command = if self.page == "Edit" && self.editor.position.discard_pending {
+                Position("keep")
+            } else if !self.menu.is_empty() {
                 Dismiss
             } else if self.marks.active() {
                 Bulk(multiselect::Action::Done)
@@ -185,6 +193,25 @@ impl Desk {
                     cx.notify();
                 }
             }
+            return;
+        }
+        // The canvas owns item editing. Avoid dispatching whole-slide shortcuts
+        // like Cut and Duplicate on a selection of one or more items.
+        if canvas
+            && matches!(
+                self.shortcuts.map.lookup(k, true, e.is_held),
+                Some(A::Undo | A::Redo)
+            )
+        {
+            let redo = self.shortcuts.map.lookup(k, true, false) == Some(A::Redo);
+            w.prevent_default();
+            cx.stop_propagation();
+            match self.canvas_history(redo, cx) {
+                Ok(true) => self.status.clear(),
+                Ok(false) => self.handle(Undo(redo), w, cx),
+                Err(err) => self.status = err.to_string(),
+            }
+            cx.notify();
             return;
         }
         let Some(action) = self.shortcuts.map.lookup(k, focused, e.is_held) else {

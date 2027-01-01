@@ -342,18 +342,43 @@ pub fn transpose_text(text: &str, step: i8) -> String {
     encode(&text, Some(&sheet))
 }
 pub fn transpose_show(show: &mut Show, step: i8) -> Result<usize> {
-    ensure!(show.data["locked"] != true, "This show is locked");
+    use crate::position::writable;
+    ensure!(writable(&show.data), "This show is locked or read-only");
+    // Transposition affects all layouts, including inactive ones. Gather
+    // protected references before mutating any key or chord-bearing source.
+    let mut locked = HashSet::new();
+    for layout in show.data["layouts"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+    {
+        for entry in layout["slides"].as_array().into_iter().flatten() {
+            if (!writable(layout) || !writable(entry))
+                && let Some(id) = entry["id"].as_str()
+            {
+                locked.insert(id.to_owned());
+            }
+            if let Some(children) = entry["children"].as_object() {
+                locked.extend(
+                    children
+                        .iter()
+                        .filter(|(_, v)| !writable(v))
+                        .map(|(id, _)| id.clone()),
+                );
+            }
+        }
+    }
     let slides = show.data["slides"].as_object_mut().context("No slides")?;
-    let locked: HashSet<_> = slides
+    let protected: HashSet<_> = slides
         .iter()
-        .filter(|(_, s)| s["locked"] == true)
+        .filter(|(id, s)| !writable(s) || locked.contains(*id))
         .flat_map(|(id, s)| {
             std::iter::once(id.clone()).chain(
                 s["children"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|v| v.as_str().map(String::from)),
+                    .filter_map(|v| v.as_str().or_else(|| v[0].as_str()).map(String::from)),
             )
         })
         .collect();
@@ -367,7 +392,10 @@ pub fn transpose_show(show: &mut Show, step: i8) -> Result<usize> {
                         let next = transpose(symbol, step);
                         if symbol != next {
                             ensure!(
-                                !locked.contains(key) && item["locked"] != true,
+                                !protected.contains(key)
+                                    && writable(item)
+                                    && writable(line)
+                                    && writable(c),
                                 "Unlock chord-bearing slides and text boxes first"
                             );
                             changes.push((key.clone(), i, j, k, next));

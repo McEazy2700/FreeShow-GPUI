@@ -1,5 +1,9 @@
 //! Slide editor geometry is expressed in design pixels regardless of the
 //! operator's display scale. The editor owns its draft until Apply.
+mod canvas;
+pub(crate) use canvas::{protected_intact, remove, validate, writable};
+#[cfg(test)]
+mod exercise;
 use crate::{Cmd, Cue, Desk, Editor, Layer, V, slide};
 use gpui::{prelude::*, *};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +15,7 @@ pub struct Drag {
     bounds: [f32; 4],
     scale: f32,
     resize: bool,
+    started: bool,
     rects: Vec<(usize, Rect)>,
 }
 impl Drag {
@@ -65,12 +70,16 @@ fn mapped(rect: Rect, from: Rect, to: Rect) -> Rect {
 
 #[derive(Default)]
 pub struct Group {
+    history: canvas::History,
+    hidden: bool,
+    pub(crate) discard_pending: bool,
     pub(super) ids: BTreeSet<usize>,
     moved: BTreeMap<usize, Rect>,
 }
 impl Group {
     pub(super) fn clear_selection(&mut self) {
         self.ids.clear();
+        self.hidden = false;
     }
     pub fn single(&self) -> Option<usize> {
         if self.ids.len() == 1 {
@@ -117,12 +126,13 @@ impl Group {
         Ok(())
     }
     fn toggle(&mut self, primary: Option<usize>, id: usize) {
-        if self.ids.is_empty() {
+        if self.ids.is_empty() && !self.hidden {
             self.ids.extend(primary)
         }
         if !self.ids.insert(id) {
             self.ids.remove(&id);
         }
+        self.hidden = self.ids.is_empty();
         if self.single().is_some() && self.single() == primary {
             self.ids.clear();
         }
@@ -162,13 +172,17 @@ impl Editor {
         enclosing(self.group_rects().into_iter().map(|(_, r)| r)).unwrap_or(self.style.bounds)
     }
     pub fn position_reset(&mut self) {
-        self.position = Group::default();
+        if self.position.changed() {
+            self.position.checkpoint();
+            self.position.moved.clear();
+        }
+        self.position.clear_selection();
         self.drag = None;
     }
     pub fn position_preset(&mut self, rect: Rect) {
-        self.position.moved.remove(&self.style.item);
-        self.style.bounds = rect;
-        self.styled = true;
+        self.position.checkpoint();
+        self.position.moved.insert(self.style.item, rect);
+        self.position.hidden = false;
     }
 }
 impl Desk {
@@ -180,6 +194,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<bool> {
         let c = &self.editor.cue;
+        validate(self.show(), c)?;
         let items = &self.show().data["slides"][&c.id]["items"];
         anyhow::ensure!(
             items[id]["locked"] != true && items[id]["readOnly"] != true,
@@ -232,29 +247,42 @@ impl Desk {
         let [x, y, w, h] = e.group_bounds().map(|p| p * scale);
         let start = |target: Option<usize>| {
             cx.listener(move |d, ev: &MouseDownEvent, win, cx| {
-                win.focus(&d.focus);
                 cx.stop_propagation();
                 cx.notify();
                 d.editor.drag = None;
-                if let Some(id) = target {
-                    match d.pick_item(id, ev.modifiers.control || ev.modifiers.platform, win, cx) {
-                        Ok(true) => {}
-                        Ok(false) => return,
+                d.editor.position.discard_pending = false;
+                let drag = if let Some(id) = target {
+                    match d.pick_item(
+                        id,
+                        ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform,
+                        win,
+                        cx,
+                    ) {
+                        Ok(drag) => drag,
                         Err(err) => {
+                            d.clear_canvas(win);
                             d.status = err.to_string();
                             return;
                         }
                     }
-                }
-                let rects = d.editor.group_rects();
-                let items = &d.show().data["slides"][&d.editor.cue.id]["items"];
-                if rects
-                    .iter()
-                    .any(|(i, _)| items[*i]["locked"] == true || items[*i]["readOnly"] == true)
-                {
-                    d.status = "This item is locked".into();
+                } else {
+                    true
+                };
+                if !drag && d.editor.position.hidden {
+                    d.clear_canvas(win);
                     return;
                 }
+                if let Err(err) = d.editor.check_targets(d.show()) {
+                    d.clear_canvas(win);
+                    d.status = err.to_string();
+                    return;
+                }
+                win.focus(&d.editor.canvas_focus);
+                d.editor.position.hidden = false;
+                if !drag {
+                    return;
+                }
+                let rects = d.editor.group_rects();
                 let Some(bounds) = enclosing(rects.iter().map(|(_, r)| *r)) else {
                     return;
                 };
@@ -263,11 +291,20 @@ impl Desk {
                     bounds,
                     scale,
                     resize: target.is_none(),
+                    started: false,
                     rects,
                 });
             })
         };
-        let mut view = slide(Some(preview), width, false, false, &self.fonts);
+        let mut view = slide(Some(preview), width, false, false, &self.fonts)
+            .track_focus(&e.canvas_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|d, _, win, cx| {
+                    d.clear_canvas(win);
+                    cx.notify();
+                }),
+            );
         for l in preview.layers.iter() {
             let [a, b, w, h] = l.bounds.map(|p| p * scale);
             let phantom = l.item == e.style.item && !e.cue.layers.iter().any(|i| i.item == l.item);
@@ -288,39 +325,47 @@ impl Desk {
                     .on_mouse_down(MouseButton::Left, start(Some(l.item))),
             );
         }
-        view.child(
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(w))
-                .h(px(h))
-                .border_1()
-                .border_color(rgb(0xf0008c))
-                .child(
-                    div()
-                        .absolute()
-                        .size(px(13.))
-                        .bottom_0()
-                        .right_0()
-                        .bg(rgb(0xf0008c))
-                        .border_1()
-                        .border_color(rgb(0xffffff))
-                        .cursor(CursorStyle::ResizeUpLeftDownRight)
-                        .on_mouse_down(MouseButton::Left, start(None)),
-                ),
-        )
+        view.when(!e.position.hidden, |view| {
+            view.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .border_1()
+                    .border_color(rgb(0xf0008c))
+                    .child(
+                        div()
+                            .absolute()
+                            .size(px(13.))
+                            .bottom_0()
+                            .right_0()
+                            .bg(rgb(0xf0008c))
+                            .border_1()
+                            .border_color(rgb(0xffffff))
+                            .cursor(CursorStyle::ResizeUpLeftDownRight)
+                            .on_mouse_down(MouseButton::Left, start(None)),
+                    ),
+            )
+        })
         .on_mouse_move(cx.listener(move |d, ev: &MouseMoveEvent, _, cx| {
             if ev.pressed_button != Some(MouseButton::Left) {
                 d.editor.drag = None;
                 return;
             }
             let e = &mut d.editor;
-            if let Some(drag) = &e.drag {
-                let mut bounds = drag.apply(
-                    [ev.position.x.into(), ev.position.y.into()],
-                    ev.modifiers.shift,
-                );
+            if let Some(drag) = &mut e.drag {
+                let pointer = [f32::from(ev.position.x), f32::from(ev.position.y)];
+                if !drag.started {
+                    let [x, y] = drag.origin;
+                    if (pointer[0] - x).hypot(pointer[1] - y) < 3. {
+                        return;
+                    }
+                    e.position.checkpoint();
+                    drag.started = true;
+                }
+                let mut bounds = drag.apply(pointer, ev.modifiers.shift);
                 if drag.resize && ev.modifiers.alt {
                     let factor = (bounds[2] / drag.bounds[2]).min(bounds[3] / drag.bounds[3]);
                     bounds[2] = drag.bounds[2] * factor;
@@ -328,10 +373,6 @@ impl Desk {
                 }
                 for &(id, r) in &drag.rects {
                     let rect = mapped(r, drag.bounds, bounds);
-                    if id == e.style.item && !e.cue.layers.iter().any(|l| l.item == id) {
-                        e.position_preset(rect);
-                        break;
-                    }
                     e.position.moved.insert(id, rect);
                 }
                 cx.notify();
@@ -394,6 +435,7 @@ impl Editor {
     pub(super) fn align_items(&mut self, op: &str) -> anyhow::Result<()> {
         let mut rects = self.group_rects();
         arrange(&mut rects, op)?;
+        self.position.checkpoint();
         self.position.moved.extend(rects);
         Ok(())
     }
@@ -505,6 +547,7 @@ mod tests {
             bounds: [100., 100., 560., 200.],
             scale: 0.25,
             resize: false,
+            started: false,
             rects: vec![],
         };
         assert_eq!(d.apply([165., 87.], false), [160., 108., 560., 200.]);

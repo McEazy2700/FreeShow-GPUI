@@ -228,3 +228,30 @@ fn incomplete_markup_cannot_reach_audience_text() {
         assert_eq!(item, original);
     }
 }
+
+#[test]
+fn transpose_respects_read_only_items_and_protected_occurrences_in_other_layouts() {
+    let base = annotated();
+    let id = &base.cues[0].id;
+    for i in 0..5 {
+        let mut show = base.clone();
+        show.data["slides"]["extra"] = show.data["slides"][id].clone();
+        match i {
+            0 => show.data["slides"]["extra"]["items"][0]["readOnly"] = json!(true),
+            1 => show.data["slides"]["extra"]["readOnly"] = json!(true),
+            2 => show.data["layouts"]["other"] = json!({"locked":true, "slides":[{"id":"extra"}]}),
+            3 => {
+                show.data["layouts"]["other"] =
+                    json!({"slides":[{"id":id,"children":{"extra":{"readOnly":true}}}]})
+            }
+            _ => {
+                show.data["slides"][id]["children"] = json!([["extra", 1]]);
+                show.data["slides"][id]["items"] = json!([]);
+                show.order()[0]["readOnly"] = json!(true);
+            }
+        }
+        let original = show.data.clone();
+        assert!(transpose_show(&mut show, 1).is_err(), "case {i}");
+        assert_eq!(show.data, original, "case {i}");
+    }
+}

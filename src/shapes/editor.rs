@@ -143,6 +143,7 @@ pub(crate) fn box_name(v: &V, n: usize) -> String {
     format!("{label} {}", n + 1)
 }
 pub(crate) fn append(show: &mut Show, cue: &Cue) -> Result<usize> {
+    crate::position::validate(show, cue)?;
     let value = &mut show.data["slides"][&cue.id]["items"];
     if value.is_null() {
         *value = json!([]);
@@ -161,11 +162,14 @@ pub(crate) fn append(show: &mut Show, cue: &Cue) -> Result<usize> {
         .count())
 }
 pub(crate) fn order(show: &mut Show, cue: &Cue, item: usize, front: bool) -> Result<usize> {
+    crate::position::validate(show, cue)?;
     let items = show.data["slides"][&cue.id]["items"]
         .as_array_mut()
         .context("Missing items")?;
     ensure!(
-        item < items.len() && items[item]["locked"] != true && items[item]["lines"].is_array(),
+        item < items.len()
+            && crate::position::writable(&items[item])
+            && items[item]["lines"].is_array(),
         "Select an unlocked box"
     );
     let entry = items.remove(item);
@@ -185,7 +189,7 @@ pub(crate) fn order(show: &mut Show, cue: &Cue, item: usize, front: bool) -> Res
 pub(super) fn change(item: &mut V, bounds: [f32; 4], action: Action) -> Result<()> {
     use Action::*;
     ensure!(
-        item["lines"].is_array() && item["locked"] != true,
+        item["lines"].is_array() && crate::position::writable(item),
         "Select an unlocked text box or shape"
     );
     let panel = Panel::read(string(&item["style"]), bounds);
@@ -355,6 +359,7 @@ impl Desk {
             return Ok(());
         }
         let e = &self.editor;
+        crate::position::validate(self.show(), &e.cue)?;
         let mut item = e.inline.clone().unwrap_or_else(|| {
             self.show().data["slides"][&e.cue.id]["items"][e.style.item].clone()
         });
