@@ -2,6 +2,7 @@
 //! Switching layouts never changes the audience frame or advances the show.
 mod assignment;
 mod layout;
+mod link;
 pub(crate) use assignment::Target;
 #[path = "../migration/stage.rs"]
 mod migration;
@@ -22,6 +23,13 @@ use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    SetupLink,
+    HostLink,
+    ReviewLink,
+    JoinLink,
+    CopyLink,
+    SendLink,
+    StopLink,
     SendChat,
     ClearChat,
     Builtin,
@@ -276,7 +284,8 @@ impl Draft {
 
 pub struct Designer {
     chat_draft: Field,
-    posted: Arc<str>,
+    posted: link::Board,
+    link: link::Panel,
     book: Book,
     draft: Option<Draft>,
     confirm: bool,
@@ -323,7 +332,8 @@ impl Designer {
         Self {
             book,
             chat_draft: field("", "Message for this stage layout", 1, w, cx),
-            posted: Arc::from(""),
+            posted: Default::default(),
+            link: Default::default(),
             draft: None,
             confirm: false,
             error,
@@ -342,9 +352,8 @@ impl Designer {
         Ok(())
     }
     pub(crate) fn clear_chat(&mut self) {
-        if !self.posted.is_empty() {
-            self.posted = Arc::from("");
-        }
+        self.posted = Default::default();
+        self.link = Default::default();
     }
     fn accepts_chat(&self) -> bool {
         self.book
@@ -353,14 +362,14 @@ impl Designer {
             .is_some_and(|l| l.items.iter().any(|i| i.visible && i.kind == Kind::Chat))
     }
     fn message_for(&self, layout: &Arc<Layout>) -> Arc<str> {
-        if self.posted.is_empty()
+        if self.posted.text.is_empty()
             || self
                 .book
                 .active
                 .and_then(|n| self.book.layouts.get(n))
                 .is_some_and(|l| Arc::ptr_eq(layout, l))
         {
-            self.posted.clone()
+            self.posted.text.clone()
         } else {
             Arc::from("")
         }
@@ -387,6 +396,9 @@ impl Desk {
         let d = &mut self.designer;
         let confirmed = std::mem::take(&mut d.confirm);
         match action {
+            SetupLink | HostLink | ReviewLink | JoinLink | CopyLink | SendLink | StopLink => {
+                return self.link_action(action, w, cx);
+            }
             SendChat | ClearChat => {
                 ensure!(
                     self.page == "Stage" && d.draft.is_none(),
@@ -405,12 +417,10 @@ impl Desk {
                             && !message.chars().any(char::is_control),
                         "Enter 1–240 characters on one line"
                     );
-                    let mut lines = d.posted.lines().rev().take(2).collect::<Vec<_>>();
-                    lines.reverse();
-                    lines.push(message);
-                    d.posted = Arc::from(lines.join("\n"));
+                    d.posted.push(false, message.to_owned());
                 } else {
-                    d.clear_chat();
+                    d.posted = Default::default();
+                    d.link.clear_draft(w, cx);
                 }
                 d.chat_draft
                     .update(cx, |state, cx| state.set_value("", w, cx));

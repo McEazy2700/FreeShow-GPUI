@@ -54,6 +54,94 @@ fn point_in_layout(p: Point<Pixels>, b: Bounds<Pixels>) -> [f32; 2] {
     ]
 }
 impl Desk {
+    pub(crate) fn stage_chat_badge(&self, head: Div, cx: &Context<Self>) -> Div {
+        let super::link::Panel::Live {
+            session, unread, ..
+        } = &self.designer.link
+        else {
+            return head;
+        };
+        let label = if *unread > 0 {
+            format!("Stage • {unread} new")
+        } else if session.connected.is_some() {
+            "Stage linked".into()
+        } else if session.invite.is_some() {
+            "Stage host".into()
+        } else {
+            "Stage joining".into()
+        };
+        head.child(
+            crate::ui::button(cx, "", label, Cmd::Page("Stage"))
+                .bg(rgb(0x23615a))
+                .h_full(),
+        )
+        .child(
+            crate::ui::button(cx, "stop", "Stop", Cmd::Stage(Action::StopLink))
+                .bg(rgb(0x842b46))
+                .h_full(),
+        )
+    }
+
+    fn stage_link_controls(&self, cx: &Context<Self>) -> Div {
+        use super::{Action::*, link::Panel};
+        let stack = col().flex_none().gap_1();
+        match &self.designer.link {
+            Panel::Off => stack.child(
+                band()
+                    .child(button(cx, "Stage link…", SetupLink))
+                    .child(hint("Send to stage stays local. Only this layout shows the last three messages.")),
+            ),
+            Panel::Setup { interface, invite } => {
+                let notice = "Link two computers on a trusted private LAN. Messages from the linked peer appear immediately on this stage layout. Lock or Clear all stops the link.";
+                stack
+                    .child(hint(notice))
+                    .child(
+                        band()
+                            .child(button(cx, "Host on LAN", HostLink))
+                            .child(Input::new(interface).w(px(180.)))
+                            .child(button(cx, "Cancel", StopLink)),
+                    )
+                    .child(
+                        band()
+                            .child(div().flex().flex_1().min_w(px(180.)).child(Input::new(invite).w_full()))
+                            .child(button(cx, "Check invitation", ReviewLink)),
+                    )
+            }
+            Panel::Check(invite) => {
+                let notice = format!(
+                    "Join {}? Verify the host before connecting. Both stages will show linked messages. No slides or previous notes are sent.",
+                    invite.address,
+                );
+                stack.child(hint(notice)).child(
+                    band().child(button(cx, "Connect", JoinLink)).child(button(cx, "Cancel", StopLink)),
+                )
+            }
+            Panel::Live { session, composer, .. } => {
+                if let Some(ip) = session.connected {
+                    let status = format!("Linked to {ip} • encrypted • both stages see these messages");
+                    stack
+                        .child(band().child(hint(status)).child(button(cx, "Stop link", StopLink)))
+                        .child(
+                            band()
+                                .child(div().flex().flex_1().min_w(px(142.)).child(Input::new(composer).w_full()))
+                                .child(button(cx, "Send to peer", SendLink).bg(rgb(0x23615a))),
+                        )
+                } else if let Some(invite) = &session.invite {
+                    let notice = "One use. Anyone with this invitation can join and post to your stage. Share it privately and clear the clipboard.";
+                    stack
+                        .child(
+                            band()
+                                .child(hint(format!("Waiting on {} • 5 min limit", invite.address)))
+                                .child(button(cx, "Copy invitation", CopyLink))
+                                .child(button(cx, "Stop link", StopLink)),
+                        )
+                        .child(hint(notice))
+                } else {
+                    stack.child(band().child(hint("Connecting to stage…")).child(button(cx, "Cancel", StopLink)))
+                }
+            }
+        }
+    }
     pub fn stage_panel(&self, main: Div, width: f32, height: f32, cx: &Context<Self>) -> Div {
         use super::Action::*;
         let d = &self.designer;
@@ -142,11 +230,21 @@ impl Desk {
             }
             body = body
                 .child(layouts)
-                .when(d.accepts_chat(),|b|b
-                    .child(band().child(div().flex().flex_1().min_w(px(142.)).child(Input::new(&d.chat_draft).w_full()))
-                        .child(button(cx,"Send to stage",SendChat).bg(rgb(ACCENT)))
-                        .child(button(cx,"Clear chat",ClearChat)))
-                    .child(hint("Only stage windows using this layout receive these messages. The latest three are shown.")))
+                .when(d.accepts_chat(), |b| {
+                    b.child(
+                        band()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w(px(142.))
+                                    .child(Input::new(&d.chat_draft).w_full()),
+                            )
+                            .child(button(cx, "Send to stage", SendChat).bg(rgb(ACCENT)))
+                            .child(button(cx, "Clear chat", ClearChat)),
+                    )
+                    .when(!self.locked, |b| b.child(self.stage_link_controls(cx)))
+                })
                 .child(row().justify_center().flex_none().child(preview))
                 .child(tools)
                 .child(self.additional_stages(cx))

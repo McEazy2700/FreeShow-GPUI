@@ -41,4 +41,16 @@ The editor uses a 1920 × 1080 workspace. Imported pixel coordinates scale to th
 
 Add **Stage chat** to a saved stage layout. On the Stage page type a short, single-line message and choose **Send to stage**. Up to three messages are held in memory. **Clear chat** removes them and the draft. Changing or saving the layout clears the posted messages. Lock blocks sending. Clear all stops the feed.
 
-Stage windows following this layout or pinned to the same saved layout share the messages. Other layouts and the audience do not receive them. The stage preview also displays them. Only the box and style are exported to `.fsstage`. Messages do not enter the public slide data, operator API chat or remote navigation. This is a local one-way message board. StageShow client replies and network chat synchronization remain unsupported.
+Stage windows following this layout or pinned to the same saved layout share the messages. Other layouts and the audience do not receive them. The stage preview also displays them. Only the box and style are exported to `.fsstage`. Messages do not enter the public slide data, operator API chat or remote navigation.
+
+### Link two native stage operators
+
+Use two instances of FreeShow GPUI on the same trusted private IPv4 network. Both computers need a saved, active layout containing a visible **Stage chat** box. The layouts can differ. This works with a second native operator. It does not serve the browser-based StageShow protocol.
+
+1. On the host, open **Stage → Stage link…** and choose **Host on LAN**. The host listens on one private address and a temporary port. Enter a specific local IPv4 address first if you have several interfaces. Use `127.0.0.1` only for two instances on the same computer.
+2. Choose **Copy invitation** and pass it privately to the other operator. The invitation contains the session secret. Anyone holding it can join and post immediately to the stage. Clear the clipboard after transfer. The invitation expires in five minutes and the listener closes after one successful pairing.
+3. On the second computer choose **Stage → Stage link…**, paste the invitation into the masked field and choose **Check invitation**. Verify the displayed destination with the host, then choose **Connect**. The shared secret authenticates the connection. Verify the person separately.
+4. Use the separate **Send to peer** field for new messages. Both stage layouts show the message with a **You** or **Peer** prefix. **Send to stage** stays local. Earlier posts, private drafts, presentations and media never cross this link. Messages can contain up to 240 characters on one line. The other operator sees them immediately, without a moderation step.
+5. The connection stays active when you leave Stage. Use the status badge to return and read new messages or **Stop** to disconnect. **Clear chat** clears only your computer’s chat and drafts. Stopping removes paired messages from both boards. Lock, Clear all, editing or switching layouts, and loss of connection also end the session. There is no automatic reconnect.
+
+The stage link uses an encrypted Noise NNpsk2 connection over TCP. It accepts only bounded text messages and keepalives. It cannot run commands, send callbacks or change slides. A session lasts up to 12 hours. A dropped link can lose in-flight messages. Confirm important cues with a reply. No conversation or invitation is saved by FreeShow GPUI.
