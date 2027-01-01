@@ -6,6 +6,8 @@ The comparison target is [FreeShow 1.6.9-beta.1, commit 9107f60](https://github.
 
 | Area | Evidence in this repository | Outstanding checks |
 | --- | --- | --- |
+| Text and RSS fields | [Local text source](text-feeds.jpg) with a native GTK picker in a private test session. Includes cancellation, index and fallback, automatic updates, replacing the text file, lock and removal. RSS, Atom and HTTPS responses use offline fixtures. | Live providers |
+| Blur | [Edges, alpha and moving frames](blur.jpg) from `src/filters/visual_blur.py`. Tested increases in edge spread, reset, transparent input and changing video pixels. | 4K motion under heavy load |
 | Color filters | [Stills, image item and moving video](filters.jpg) from `scripts/filters.py`. Tests include unchanged source colors, dimming, grayscale, combined filters, selective inversion and advancing video. | GPU and camera color management |
 | Song exchange | [File menu](song-text.png) through a private test file chooser. Verified four formats, non-ASCII words, chord marks and omission of notes. | Third-party application versions |
 | Calendar | Moved and cancelled occurrences, reimport, named zones, all-day events, timer protection and offline feed review. | Real hosted calendars and custom time zone definitions |

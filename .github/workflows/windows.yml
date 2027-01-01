@@ -212,7 +212,7 @@ jobs:
       - name: Install headless display, media codecs and text recognition
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 python3-gi ffmpeg x11-utils libxtst6 \
+          sudo apt-get install -y --no-install-recommends xvfb xauth xfwm4 dbus-x11 python3-gi gir1.2-gtk-3.0 ffmpeg x11-utils libxtst6 \
             imagemagick zbar-tools python3-pil python3-venv poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
             mesa-vulkan-drivers libvulkan-dev libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libfontconfig1-dev libwayland-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
@@ -242,7 +242,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p visual-results
-          if ! timeout -k 5s 600s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
+          if ! timeout -k 5s 900s xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" dbus-run-session -- bash scripts/desktop-test.sh visual-results 2>&1 | tee visual-results/desktop.log; then
             tail -n 22 visual-results/desktop.log | tac | cut -c1-320 | sed 's/^/::error::/'
             if [ -f visual-results/process.log ]; then
               tail -n 8 visual-results/process.log | cut -c1-240 | sed 's/^/::error::/'
