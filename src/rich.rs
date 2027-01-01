@@ -202,8 +202,17 @@ impl Rich {
         let mut runs = vec![];
         let mut metrics = Vec::new();
         let mut cases = Vec::new();
-        let inherited = Case::read(string(&item["style"]), Case::Original);
-        let base = string(&item["style"]);
+        let style = string(&item["style"]);
+        let inherited = Case::read(style, Case::Original);
+        // Position and size alone never affect run spacing.
+        let base = if style.contains("-spacing")
+            || style.contains("line-height")
+            || style.contains("white-space")
+        {
+            style
+        } else {
+            ""
+        };
         let gap = item["specialStyle"]["lineGap"]
             .as_f64()
             .or_else(|| string(&item["specialStyle"]["lineGap"]).parse().ok())
