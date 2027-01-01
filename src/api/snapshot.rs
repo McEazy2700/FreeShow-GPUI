@@ -469,6 +469,7 @@ impl Desk {
                 }
             }
             "get_templates" => self.templates.api_templates()?,
+            "get_playback_items" => self.api_playback_items(),
             "get_playlists" => self.api_playlists(),
             "get_playlist" => {
                 self.api_playlist(data.get("id").map(|_| text(data, "id")).transpose()?)

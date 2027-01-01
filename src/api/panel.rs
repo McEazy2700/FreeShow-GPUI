@@ -107,6 +107,7 @@ impl Desk {
                         .child(button(cx, Button::Copy, "Copy password"))
                         .child(ui::button(cx, "", "Operator chat", Page("Chat"))),
                 );
+            panel = panel.child(self.playback_panel(cx));
             if let Some(port) = server.rest_port {
                 panel = panel.child(format!("REST • http://127.0.0.1:{port}/"));
             }

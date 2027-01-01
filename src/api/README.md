@@ -44,6 +44,7 @@ Send one JSON object per request. Successful control commands are silent over We
 | Timers | `edit_timer`, `get_timers`, `id_start_timer`, `name_start_timer`, `id_pause_timer`, `name_pause_timer`, `id_stop_timer`, `name_stop_timer`, `pause_timers`, `stop_timers`, `timer_seekto`, `timer_seek_add`, `set_next_slide_timer` |
 | Video | `toggle_playing_media`, `pause_video`, `resume_video`, `toggle_media_loop`, `toggle_media_mute`, `video_seekto`, `get_media_loop_state`, `get_playing_video_state` |
 | Audio | `pause_audio`, `resume_audio`, `stop_audio`, `audio_seekto`, `mute`, `change_volume`, `get_playing_audio_data`, `get_playing_audio_state` |
+| [Approved playback](playback/README.md) | `get_playback_items`, `start_playlist`, `name_start_playlist`, `play_audio`, `start_audio_effect`, `play_media` |
 | Playlists | `get_playlists`, `get_playlist`, `playlist_next`, `playlist_previous` |
 
 ### Styles and stage layouts

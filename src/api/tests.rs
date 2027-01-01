@@ -646,7 +646,7 @@ fn media_channels_gain_and_timer_values_are_typed_and_bounded() {
         json!({"action":"playlist_next","path":"local.mp3"}),
         json!({"action":"timer_seek_add","seconds":999999}),
         json!({"action":"timer_seekto","seconds":1.1}),
-        json!({"action":"start_playlist","id":"show"}),
+        json!({"action":"start_playlist","id":"../show"}),
         json!({"action":"name_run_action","value":"Send"}),
     ] {
         assert!(cmd(invalid.clone()).is_err(), "{invalid}");
@@ -798,6 +798,9 @@ fn editing_fields_are_never_credentials_and_saved_changes_need_post() {
     call.reply.send(None).unwrap();
     response(socket, 204);
 }
+
+#[path = "playback/transport.rs"]
+mod playback_transport;
 
 #[path = "../transpose/transport.rs"]
 mod transpose_transport;

@@ -37,6 +37,7 @@ pub(super) enum Command {
     Scene(String),
     ClearScene(Option<String>),
     Jump(String),
+    StartPlayback(crate::audio::PlaybackStart),
     Audio(Option<String>, Track),
     Video(Media),
     TimerSeek(Option<String>, i64, bool),
@@ -204,6 +205,14 @@ fn audio(data: &V, track: Track) -> Result<Command> {
 }
 pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
     let action = text(data, "action")?;
+    // Only these commands accept an exact, previously allowed path. Parsing
+    // never opens that path. The desk always resolves a local session grant.
+    if matches!(
+        action,
+        "start_playlist" | "name_start_playlist" | "play_audio" | "start_audio_effect" | "play_media"
+    ) {
+        return Ok(Command::StartPlayback(crate::audio::PlaybackStart::parse(data)?));
+    }
     ensure!(
         data.get("path").is_none()
             && data.get("url").is_none()
@@ -583,6 +592,7 @@ impl Desk {
                     .api_seek_timer(&mut self.screen, id.as_deref(), seconds, relative)?
             }
             Command::Video(c) => self.execute(Playback(true, c), w, cx)?,
+            Command::StartPlayback(request) => self.api_start_playback(request, cx)?,
             Command::Audio(channel, track) => {
                 let deck = self.api_audio_channel(channel.as_deref())?;
                 if matches!(track, Track::Next(_)) {

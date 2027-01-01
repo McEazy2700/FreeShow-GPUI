@@ -55,6 +55,7 @@ mod remote;
 mod replace;
 mod reveal;
 mod rich;
+mod rotation;
 mod routing;
 mod s3;
 mod scenes;

@@ -33,6 +33,11 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
     path.write_text(json.dumps(dict(name="Local lab",cols=4,shows=[dict(key="demo",data=show)],
         interchange_data=dict(manifest=dict(project=dict(id="main"),variables=variables,
             interactions={"survey":{"name":"Short survey","inputs":[{"question":"Ready?","type":"text"},{"question":"Why?","type":"text"}]}})))))
+    playback=None
+    if os.environ.get("FREESHOW_PLAYBACK_TEST")=="1":
+        import runpy
+        playback=runpy.run_path(str(ROOT/"src/api/playback/exercise.py"))
+        playback["fixture"](profile,path)
     raw=path.read_bytes()
     edition=profile/"scripture"/"edition-Study.json"
     edition.parent.mkdir(parents=True)
@@ -78,6 +83,8 @@ with tempfile.TemporaryDirectory() as data, (OUT/"api-app.log").open("wb") as lo
         state=query("get_state")
         assert state["showId"]=="demo",state
         print("Connected",flush=True)
+        if playback:
+            playback["exercise"](desk,query,send_cmd,profile,path)
         hit(449,52,"show")
         edit_service(query,send_cmd)
         send_cmd("interaction_start",id="survey")

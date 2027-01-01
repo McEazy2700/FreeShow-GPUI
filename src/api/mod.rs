@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 pub(super) struct Panel {
     chat: chat::Chat,
+    pub(crate) playback: crate::audio::PlaybackAccess,
     projects: projects::Queue,
     port: Field,
     password: Field,
@@ -33,6 +34,7 @@ impl Panel {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Desk>) -> Self {
         Self {
             chat: chat::Chat::new(w, cx),
+            playback: Default::default(),
             projects: projects::Queue::default(),
             port: field("5505", "WebSocket port", 1, w, cx),
             password: cx.new(|cx| InputState::new(w, cx).masked(true).default_value(id())),
@@ -46,6 +48,7 @@ impl Panel {
     }
     fn stop(&mut self, w: &mut Window, cx: &mut Context<Desk>) {
         self.chat = chat::Chat::new(w, cx);
+        self.playback = Default::default();
         self.server = None;
         self.generation = self.generation.wrapping_add(1);
         self.clients = 0;
@@ -55,6 +58,10 @@ impl Panel {
     }
 }
 impl Desk {
+    pub(crate) fn api_running(&self) -> bool {
+        self.api.server.as_ref().is_some_and(|server| server.listening())
+    }
+
     pub(crate) fn api_generation(&self) -> u64 {
         self.api.generation
     }
