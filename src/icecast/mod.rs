@@ -34,16 +34,19 @@ fn transmit(review: Review, state: &State) -> Result<()> {
         return Ok(());
     }
     let mut audio = review.input.attach_stream()?;
-    stream(&mut io, &mut audio, state, || review.input.active())
+    stream(&mut io, &mut audio, state, Instant::now, || {
+        review.input.active()
+    })
 }
 fn stream(
     io: &mut impl std::io::Write,
     audio: &mut freeshow_media::broadcast::record::audio::Audio,
     state: &State,
+    capture_start: impl FnOnce() -> Instant,
     active: impl Fn() -> bool,
 ) -> Result<()> {
     let mut stream = encode::Stream::start(io)?;
-    let origin = Instant::now();
+    let origin = capture_start();
     let mut end = 0;
     state.on_air.store(true, Release);
     while !state.stop.load(Acquire) && active() {
