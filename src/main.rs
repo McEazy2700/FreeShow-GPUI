@@ -1643,6 +1643,7 @@ impl Desk {
             Menu(m) => self.menu = if oldmenu == m { "" } else { m },
             Browse(choice) => self.media_browser.change(choice, w),
             Drawer(t) => {
+                self.close_show_tags();
                 if matches!(t, "Media" | "Audio") {
                     self.media_browser.invalidate(true);
                 }
@@ -1939,6 +1940,7 @@ impl Desk {
             }
             ReplaceText(action) => self.replace_action(action, w, cx)?,
             ResetSearch => {
+                self.clear_show_tags();
                 self.organization.filter = organization::Filter::All;
                 self.finder.query.update(cx, |f, cx| f.set_value("", w, cx));
                 self.find(w, cx);

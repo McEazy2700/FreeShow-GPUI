@@ -14,7 +14,7 @@ use crate::{
     value,
 };
 use anyhow::{Context as _, Result, ensure};
-pub(crate) use categories::{Filter, Kind, Scope, favorite};
+pub(crate) use categories::{Filter, Kind, Scope, favorite, manifest};
 use serde_json::{Value as V, json};
 use shelf::{Change, Shelf};
 pub(crate) use shelf::{IndexWrite, lock_index};

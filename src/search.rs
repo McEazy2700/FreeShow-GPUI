@@ -21,6 +21,7 @@ impl Finder {
         let query = field("", "Search…", 1, w, cx);
         let events = cx.subscribe_in(&query, w, |d, _, evt: &InputEvent, w, cx| match evt {
             InputEvent::Change => {
+                d.close_show_tags();
                 if d.drawer != "Shows" && d.pool.active() {
                     d.pool.reset();
                 }
@@ -53,12 +54,13 @@ impl Desk {
     pub fn find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let text = value(&self.finder.query, cx);
         let scope = self.organization.filter.scope(self.project());
+        let tags = self.show_tag_scope();
         let f = &mut self.finder;
         f.work = None;
         f.accept = false;
         f.results.clear();
         f.revision = f.revision.wrapping_add(1);
-        f.active = scope.is_some() || !text.trim().is_empty();
+        f.active = scope.is_some() || tags.filtered() || !text.trim().is_empty();
         f.pending = f.active;
         cx.notify();
         let mut cache = std::mem::take(&mut f.cache);
@@ -72,7 +74,7 @@ impl Desk {
             let (hits, cache) = cx
                 .background_executor()
                 .spawn(async move {
-                    let hits = matches_scoped(&shows, &text, scope.as_ref(), &mut cache);
+                    let hits = matches_tagged(&shows, &text, scope.as_ref(), &tags, &mut cache);
                     (hits, cache)
                 })
                 .await;
@@ -100,10 +102,20 @@ impl Desk {
 fn matches_in(shows: &[Arc<Show>], q: &str) -> Vec<(usize, usize)> {
     matches_scoped(shows, q, None, &mut Cache::default())
 }
+#[cfg(test)]
 fn matches_scoped(
     shows: &[Arc<Show>],
     q: &str,
     scope: Option<&crate::organization::Scope>,
+    cache: &mut Cache,
+) -> Vec<(usize, usize)> {
+    matches_tagged(shows, q, scope, &Default::default(), cache)
+}
+fn matches_tagged(
+    shows: &[Arc<Show>],
+    q: &str,
+    scope: Option<&crate::organization::Scope>,
+    tags: &crate::catalog::tags::Scope,
     cache: &mut Cache,
 ) -> Vec<(usize, usize)> {
     cache.refresh(shows);
@@ -112,7 +124,7 @@ fn matches_scoped(
     let mut exact = vec![];
     let mut details = vec![];
     for (i, show) in shows.iter().enumerate() {
-        if scope.is_some_and(|filter| !filter.matches(show)) {
+        if scope.is_some_and(|filter| !filter.matches(show)) || !tags.matches(show) {
             continue;
         }
         if words.is_empty() {
@@ -125,6 +137,7 @@ fn matches_scoped(
             continue;
         }
         let mut header = name;
+        tags.extend(show, &mut header);
         for key in [
             "author",
             "copyright",

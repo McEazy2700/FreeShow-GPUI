@@ -1542,6 +1542,9 @@ impl Desk {
                 body = body.child(content);
             }
             "Shows" => {
+                if self.show_tags_open() {
+                    return self.show_tags_panel(tray_height, bar, controls, cx);
+                }
                 if self.pool.active() {
                     return self.pool_panel(width, tray_height, bar, controls, cx);
                 }
@@ -1585,6 +1588,7 @@ impl Desk {
                     .when(width < 1080., |b| {
                         b.child(div().w(px(175.)).child(input(&self.finder.query)))
                     });
+                controls = self.show_tags_button(controls, cx);
                 let total = if self.finder.active {
                     self.finder.results.len()
                 } else {
@@ -1627,6 +1631,7 @@ impl Desk {
                                     .bg(crate::theme::chrome(DARK))
                                     .justify_start()
                                     .w_full()
+                                    .children(d.show_tag_badges(s))
                                     .child(div().text_color(rgb(c.accent)).child(format!(
                                         "{}   {}",
                                         n + 1,

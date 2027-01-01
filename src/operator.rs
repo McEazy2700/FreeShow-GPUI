@@ -506,7 +506,8 @@ fn operator_windows() {
                                     301..=308 => d.exercise_thumbnails(step-301,w,cx),
                                     309..=311 => d.exercise_services(step-309,w,cx),
                                     312 => d.exercise_slide_tools(w,cx),
-                                    313 => {
+                                    313 => d.exercise_show_tags(w,cx),
+                                    314 => {
                                         completed.store(true, Ordering::Release);
                                         d.handle(Quit, w, cx);
                                     }
@@ -516,7 +517,7 @@ fn operator_windows() {
                         true
                     })
                     .unwrap();
-                if step == 313 {
+                if step == 314 {
                     break;
                 }
                 if advance {

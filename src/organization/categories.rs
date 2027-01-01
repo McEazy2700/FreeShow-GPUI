@@ -112,7 +112,7 @@ impl Rule {
 pub(super) fn doc(p: &Project) -> &V {
     &p.interchange_data.as_deref().unwrap_or(&V::Null)["manifest"]
 }
-pub(super) fn manifest(p: &mut Project) -> Result<&mut V> {
+pub(crate) fn manifest(p: &mut Project) -> Result<&mut V> {
     let data = Arc::make_mut(
         p.interchange_data
             .get_or_insert_with(|| Arc::new(json!({}))),
