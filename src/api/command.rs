@@ -333,7 +333,9 @@ pub(super) fn parse(data: &V, p: &Project, selected: usize) -> Result<Command> {
             return Ok(Command::OutputStyle(target, style.to_owned()));
         }
         "run_action" | "name_run_action" | "toggle_action" => {
-            return Ok(Command::Macro(crate::macros::ApiRequest::parse(data)?));
+            return Ok(Command::Macro(
+                crate::macros::ApiRequest::parse(data)?.resolve(p)?,
+            ));
         }
         "id_select_stage_layout" => {
             return Ok(Command::PeerLayout(crate::stage::PeerLayoutRequest::parse(

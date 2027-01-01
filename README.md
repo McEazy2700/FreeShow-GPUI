@@ -40,6 +40,8 @@ Download the unsigned `FreeShow-GPUI.exe` from Releases. Use Windows 10 or 11 x6
 
 - **[Weather cards](src/weather/README.md)** can embed a local MET Norway forecast in a show. The operator can review and request a refresh for specific coordinates. No background downloads or automatic location lookup.
 
+- **[Live audio](src/audio/streams/README.md)** plays direct HTTPS MP3 streams through a selected native audio output. Review a stream locally before allowing a controller to start it.
+- **[HTTP emitter](src/api/emitters/README.md)** sends a reviewed request from the desk. Local controllers also support approved [MIDI messages](src/controls/README.md) and [actions](src/macros/README.md).
 - **[Slide buttons](src/macros/README.md)** use press and release bindings. Configure the items in Functions → Actions. Review the action and enable output clicks explicitly.
 - **[Captions](src/captions/README.md)** support private drafts, sending and clearing captions, plus reviewed local SRT or WebVTT tracks synchronized to a specific video player.
 - **[Camera boxes](src/camera_item/README.md)** show a camera inside a slide after preview and **Take to boxes**. Only the selected camera is used. Imported identifiers cannot start capture.
