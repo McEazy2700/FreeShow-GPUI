@@ -71,10 +71,27 @@ pub(super) fn slide_event(doc: &Show, input: &str, time: u64) -> Result<V> {
     if line > 0 {
         let steps = crate::reveal::Reveal::start(cue).map_or(0, |r| r.progress().1);
         ensure!(line <= steps, "Slide has only {steps} reveal steps");
+        set_line(&mut row, line);
+    }
+    Ok(row)
+}
+
+pub(super) fn set_line(row: &mut V, line: usize) {
+    if line > 0 {
         row["data"]["line"] = json!(line);
         row["name"] = json!(format!("{} · reveal {line}", string(&row["name"])));
     }
-    Ok(row)
+}
+
+pub(super) fn set_recorded_line(rows: &mut [V], id: &str, line: usize) -> Result<()> {
+    let row = rows
+        .iter_mut()
+        .rev()
+        .find(|row| row["id"] == id)
+        .filter(|row| row["type"] == "slide" && row["data"].is_object())
+        .context("Recorded slide unavailable")?;
+    set_line(row, line);
+    Ok(())
 }
 
 pub(super) fn amount(property: &str, input: &str) -> Result<f64> {
