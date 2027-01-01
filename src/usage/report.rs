@@ -20,7 +20,7 @@ impl Format {
     pub fn extension(self) -> &'static str {
         if self == Self::Json { "json" } else { "csv" }
     }
-    pub fn bytes(self, rows: &[Arc<Entry>]) -> Result<Vec<u8>> {
+    pub(super) fn bytes(self, rows: &[Arc<Entry>]) -> Result<Vec<u8>> {
         ensure!(
             !rows.is_empty() && rows.len() <= LIMIT,
             "No matching entries"
@@ -81,7 +81,7 @@ impl Format {
         }
         Ok(out.into_bytes())
     }
-    pub fn export(self, rows: &[Arc<Entry>], mut path: PathBuf) -> Result<()> {
+    pub(super) fn export(self, rows: &[Arc<Entry>], mut path: PathBuf) -> Result<()> {
         if path.extension().is_none() {
             path.set_extension(self.extension());
         }
