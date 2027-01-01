@@ -7,6 +7,8 @@ use std::{
     sync::atomic::Ordering::{AcqRel, Acquire, Release},
     thread::JoinHandle,
 };
+mod api;
+pub(crate) use api::recording_folder;
 mod device;
 pub(crate) mod mp4;
 mod signal;
@@ -27,6 +29,7 @@ pub(super) struct Panel {
     serial: u64,
     review: Option<Request>,
     review_visuals: bool,
+    grant: Option<crate::recording::Grant<api::Target>>,
     session: Option<Session>,
     peak: [u32; 2],
     message: String,
@@ -44,6 +47,7 @@ impl Default for Panel {
             serial: 0,
             review: None,
             review_visuals: false,
+            grant: None,
             session: None,
             peak: [0; 2],
             message: String::new(),
@@ -52,6 +56,8 @@ impl Default for Panel {
 }
 #[derive(Debug, Clone, Copy)]
 enum Action {
+    Allow(bool),
+    Revoke,
     Scan,
     Input,
     NextOutput,
@@ -117,6 +123,7 @@ impl Panel {
     }
     pub(super) fn guard(&mut self, active: bool) {
         if !active {
+            self.grant = None;
             self.review_visuals = false;
             self.dialog = None;
             self.review = None;
@@ -130,6 +137,7 @@ impl Panel {
         let Some(session) = self.session.take() else {
             return Ok(());
         };
+        self.grant = None;
         self.review_visuals = false;
         session.control.spectrum.set(false);
         let path = self.path.take();
@@ -165,11 +173,16 @@ impl Panel {
         }
     }
     pub(super) fn close(&mut self) -> Result<()> {
+        self.grant = None;
         self.dialog = None;
         self.review = None;
         self.complete()
     }
     fn act(&mut self, action: Action, locked: bool, visible: bool) -> Result<()> {
+        self.grant = None;
+        if matches!(action, Action::Revoke) {
+            return Ok(());
+        }
         if matches!(action, Action::Stop) {
             self.review_visuals = false;
             if let Some(session) = &self.session {
@@ -269,6 +282,7 @@ impl Desk {
             "Unlock and open Microphone first"
         );
         let m = &mut self.microphone;
+        m.grant = None;
         m.request()?;
         m.review = None;
         m.path = None;
@@ -315,6 +329,12 @@ impl Desk {
         Ok(())
     }
     pub(super) fn tick_microphone(&mut self, cx: &mut Context<Self>) {
+        if self.microphone.grant.as_ref().is_some_and(|g| {
+            self.page != "Microphone" || !g.current(self.recording_generation(), Instant::now())
+        }) {
+            self.microphone.grant = None;
+            cx.notify();
+        }
         let p = &mut self.microphone;
         if p.scan.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(job) = p.scan.take()

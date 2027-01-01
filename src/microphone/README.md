@@ -1,6 +1,6 @@
 # Live microphone
 
-Open **Live → Microphone**. Scanning, capture, recording and monitoring each require an operator action. The app saves no microphone settings or permissions in shows, playlists or projects. Remote commands and imported actions cannot start this input.
+Open **Live → Microphone**. Scanning, capture, recording and monitoring each require an operator action. The app saves no microphone settings or permissions in shows, playlists or projects. A [local controller](../recording/README.md) can trigger one reviewed start or stop with a fresh operator approval. Imported actions cannot start the input.
 
 ## Set up a take
 

@@ -1,6 +1,8 @@
 //! Only an operator click can authorize recording. No path, window handle
 //! or authorization is restored from a service document or preferences.
 use super::*;
+mod api;
+pub(crate) use api::{ApiRequest, Grant, MicCommand};
 use freeshow_media::broadcast::{
     Status,
     record::{self, Recording},
@@ -21,6 +23,8 @@ pub(super) struct Panel {
     fps: Option<u32>,
     selecting: Option<Arc<()>>,
     mic: Option<microphone::mp4::Permission>,
+    grant: Option<Grant<api::Target>>,
+    serial: u64,
     review: Option<Review>,
     session: Option<(Review, Recording)>,
     message: String,
@@ -32,6 +36,7 @@ impl Panel {
     }
     fn guard(&mut self, allowed: bool) {
         if !allowed {
+            self.grant = None;
             self.mic = None;
             self.review = None;
             self.selecting = None;
@@ -47,6 +52,8 @@ impl Panel {
 }
 #[derive(Clone, Copy, Debug)]
 enum Action {
+    Allow(bool),
+    Revoke,
     Choose(usize),
     Microphone,
     Rate(u32),
@@ -117,6 +124,12 @@ impl Desk {
         self.recording.guard(!self.locked && self.page == "Record");
     }
     pub(super) fn tick_recording(&mut self, cx: &mut Context<Self>) {
+        if self.recording.grant.as_ref().is_some_and(|g| {
+            self.page != "Record" || !g.current(self.recording_generation(), Instant::now())
+        }) {
+            self.recording.grant = None;
+            cx.notify();
+        }
         let Some((live, _)) = &self.recording.session else {
             return;
         };
@@ -126,6 +139,7 @@ impl Desk {
             return;
         };
         if current != Some(live.window) && !session.stopping() {
+            p.grant = None;
             session.stop();
             cx.notify();
         }
@@ -143,6 +157,7 @@ impl Desk {
                 Err(e) => format!("Recording stopped • {e:#}"),
             };
             self.status = p.message.clone();
+            p.grant = None;
             p.session = None;
             cx.notify();
         } else {
@@ -156,6 +171,12 @@ impl Desk {
         }
     }
     fn record_action(&mut self, action: Action, cx: &mut Context<Self>) -> Result<()> {
+        self.recording.grant = None;
+        match action {
+            Action::Allow(start) => return self.grant_output(start, cx),
+            Action::Revoke => return Ok(()),
+            _ => {}
+        }
         if let Action::Stop = action {
             if let Some((_, session)) = &mut self.recording.session {
                 session.stop();
@@ -225,6 +246,7 @@ impl Desk {
             );
             let encoder = start(&request, cx)?;
             self.recording.state = Status::default();
+            self.recording.serial = self.recording.serial.wrapping_add(1);
             self.recording.session = Some((request, encoder));
             return Ok(());
         }
@@ -322,6 +344,9 @@ impl Desk {
                     live.title, s.size[0], s.size[1], live.fps
                 ))
                 .child(live.path.display().to_string())
+                .when(!session.stopping(), |d| {
+                    d.child(self.output_permissions(false, cx))
+                })
                 .child(match &live.mic {
                     Some(source) if source.active() => source.label(),
                     Some(_) => {
@@ -354,7 +379,8 @@ impl Desk {
                 .child(r.path.display().to_string())
                 .child(r.mic.as_ref().map_or_else(||"Video only".to_string(),|m|format!("Record audio from this active input? {}. Mute and pause insert silence.",m.label())))
                 .child("The recording includes future slides, cameras and shared screens visible on this output. Make sure everyone involved has agreed. Recording continues when you leave this page.")
-                .child(row().gap_2().child(control(cx,"Cancel",Action::Cancel)).child(control(cx,"Start recording",Action::Confirm))));
+                .child(row().gap_2().child(control(cx,"Cancel",Action::Cancel)).child(control(cx,"Start recording",Action::Confirm)))
+                .child(self.output_permissions(true,cx)));
         }
         let mut choices = row().flex_wrap().gap_2();
         for i in 0..self.outputs.len() {
@@ -414,7 +440,7 @@ impl Desk {
         assert!(self.recording.review.is_none());
         request.fps = 25;
         self.recording.review = Some(request.clone());
-        self.record_action(Action::Rate(30), cx).unwrap();
+        self.exercise_record_consent(cx);
         assert!(self.recording.review.is_none());
         self.recording.review = Some(request);
         self.recording.selecting = Some(Arc::new(()));

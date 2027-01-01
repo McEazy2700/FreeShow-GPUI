@@ -17,6 +17,15 @@ fn key(cx: &Context<Desk>, label: &'static str, action: Action) -> Stateful<Div>
             w.focus(&desk.focus);
             let result = if matches!(action, Action::Choose) {
                 desk.choose_recording(cx)
+            } else if let Action::Allow(start) = action {
+                if let Some(generation) = desk
+                    .recording_generation()
+                    .filter(|_| desk.page == "Microphone")
+                {
+                    desk.microphone.grant_input(start, generation)
+                } else {
+                    Err(anyhow::anyhow!("Open Microphone and enable the local API"))
+                }
             } else {
                 desk.microphone
                     .act(action, desk.locked, desk.page == "Microphone")
@@ -106,6 +115,43 @@ impl Desk {
                 .font_weight(FontWeight::BOLD),
         )
     }
+    fn input_permissions(&self, start: bool, cx: &Context<Self>) -> Div {
+        let m = &self.microphone;
+        let mut body = col().flex_none().gap_1();
+        if self.recording_generation().is_none() {
+            return body;
+        }
+        if start && m.headphones.is_some() {
+            return body.child("Turn off headphone monitoring to allow a local API start.");
+        }
+        if m.grant.is_some() {
+            return body.child(
+                line()
+                    .child(key(cx, "Revoke API permission", Action::Revoke))
+                    .child(div().text_color(rgb(0xffcf88)).child(if start {
+                        "API start allowed once • Leave this page to revoke"
+                    } else {
+                        "API stop allowed once • Leave this page to revoke"
+                    })),
+            );
+        }
+        let explanation = match (start, m.path.is_some()) {
+            (true, false) => "Open this microphone for metering only",
+            (true, true) => "Open this microphone and record to the reviewed WAV file",
+            (false, false) => "Stop this microphone, including its audio feed to any MP4",
+            (false, true) => "Stop this microphone, end any MP4 audio feed and save the WAV file",
+        };
+        body=body.child(format!("{explanation} • Any authenticated local client can trigger this once within 30 seconds. Input ID is main."));
+        body.child(line().child(key(
+            cx,
+            if start {
+                "Allow API start once"
+            } else {
+                "Allow API stop once"
+            },
+            Action::Allow(start),
+        )))
+    }
     pub(crate) fn microphone_panel(&self, main: Div, cx: &Context<Self>) -> Div {
         let m = &self.microphone;
         let mut panel = col()
@@ -176,6 +222,9 @@ impl Desk {
             }
             if let Some(path) = &m.path {
                 panel = panel.child(path.display().to_string());
+            }
+            if c.running.load(Acquire) && !c.stop.load(Acquire) && !c.input_failed.load(Acquire) {
+                panel = panel.child(self.input_permissions(false, cx));
             }
             if c.monitor.load(Acquire) {
                 if let Some(out) = m.headphones.and_then(|i| m.devices.outputs.get(i)) {
@@ -267,11 +316,14 @@ impl Desk {
                 (false, true) => "Start monitoring",
                 (false, false) => "Start meters",
             };
-            panel = panel.child(CONTINUE).child(
-                line()
-                    .child(key(cx, "Cancel", Action::Cancel))
-                    .child(key(cx, label, Action::Start).bg(rgb(0x9c2542))),
-            );
+            panel = panel
+                .child(CONTINUE)
+                .child(
+                    line()
+                        .child(key(cx, "Cancel", Action::Cancel))
+                        .child(key(cx, label, Action::Start).bg(rgb(0x9c2542))),
+                )
+                .child(self.input_permissions(true, cx));
         } else {
             panel = panel.child(line().child(key(cx, "Scan audio devices", Action::Scan)));
             if let Some(input) = m.devices.inputs.get(m.input) {

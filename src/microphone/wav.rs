@@ -44,7 +44,7 @@ pub(super) fn validate(path: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn local_parent(path: &Path) -> Result<()> {
+pub(super) fn local_parent(path: &Path) -> Result<()> {
     use std::{os::windows::ffi::OsStrExt, path::Prefix};
     #[link(name = "kernel32")]
     unsafe extern "system" {
