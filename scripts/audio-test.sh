@@ -13,3 +13,4 @@ trap 'kill "$wm" 2>/dev/null || true' EXIT
 sleep 2
 kill -0 "$wm" || { cat "$XDG_RUNTIME_DIR/wm.log"; exit 1; }
 /usr/bin/python3 scripts/audio_effects.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/playlist_browser.py "$1" target/debug/freeshow-gpui
