@@ -42,7 +42,10 @@ fn swatch(
     w: &mut Window,
     cx: &mut Context<Desk>,
 ) -> (Entity<ColorPickerState>, Subscription) {
-    let picker = cx.new(|cx| ColorPickerState::new(w, cx).default_value(rgb(start)));
+    let picker = cx.new(|cx| ColorPickerState::new(w, cx));
+    // Initialize the hex field now so the popover does not grow and shift
+    // the palette under the pointer on its first hover.
+    picker.update(cx, |state, cx| state.set_value(rgb(start), w, cx));
     let listener = cx.subscribe_in(
         &picker,
         w,
