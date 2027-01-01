@@ -286,7 +286,10 @@ pub(super) fn run() -> Result<()> {
                     announce("COVERED")?;
                 }
                 "RECORD" if covered && !closed => {
-                    record(source, cover)?;
+                    if let Err(e) = record(source, cover) {
+                        announce(&format!("ERROR {e:#}"))?;
+                        return Err(e);
+                    }
                     announce("RECORDED")?;
                 }
                 "CLOSE" if covered && !closed => {
@@ -329,6 +332,7 @@ fn record(source: HWND, cover: HWND) -> Result<()> {
     use crate::{Player, broadcast::record::Recording};
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("covered output.mp4");
+    announce("STEP starting capture")?;
     let mut recording = Recording::start(source.0 as isize, path.clone(), 15)?;
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut playback = None::<Player>;
@@ -361,10 +365,12 @@ fn record(source: HWND, cover: HWND) -> Result<()> {
                 Recording::start(source.0 as isize, path.clone(), 15).is_err(),
                 "Existing MP4 is not a valid destination"
             );
+            announce("STEP opening MP4 for pixel verification")?;
             playback = Some(Player::open(&saved.path, true)?);
         } else if !recording.stopping() {
             ensure!(!path.exists(), "Partial MP4 appeared before Stop");
             if recording.status().sent >= 15 {
+                announce("STEP finalizing MP4")?;
                 recording.stop();
             }
         }

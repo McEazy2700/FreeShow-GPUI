@@ -135,17 +135,33 @@ impl Fixture {
         stream.flush()?;
         Ok(())
     }
-    fn expect(&self, message: &str) -> Result<()> {
-        let received = self
-            .messages
-            .recv_timeout(if message == "RECORDED" {
+    fn expect(&mut self, message: &str) -> Result<()> {
+        let deadline = Instant::now()
+            + if message == "RECORDED" {
                 Duration::from_secs(25)
             } else {
                 WAIT
-            })
-            .with_context(|| format!("Waiting for fixture {message}"))?;
-        ensure!(received == message, "Unexpected synthetic fixture status");
-        Ok(())
+            };
+        loop {
+            let received = self
+                .messages
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .with_context(|| {
+                    format!(
+                        "Waiting for {message}, fixture status {:?}",
+                        self.process.try_wait()
+                    )
+                })?;
+            if let Some(detail) = received.strip_prefix("STEP ") {
+                eprintln!("Recording fixture {detail}");
+                continue;
+            }
+            ensure!(
+                received == message,
+                "Expected fixture {message}, received {received}"
+            );
+            return Ok(());
+        }
     }
     fn source(&mut self) -> Result<Device> {
         let line = self

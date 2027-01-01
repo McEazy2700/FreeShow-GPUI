@@ -21,6 +21,7 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/words.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/charts.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/player.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/video_item/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/symbols.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/replace.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/shapes.py "$1" target/debug/freeshow-gpui
@@ -28,6 +29,8 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/crop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/indicators.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/spectrum.py "$1" target/debug/freeshow-gpui
+# The effects inspector uses a second desktop so its full panel is visible.
+xvfb-run -a -s "-screen 0 1920x1280x24 -nolisten tcp" dbus-run-session -- bash scripts/audio-test.sh "$1"
 /usr/bin/python3 scripts/visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/import_visual.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/selection.py "$1" target/debug/freeshow-gpui
@@ -39,12 +42,14 @@ timeout -k 5s 160s cargo test --locked operator_windows -- --ignored --nocapture
 /usr/bin/python3 scripts/camera_item.py "$1"
 /usr/bin/python3 scripts/stage_chat.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/stage/paired.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 src/stage/follow.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/weather.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/captions/timed.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 src/song_export/desktop.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/remote.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/text_feeds.py "$1" target/debug/freeshow-gpui
+/usr/bin/python3 scripts/services.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/poll.py "$1" target/debug/freeshow-gpui
 /usr/bin/python3 scripts/join.py "$1" target/debug/freeshow-gpui
 if [[ -n "${FREESHOW_EXCHANGE:-}" ]]; then
