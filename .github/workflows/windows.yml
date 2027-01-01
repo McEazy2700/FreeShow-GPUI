@@ -16,9 +16,6 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
-      # On x64 hosts without NASM, use the object files shipped inside
-      # the Cargo.lock-verified aws-lc-sys package for native WebRTC.
-      AWS_LC_SYS_PREBUILT_NASM: "1"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -58,6 +55,10 @@ jobs:
           $totals = @(Select-String -Path tests.log -Pattern 'test result: ok. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
           if ($totals.Count -lt 3) { throw 'Missing workspace test reports' }
           Write-Host "::notice::Windows standard tests passed $((($totals | Measure-Object -Sum).Sum))"
+          if (!(Select-String -Path tests.log -SimpleMatch 'in_memory_webrtc_delivers_fragmented_avc_and_stereo_opus ... ok')) {
+            throw 'No successful native WebRTC exchange found in the Windows tests'
+          }
+          Write-Host "::notice::WebRTC in-memory peers delivered fragmented AVC and stereo Opus on Windows"
           Copy-Item target/release/freeshow-gpui.exe FreeShow-GPUI.exe
           $test = Start-Process .\FreeShow-GPUI.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode) { throw "Smoke test failed" }

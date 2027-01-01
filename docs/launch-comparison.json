@@ -1,0 +1,90 @@
+[
+  {
+    "name": "native",
+    "run": 1,
+    "window_ms": 837,
+    "width": 1260,
+    "height": 760,
+    "processes": 1,
+    "rss_sum_kib": 146896,
+    "pss_kib": 130309,
+    "pss_readable": 1
+  },
+  {
+    "name": "upstream",
+    "run": 1,
+    "window_ms": 9956,
+    "width": 1366,
+    "height": 826,
+    "processes": 10,
+    "rss_sum_kib": 1074040,
+    "pss_kib": 505256,
+    "pss_readable": 10
+  },
+  {
+    "name": "upstream",
+    "run": 2,
+    "window_ms": 5167,
+    "width": 1366,
+    "height": 826,
+    "processes": 10,
+    "rss_sum_kib": 1098264,
+    "pss_kib": 526674,
+    "pss_readable": 10
+  },
+  {
+    "name": "native",
+    "run": 2,
+    "window_ms": 536,
+    "width": 1260,
+    "height": 760,
+    "processes": 1,
+    "rss_sum_kib": 147212,
+    "pss_kib": 130625,
+    "pss_readable": 1
+  },
+  {
+    "name": "native",
+    "run": 3,
+    "window_ms": 407,
+    "width": 1260,
+    "height": 760,
+    "processes": 1,
+    "rss_sum_kib": 147040,
+    "pss_kib": 130453,
+    "pss_readable": 1
+  },
+  {
+    "name": "upstream",
+    "run": 3,
+    "window_ms": 6250,
+    "width": 1366,
+    "height": 826,
+    "processes": 10,
+    "rss_sum_kib": 1094652,
+    "pss_kib": 523805,
+    "pss_readable": 10
+  },
+  {
+    "name": "upstream",
+    "run": 4,
+    "window_ms": 10606,
+    "width": 1366,
+    "height": 826,
+    "processes": 10,
+    "rss_sum_kib": 1075604,
+    "pss_kib": 504471,
+    "pss_readable": 10
+  },
+  {
+    "name": "native",
+    "run": 4,
+    "window_ms": 609,
+    "width": 1260,
+    "height": 760,
+    "processes": 1,
+    "rss_sum_kib": 147676,
+    "pss_kib": 131085,
+    "pss_readable": 1
+  }
+]

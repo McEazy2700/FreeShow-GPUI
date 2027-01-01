@@ -152,6 +152,10 @@ On a dedicated X11 display with Vulkan, a window manager, Python, Pillow, XTest,
 
 ## Performance
 
+[Four alternating Linux launches](docs/launch-comparison.md) compared the optimized preview 28 port with FreeShow 1.6.8. The median time to a visible window was 0.57 s for the port and 8.10 s for the original. Median proportional memory use after ten seconds was 127.5 MiB and 502.5 MiB respectively. This small fresh-profile comparison used software graphics and different feature sets. It does not measure presentation latency.
+
+The [preview 28 Windows job](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53089828345/job/164398555543) passed 944 standard tests, a desktop rehearsal and four packaged shows. The executable measured 46,119,936 bytes. The first frame callback was observed at 325 ms with 50 ms polling. Working set at three seconds was 70 MiB. The 5,000-reference layout took a median 2.144 ms. The release was withheld after a separate Linux check failed.
+
 [Preview 14 on Windows](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53066908595/job/164325029312) produced a 38,100,480-byte executable. The runner observed the first GPUI frame callback after 362 ms with 50 ms polling. The working set was 67.2 MiB three seconds later. Compiling a 5,000-reference arrangement took a median 1.392 ms over 21 runs. Timings depend on hardware, the driver and system load. These are measurements of the Rust port only.
 
 On a [Windows runner](https://github.com/McEazy2700/FreeShow-GPUI/actions/runs/53065317528/job/164319846285), converting one BGRA frame to NV12 for recording took a median 3.227 ms at 1080p and 14.843 ms at 4K with scalar code. SSSE3 reduced those times to 1.215 ms and 5.347 ms. The benchmark alternates the implementations over 25 measured pairs per resolution, excluding GPU readback and H.264 encoding. Run `cargo test --locked --release -p freeshow-media nv12_benchmark -- --ignored --nocapture`. The recorder automatically uses the scalar path for CPUs without SSSE3 and for widths that cannot be grouped into four pixels.
@@ -175,7 +179,7 @@ A [Windows search benchmark](https://github.com/McEazy2700/FreeShow-GPUI/actions
 
 ## Build
 
-Use stable Rust, Cargo and CMake 3.16 or later for the bundled Opus encoder. Windows builds use the MSVC x64 toolchain and Windows SDK (including fxc.exe). For WebRTC, install NASM or set `$env:AWS_LC_SYS_PREBUILT_NASM="1"` in PowerShell to allow the bundled x64 objects used by CI. On Linux install the GPUI build dependencies, including a C/C++ toolchain, libxcb, xkbcommon and xkbcommon-x11 development libraries and a Vulkan driver. Linux builds additionally require GStreamer and ALSA development files (on Debian, `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` and `libasound2-dev`). Install the plugins for the media formats you use. The media test uses a synthetic, silent H.264 test pattern. Windows N editions may require the Media Feature Pack.
+Use stable Rust, Cargo and CMake 3.16 or later for the bundled Opus encoder. Windows builds use the MSVC x64 toolchain and Windows SDK (including fxc.exe). The Windows WebRTC transport uses the system CNG provider. On Linux install the GPUI build dependencies, including a C/C++ toolchain, libxcb, xkbcommon and xkbcommon-x11 development libraries and a Vulkan driver. Linux builds additionally require GStreamer and ALSA development files (on Debian, `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` and `libasound2-dev`). Install the plugins for the media formats you use. The media test uses a synthetic, silent H.264 test pattern. Windows N editions may require the Media Feature Pack.
 
 ```sh
 cargo test --locked --workspace
