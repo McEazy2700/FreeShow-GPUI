@@ -88,6 +88,77 @@ impl Desk {
         )
     }
 
+    fn peer_layout_controls(&self, cx: &Context<Self>) -> Div {
+        use super::{Action::Peer, PeerControl::*};
+        let Some(access) = self.peer_access() else {
+            return div();
+        };
+        let book = &self.designer.book;
+        let current = access
+            .selected
+            .as_ref()
+            .filter(|key| access.permits(book, key))
+            .and_then(|key| book.pinned(key))
+            .or_else(|| book.layouts.get(book.active?));
+        let title = current.map_or("", |l| l.name.as_str());
+        let mut panel = col().flex_none().gap_1().child(
+            band()
+                .child(button(
+                    cx,
+                    if access.open {
+                        "Close controls"
+                    } else {
+                        "API peer layouts…"
+                    },
+                    Peer(Menu),
+                ))
+                .child(hint(format!("Guest sees {title}")))
+                .when(access.selected.is_some(), |d| {
+                    d.child(button(cx, "Return to original", Peer(Original)))
+                }),
+        );
+        if !access.open {
+            return panel;
+        }
+        if let Some(key) = &access.review {
+            if let Some(layout) = book.pinned(key)
+                && let Ok(preview) = self.layout_preview(key)
+            {
+                panel=panel.child(hint(format!("Allow API clients to switch this guest to “{}”? The guest can see the visible text, private notes and live fields on future cues.",layout.name)))
+                    .child(preview.draw(&self.screen,320.,&self.fonts))
+                    .child(band().child(button(cx,"Allow with notes",Peer(Approve(key.clone()))).bg(rgb(0x23615a)))
+                        .child(button(cx,"Cancel review",Peer(Cancel))));
+            } else {
+                panel = panel.child(band().child(hint("Preview unavailable")).child(button(
+                    cx,
+                    "Cancel review",
+                    Peer(Cancel),
+                )));
+            }
+            return panel;
+        }
+        let mut choices = band();
+        for (key, layout) in book.keys.iter().zip(&book.layouts) {
+            if !layout.items.iter().any(super::link::mirror::supported) {
+                continue;
+            }
+            let approved = access.permits(book, key);
+            let label = if approved {
+                format!("Revoke • {}", layout.name)
+            } else {
+                format!("Review • {}", layout.name)
+            };
+            let action = if approved {
+                Revoke(key.clone())
+            } else {
+                Review(key.clone())
+            };
+            choices = choices
+                .child(button(cx, label, Peer(action)).when(approved, |b| b.bg(rgb(0x842b46))));
+        }
+        panel.child(hint("Review each layout before allowing switches on this link. Local windows keep their settings."))
+            .child(choices.child(button(cx,"Revoke all",Peer(Reset))))
+    }
     fn stage_link_controls(&self, cx: &Context<Self>) -> Div {
         use super::{Action::*, link::Panel};
         let stack = col().flex_none().gap_1();
@@ -147,12 +218,13 @@ impl Desk {
                             .child(hint("Waiting for the peer to accept. No stage content sent."))
                             .child(choose("Cancel offer", Choice::Stop))),
                         (false, Mode::Offered) => paired
-                            .child(hint("Replace your preview and primary stage window with the host’s text previews and private notes? Your audience and other stages stay local."))
+                            .child(hint("Follow the host’s approved layouts, text and private notes on your preview and primary stage window? Your audience and other stages stay local."))
                             .child(band().child(choose("View stage", Choice::Follow))
                                 .child(choose("Decline", Choice::Stop))),
                         (host, Mode::Active) => paired.child(band()
                             .child(choose(if host { "Stop sharing" } else { "Stop viewing" }, Choice::Stop).bg(rgb(0x842b46)))
-                            .child(hint(if host { "Sharing stage text and notes" } else { "Following host on primary stage only" }))),
+                            .child(hint(if host { "Sharing stage text and notes" } else { "Following host on primary stage only" })))
+                            .when(host && self.api_running(),|p|p.child(self.peer_layout_controls(cx))),
                     }
                 } else if let Some(invite) = &session.invite {
                     let notice = "One use. Anyone with this invitation can join and post to your stage. Share it privately and clear the clipboard.";

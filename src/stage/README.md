@@ -77,3 +77,17 @@ A view contains up to 64 boxes, 3,000 UTF-8 bytes per box and 12,000 bytes total
 ![Host offer and guest approval above two successive guest stage views](../../docs/stage-follow.jpg)
 
 The `src/stage/follow.py` test opens two native operators on loopback within an isolated Xvfb desktop. It verifies chat-only startup, both approval steps, pixel equality of current and upcoming thumbnails on the host and guest, speaker notes, hidden content and path suppression, unchanged guest audience pixels and restoration of the guest's local layout. The companion `src/stage/paired.py` tests private and paired chat separately.
+
+### Switch the guest's layout from a controller
+
+The invitation host can let an authenticated [local API](../api/README.md) controller change the stage view for the current guest. The host's designer, local outputs, project and live slide stay in place. Use `change_stage_output_layout` to route a local stage window.
+
+1. Start the local API on the host and share a stage as above. Wait for the guest to accept.
+2. In **Stage → API peer layouts…**, choose **Review •** beside a saved layout. Only layouts with visible, shareable text, clocks, timers or progress are eligible. Check the guest preview for private content. **Allow with notes** permits all authenticated controllers in this session to share these fields, including notes on future cues. Repeat for each layout the controller may select.
+3. Call `get_stage_layouts`. Use the exact saved `id` of a row with `canSwitchPeer` set to true. The `peerActive` flag identifies the host's current choice. Replace the example ID in this WebSocket message or authenticated REST POST body.
+
+```json
+{"action":"id_select_stage_layout","id":"01b574ddfe2545fab1eddbdb920a33fe"}
+```
+
+The next shared frame uses that layout. **Return to original** restores the initial view and keeps the approvals. **Revoke •** withdraws a layout's approval. Revoking the selected layout, choosing **Revoke all** or stopping the API restores the original view. **Stop sharing** ends the guest view. Approvals expire when the share or API session ends. Requests queued before approval are rejected.

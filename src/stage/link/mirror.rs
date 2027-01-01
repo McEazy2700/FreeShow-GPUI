@@ -107,7 +107,7 @@ impl Frame {
         }
     }
 
-    fn layout(self) -> Result<(Arc<Layout>, Arc<Sources>)> {
+    pub(in crate::stage) fn layout(self) -> Result<(Arc<Layout>, Arc<Sources>)> {
         let mut sources = Sources::default();
         let mut left = thumbnails::LIMIT;
         let mut runs = thumbnails::RUNS;

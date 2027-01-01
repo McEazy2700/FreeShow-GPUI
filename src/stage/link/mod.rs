@@ -1,4 +1,5 @@
 //! Private stage link. An encrypted chat alone never authorizes a stage view.
+pub(super) mod layouts;
 pub(super) mod mirror;
 use mirror::{Choice, Mode};
 mod wire;
@@ -58,6 +59,7 @@ pub(super) enum Panel {
         unread: u16,
         cache: Cache,
         project: Option<Weak<crate::Show>>,
+        layouts: Box<layouts::Access>,
     },
 }
 impl Panel {
@@ -68,6 +70,7 @@ impl Panel {
             unread: 0,
             cache: Cache::default(),
             project: None,
+            layouts: Default::default(),
         }
     }
     pub fn followed(&self) -> Option<(Arc<Layout>, Arc<super::sources::Sources>, Cache)> {
@@ -117,6 +120,7 @@ impl Designer {
             unread,
             cache,
             project,
+            layouts,
             ..
         } = &mut self.link
         else {
@@ -133,6 +137,7 @@ impl Designer {
                     if session.mirror.mode == Mode::Chat {
                         *cache = Cache::default();
                         *project = None;
+                        *layouts = Default::default();
                     }
                 }
                 Event::Posted(text) => self.posted.push(true, format!("You · {text}")),
@@ -169,10 +174,12 @@ impl Desk {
             self.designer.stop_link();
             return;
         }
+        let api = self.api_running().then(|| self.api_generation());
         let d = &mut self.designer;
         if matches!(d.link, Panel::Off) {
             return;
         }
+        d.link.guard_layouts(api);
         if self.locked
             || d.draft.is_some()
             || !d.accepts_chat()
@@ -196,7 +203,7 @@ impl Desk {
         let update = self.designer.drain_link(self.page == "Stage").and_then(|changed| {
             let now = Instant::now();
             if matches!(&self.designer.link, Panel::Live { session, .. } if session.mirror.due(now)) {
-                let scene = self.stage_snapshot().context("Stage unavailable")?;
+                let scene = self.sharing_snapshot().context("Stage unavailable")?;
                 let frame = scene.stage_frame(&self.screen);
                 if let Panel::Live { session, .. } = &mut self.designer.link {
                     session.update_stage(now, frame)?;

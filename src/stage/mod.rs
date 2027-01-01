@@ -4,6 +4,8 @@ mod assignment;
 mod layout;
 mod link;
 pub(crate) use assignment::Target;
+pub use link::layouts::PeerControl;
+pub(crate) use link::layouts::PeerLayoutRequest;
 #[path = "../migration/stage.rs"]
 mod migration;
 mod options;
@@ -24,6 +26,7 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Clone, Debug)]
 pub enum Action {
     ShareStage(link::mirror::Choice),
+    Peer(PeerControl),
     SetupLink,
     HostLink,
     ReviewLink,
@@ -397,6 +400,7 @@ impl Desk {
         let d = &mut self.designer;
         let confirmed = std::mem::take(&mut d.confirm);
         match action {
+            Peer(op) => return self.peer_control(op),
             ShareStage(_) | SetupLink | HostLink | ReviewLink | JoinLink | CopyLink | SendLink
             | StopLink => {
                 return self.link_action(action, w, cx);
