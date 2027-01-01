@@ -15,7 +15,6 @@ mod model;
 mod panel;
 #[cfg(test)]
 mod tests;
-use deck::Deck;
 pub(crate) use deck::Mixer;
 use model::{Cue as TrackCue, Lists, Playlist, millis, seconds};
 
@@ -404,27 +403,14 @@ impl Desk {
             Button::Target(n) => a.target = n,
             Button::Play(index) => {
                 ensure!(!self.locked, "Output is locked");
-                let list = a.current().clone();
-                ensure!(!list.songs.is_empty(), "Add audio to this playlist first");
-                let seed = uuid::Uuid::new_v4().as_u128() as u64;
-                let first = index.unwrap_or_else(|| {
-                    if list.mode == "shuffle" {
-                        seed as usize % list.songs.len()
-                    } else {
-                        0
-                    }
-                });
-                let slot = &mut self.player.1.decks[a.target];
-                let deck = Deck::play(
+                self.player.1.start(
+                    a.target,
                     a.key.clone(),
-                    list,
-                    first,
+                    a.current().clone(),
+                    index,
                     a.now(),
-                    seed,
                     self.routing.deck(a.target)?,
-                    slot.as_mut(),
                 )?;
-                *slot = Some(deck);
             }
             Button::Deck(n, cmd) => {
                 ensure!(!self.locked, "Output is locked");

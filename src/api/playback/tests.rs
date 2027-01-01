@@ -205,3 +205,40 @@ fn file_replaced_by_a_symlink_is_rejected_even_with_the_same_apparent_size() {
     assert!(stamp.verify_track(&path).is_err());
     assert!(files::review(&path, Kind::Audio).is_err());
 }
+
+#[test]
+fn changing_a_future_file_after_approval_blocks_its_voice_on_the_deck() {
+    use crate::audio::deck::{Deck, Stream};
+    use freeshow_media::{Control, Endpoint, Status};
+    struct Silent;
+    impl Stream for Silent {
+        fn start(path: &Path, _: u8, _: Option<Endpoint>) -> anyhow::Result<Self> {
+            assert!(
+                path.ends_with("one.wav"),
+                "The stale second file reached the player"
+            );
+            Ok(Self)
+        }
+        fn sample(&self) -> anyhow::Result<Status> {
+            Ok(Status::default())
+        }
+        fn command(&self, _: Control) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let mut list = Playlist {
+        looping: false,
+        ..Default::default()
+    };
+    list.insert(wave(folder.path(), "one.wav"));
+    list.insert(wave(folder.path(), "two.wav"));
+    list.reviewed = Some(files::tracks(&list).unwrap());
+    let mut deck = Deck::<Silent>::play("approved".into(), list, 0, 0, 42, None, None).unwrap();
+    fs::write(
+        folder.path().join("two.wav"),
+        b"RIFF1234WAVEguarded replacement",
+    )
+    .unwrap();
+    assert!(deck.step(false).is_err());
+}

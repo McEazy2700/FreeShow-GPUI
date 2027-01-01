@@ -456,6 +456,34 @@ pub(crate) struct Mixer {
     pub(super) decks: [Option<Deck>; 2],
 }
 impl Mixer {
+    // Both the desk and a granted API request take a snapshot, preserve
+    // the outgoing route and replace only after opening the new voice.
+    pub(super) fn start(
+        &mut self,
+        target: usize,
+        id: String,
+        list: Playlist,
+        index: Option<usize>,
+        now: u64,
+        output: Option<Endpoint>,
+    ) -> Result<()> {
+        ensure!(!list.songs.is_empty(), "Add audio to this playlist first");
+        let seed = uuid::Uuid::new_v4().as_u128() as u64;
+        let first = index.unwrap_or_else(|| {
+            if list.mode == "shuffle" {
+                seed as usize % list.songs.len()
+            } else {
+                0
+            }
+        });
+        let slot = self
+            .decks
+            .get_mut(target)
+            .ok_or_else(|| anyhow::anyhow!("Invalid playlist deck"))?;
+        let deck = Deck::play(id, list, first, now, seed, output, slot.as_mut())?;
+        *slot = Some(deck);
+        Ok(())
+    }
     pub(crate) fn dynamic_deck(&self) -> Option<(Option<&Path>, String, u64, u64, u8)> {
         let deck = self.decks.iter().flatten().next()?;
         let n = deck.index();

@@ -5,7 +5,7 @@ mod panel;
 mod request;
 #[cfg(test)]
 mod tests;
-use super::{Deck, Playlist, model::Lists};
+use super::{Playlist, model::Lists};
 use crate::{Desk, Project, video};
 use anyhow::{Context as _, Result, ensure};
 use freeshow_media::Control;
@@ -248,28 +248,14 @@ impl Desk {
                 let mut list = (**saved).clone();
                 list.reviewed = Some(stamps.clone());
                 let target = deck.unwrap_or(self.audio.target);
-                let seed = uuid::Uuid::new_v4().as_u128() as u64;
-                let first = if list.mode == "shuffle" {
-                    seed as usize % list.songs.len()
-                } else {
-                    0
-                };
-                let slot = self
-                    .player
-                    .1
-                    .decks
-                    .get_mut(target)
-                    .context("Invalid playlist deck")?;
-                let deck = Deck::play(
+                self.player.1.start(
+                    target,
                     id.clone(),
                     list,
-                    first,
+                    None,
                     self.audio.now(),
-                    seed,
                     self.routing.deck(target)?,
-                    slot.as_mut(),
                 )?;
-                *slot = Some(deck);
             }
             (
                 Source::File { path, kind },
