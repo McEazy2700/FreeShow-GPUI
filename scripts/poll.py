@@ -140,10 +140,25 @@ def exercise(folder, binary):
             lobby = audience_text(audience, "0-lobby", lobby=True)
             front()
             click(desk, (92, 10))
-            menu = grab(desk, "poll-menu")
-            assert menu.size in {(1260, 760), (1248, 748)}, menu.size
-            dy = menu.height - 760
-            click(desk, (147, 371+dy))
+            # The View menu grows when new controls are added. Locate the
+            # rendered command by name and wait for the menu's first paint.
+            def interactions():
+                menu = grab(desk, "poll-menu")
+                left, top = 90, 26
+                area = menu.crop((left, top, 325, min(menu.height, 620)))
+                data = BytesIO()
+                area.convert("L").point(lambda v: 0 if v >= 145 else 255).resize(
+                    (area.width*2, area.height*2)).save(data, format="PNG")
+                labels = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "6", "tsv"],
+                                        input=data.getvalue(), capture_output=True, timeout=10,
+                                        check=True)
+                for row in labels.stdout.decode().splitlines()[1:]:
+                    fields = row.split("\t")
+                    if len(fields) == 12 and fields[-1].lower() == "interactions":
+                        x0, y0, width, height = map(int, fields[6:10])
+                        return left+(2*x0+width)//4, top+(2*y0+height)//4
+
+            click(desk, wait_for(interactions))
 
             def button(state, label, selected=False):
                 color = (146, 37, 97) if selected else (52, 57, 73)
