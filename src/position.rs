@@ -1,7 +1,9 @@
 //! Slide editor geometry is expressed in design pixels regardless of the
 //! operator's display scale. The editor owns its draft until Apply.
 mod canvas;
+mod layers;
 pub(crate) use canvas::{protected_intact, remove, validate, writable};
+pub(crate) use layers::Shelf;
 #[cfg(test)]
 mod exercise;
 use crate::{Cmd, Cue, Desk, Editor, Layer, V, slide};
@@ -200,7 +202,6 @@ impl Desk {
             items[id]["locked"] != true && items[id]["readOnly"] != true,
             "This item is locked"
         );
-        let layer = c.layers.iter().find(|l| l.item == id);
         let primary = c
             .layers
             .iter()
@@ -217,8 +218,19 @@ impl Desk {
         if self.editor.position.ids.contains(&id) {
             return Ok(true);
         }
+        self.single_item(id, w, cx)?;
+        Ok(true)
+    }
+    fn single_item(
+        &mut self,
+        id: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let c = &self.editor.cue;
+        let layer = c.layers.iter().find(|l| l.item == id);
         if id == self.editor.style.item {
-            self.editor.position.ids.clear();
+            self.editor.position.clear_selection();
         } else if let Some(layer) = layer {
             if crate::table::is_layer(layer) {
                 self.execute(Cmd::Table(crate::table::Action::Select(id)), w, cx)?;
@@ -234,7 +246,7 @@ impl Desk {
                 self.editor.position.ids = BTreeSet::from([id]);
             }
         }
-        Ok(true)
+        Ok(())
     }
     pub fn position_preview(
         &self,
@@ -252,12 +264,20 @@ impl Desk {
                 d.editor.drag = None;
                 d.editor.position.discard_pending = false;
                 let drag = if let Some(id) = target {
-                    match d.pick_item(
-                        id,
-                        ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform,
-                        win,
-                        cx,
-                    ) {
+                    let toggle =
+                        ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform;
+                    if !toggle && ev.click_count == 2 {
+                        match d.focus_layer_text(id, win, cx) {
+                            Ok(true) => return,
+                            Ok(false) => {}
+                            Err(err) => {
+                                d.clear_canvas(win);
+                                d.status = err.to_string();
+                                return;
+                            }
+                        }
+                    }
+                    match d.pick_item(id, toggle, win, cx) {
                         Ok(drag) => drag,
                         Err(err) => {
                             d.clear_canvas(win);
@@ -278,6 +298,11 @@ impl Desk {
                     return;
                 }
                 win.focus(&d.editor.canvas_focus);
+                if d.layer_shelf.open
+                    && let Some(id) = target
+                {
+                    d.layer_reveal(id);
+                }
                 d.editor.position.hidden = false;
                 if !drag {
                     return;

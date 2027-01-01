@@ -15,3 +15,13 @@ A held arrow counts as one movement. The editor retains up to 64 draft position 
 **Apply changes** saves the draft. Changing slides or text boxes or removing an item can also apply pending changes. A removal is a project edit that you can undo. Edits to linked source items affect repeated occurrences. If a linked occurrence is protected in the active layout, the editor refuses to overwrite its items.
 
 **Discard** opens a confirmation in the editor footer. Choose **Keep editing** or press Escape to cancel. Confirming drops the current draft, including uncommitted text and placement changes. It leaves existing project history intact.
+
+## Layers
+
+Open **Layers** in the right pane of **Edit**. The first row is the frontmost item. Click a row to select an item covered by another layer. Select several with Ctrl-click, Command-click or Shift-click. Click the **Text**, **Table** or **Position** tab beside Layers for the selection's controls. Double-click a text box or table on the canvas or in the list to focus the native editor beneath the slide.
+
+Drag a row to the upper or lower half of another row. The pink line shows the insertion point. Dragging a selected row moves the entire selection in its original order. **Front** and **Back** move to the outermost available positions. The arrows move one position at a time. Locked, read-only, hidden and unsupported items retain their source positions. These rows cannot be selected for editing or unlocked from the list.
+
+A reorder is saved immediately. When a pending text or position edit is valid, the editor saves it first. Undo once to restore only the layer order, or again to undo that earlier edit. Invalid drafts block the reorder. If you just created a new item, apply it before reordering.
+
+The private X11 regression in `scripts/layers.py` uses a disposable project with a text box hidden behind an opaque image. It checks the exposed edge after a keyboard nudge, rendered colors after a real pointer drag, undo and redo, then text entry after a canvas double-click. The saved file must preserve the locked row, hidden row, duplicate item IDs and an unknown extension. Run it with the desktop test harness on an isolated Xvfb display.
